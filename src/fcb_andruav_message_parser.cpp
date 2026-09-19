@@ -1194,6 +1194,21 @@ void CFCBAndruavMessageParser::parseRemoteExecute(Json_de &andruav_message) {
         andruav_message[ANDRUAV_PROTOCOL_SENDER].get<std::string>());
   } break;
 
+  case TYPE_AndruavMessage_CONFIG_ACTION: {
+    // parseDefaultCommand already merged the payload via
+    // CConfigFile::updateJSON; re-apply the runtime-tunable fields so they
+    // take effect without restarting the module.
+    if (!validateField(cmd, "a", Json_de::value_t::number_unsigned))
+      break;
+    if (cmd["a"].get<int>() != CONFIG_ACTION_APPLY_CONFIG)
+      break;
+    if (validateField(cmd, "b", Json_de::value_t::string) &&
+        (cmd["b"].get<std::string>() !=
+         de::comm::CModule::getInstance().getModuleKey()))
+      break;
+    m_fcbMain.applyConfigUpdate();
+  } break;
+
   case RemoteCommand_TELEMETRYCTRL: {
     if (m_fcbMain.getAndruavVehicleInfo().is_gcs_blocked)
       break;

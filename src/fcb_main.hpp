@@ -142,6 +142,13 @@ namespace fcb
             
             void setStreamingLevel (const int& streaming_level);
 
+            /**
+             * @details Re-reads the live CConfigFile JSON (updated by
+             * CONFIG_ACTION_APPLY_CONFIG) into m_jsonConfig and re-applies the
+             * runtime-tunable telemetry optimization keys.
+             */
+            void applyConfigUpdate ();
+
             bool isFCBConnected () const { return m_fcb_connected;}; 
             
             const RCMAP_CHANNELS_MAP_INFO_STRUCT getRCChannelsMapInfo() const

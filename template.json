@@ -156,5 +156,38 @@
                 "desc": "Precision-landing safety gate: emits MAVLink LANDING_TARGET only when armed, in an allowed mode, with a fresh target, and no active tracker."
             }
         }
+    },
+    {
+        "name": "Telemetry Optimization",
+        "template": {
+            "optimization level": {
+                "fieldName": "default_optimization_level",
+                "type": "number",
+                "defaultvalue": 2,
+                "optional": false,
+                "desc": "telemetry bandwidth level: 0 = max bandwidth, 3 = min bandwidth, 4 = AUTO (auto-adjusts from UDP send backpressure)"
+            },
+            "auto stall us": {
+                "fieldName": "auto_optimization.stall_us",
+                "type": "number",
+                "defaultvalue": 20000,
+                "optional": true,
+                "desc": "AUTO mode: a send() slower than this (usec) counts as a stall"
+            },
+            "auto up after stalls": {
+                "fieldName": "auto_optimization.up_after_stalls",
+                "type": "number",
+                "defaultvalue": 4,
+                "optional": true,
+                "desc": "AUTO mode: consecutive stalls before raising the effective level by 1"
+            },
+            "auto min level": {
+                "fieldName": "auto_optimization.min_level",
+                "type": "number",
+                "defaultvalue": 0,
+                "optional": true,
+                "desc": "AUTO mode: lowest effective level the controller may step down to (0-3). Note: down_after_ms dwell array is edited in the config file only"
+            }
+        }
     }
 ]

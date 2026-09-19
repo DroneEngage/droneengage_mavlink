@@ -53,8 +53,18 @@
 
   
   // Default optimization level. This number controls the rate at which mavlink is sent in telemetry mode.
-  // Adjust it to reduce bandwidth 0 - max bandwidth 3 - min bandwidth
-  "default_optimization_level" : 2, 
+  // Adjust it to reduce bandwidth 0 - max bandwidth 3 - min bandwidth, 4 - AUTO (auto-adjusts from UDP send backpressure)
+  "default_optimization_level" : 2,
+  // AUTO level (4) tuning: a send() taking longer than stall_us counts as a stall;
+  // up_after_stalls consecutive stalls raise the effective level by 1;
+  // down_after_ms[level] is the dwell time of clean sends before stepping down one level.
+  "auto_optimization": {
+      "stall_us": 20000,
+      "up_after_stalls": 4,
+      "down_after_ms": [0, 5000, 10000, 20000],
+      "min_level": 1,
+      "start_level": 2
+  },
   //udp_proxy_enabled: true means to open udpProxy for telemetry on this board.
   //the connection is created on the machien where this code runs not via communicator module.
   "udp_proxy_enabled": false,
@@ -77,49 +87,113 @@
   
   "message_timeouts":
   { 
-        "0": [0,1000,2000,3000],
-        "1": [0,250,500,1000],
-        "2": [0,250,500,1000],     // SYSTEM_TIME
+       "0": [0,1000,2000,3000],    // HEARTBEAT
+       "1": [0,250,500,1000],    // SYS_STATUS
+       "2": [0,250,500,1000],    // SYSTEM_TIME
        "24": [0,800,1000,2000],    // GPS_RAW_INT
        "27": [0,500,1000,2000],    // RAW_IMU
        "28": [0,500,1000,2000],    // RAW_PRESSURE
        "29": [0,500,2000,4000],    // SCALED_PRESSURE
        "30": [0,250,1000,2000],    // ATTITUDE
+       "31": [0,250,1000,2000],    // ATTITUDE_QUATERNION
        "32": [0,250,1000,2000],    // LOCAL_POSITION_NED
        "33": [0,250,1000,2000],    // GLOBAL_POSITION_INT
        "34": [0,500,1000,2000],    // RC_CHANNELS_SCALED
        "35": [0,500,1000,2000],    // RC_CHANNELS_RAW
-       "36": [0,1000,2000,2000],   // SERVO_OUTPUT_RAW
-       "42": [0,1000,2000,4000],   // MISSION_CURRENT
-       "62": [0,250,500,1000],     // NAV_CONTROLLER_OUTPUT
+       "36": [0,1000,2000,2000],    // SERVO_OUTPUT_RAW
+       "42": [0,1000,2000,4000],    // MISSION_CURRENT
+       "61": [0,1000,2000,4000],    // ATTITUDE_QUATERNION_COV
+       "62": [0,250,500,1000],    // NAV_CONTROLLER_OUTPUT
+       "63": [0,1000,2000,4000],    // GLOBAL_POSITION_INT_COV
+       "64": [0,1000,2000,4000],    // LOCAL_POSITION_NED_COV
        "65": [0,500,1000,2000],    // RC_CHANNELS
-       "74": [0,500,1000,2000],    // VFR_HUD 
+       "74": [0,500,1000,2000],    // VFR_HUD
+       "83": [0,250,1000,2000],    // ATTITUDE_TARGET
+       "85": [0,250,1000,2000],    // POSITION_TARGET_LOCAL_NED
        "87": [0,500,1000,1000],    // POSITION_TARGET_GLOBAL_INT
-       "116": [0,1000,2000,4000],  // SCALED_IMU2
-       "124": [0,800,1000,2000],   // GPS2_RAW
-       "125": [0,1000,2000,4000],  // POWER STATUS
-       "129": [0,1000,2000,4000],  // SCALED_IMU3
-       "136": [0,500,1000,2000],   // TERRAIN_REPORT
-       "137": [0,500,2000,4000],   // SCALED_PRESSURE2
-       "143": [0,500,2000,4000],   // SCALED_PRESSURE3
-       "147": [0,500,2000,4000],   // BATTERY_STATUS
-       "152": [0,4000,8000,12000], // MEMINO
-      "163": [0,250,500,1000],     // AHRS
-      "164": [0,2000,4000,12000],   // SIMSTATE
-      "165": [0,250,1000,2000],    // HWSTATUS
-      "168": [0,1000,2000,4000],   // WIND
-      "178": [0,250,500,1000],     // AHRS2
-      "182": [0,250,500,1000],     // AHRS3
-      "193": [0,250,500,1000],     // EKF_STATUS_REPORT
-      "241": [0,250,1000,2000],    // VIBRATION 
-      "234": [0,250,1000,2000],    // HIGH_LATENCY 
-      "235": [0,250,1000,2000],    // HIGH_LATENCY2 
-      "264": [0,1000,3000,4000],    // FLIGHT_INFORMATION
-      "285": [0,1000,1000,2000],    // GIMBAL_DEVICE_ATTITUDE_STATUS
-    "11030": [0,500,1000,5000],   // ESC_TELEMETRY_1_TO_4
-    "11031": [0,1000,2000,5000],   // ESC_TELEMETRY_5_TO_8
-    "11032": [0,1000,2000,5000]    // ESC_TELEMETRY_9_TO_12
-      
+       "89": [0,1000,2000,4000],    // LOCAL_POSITION_NED_SYSTEM_GLOBAL_OFFSET
+       "100": [0,250,1000,2000],    // OPTICAL_FLOW
+       "101": [0,250,1000,2000],    // GLOBAL_VISION_POSITION_ESTIMATE
+       "102": [0,250,1000,2000],    // VISION_POSITION_ESTIMATE
+       "103": [0,250,1000,2000],    // VISION_SPEED_ESTIMATE
+       "104": [0,250,1000,2000],    // VICON_POSITION_ESTIMATE
+       "105": [0,500,1000,2000],    // HIGHRES_IMU
+       "106": [0,250,1000,2000],    // OPTICAL_FLOW_RAD
+       "108": [0,250,1000,2000],    // SIM_STATE
+       "109": [0,1000,2000,4000],    // RADIO_STATUS
+       "116": [0,1000,2000,4000],    // SCALED_IMU2
+       "124": [0,800,1000,2000],    // GPS2_RAW
+       "125": [0,1000,2000,4000],    // POWER_STATUS
+       "129": [0,1000,2000,4000],    // SCALED_IMU3
+       "132": [0,250,1000,2000],    // DISTANCE_SENSOR
+       "136": [0,500,1000,2000],    // TERRAIN_REPORT
+       "137": [0,500,2000,4000],    // SCALED_PRESSURE2
+       "138": [0,250,1000,2000],    // ATT_POS_MOCAP
+       "140": [0,250,1000,2000],    // ACTUATOR_CONTROL_TARGET
+       "141": [0,500,1000,2000],    // ALTITUDE
+       "143": [0,500,2000,4000],    // SCALED_PRESSURE3
+       "144": [0,500,1000,2000],    // FOLLOW_TARGET
+       "146": [0,1000,2000,4000],    // CONTROL_SYSTEM_STATE
+       "147": [0,500,2000,4000],    // BATTERY_STATUS
+       "152": [0,4000,8000,12000],    // MEMINFO
+       "163": [0,250,500,1000],    // AHRS
+       "164": [0,2000,4000,12000],    // SIMSTATE
+       "165": [0,250,1000,2000],    // HWSTATUS
+       "168": [0,1000,2000,4000],    // WIND
+       "178": [0,250,500,1000],    // AHRS2
+       "181": [0,250,500,1000],    // ALTITUDES
+       "182": [0,250,500,1000],    // AHRS3
+       "193": [0,250,500,1000],    // EKF_STATUS_REPORT
+       "194": [0,250,1000,2000],    // PID_TUNING
+       "200": [0,500,1000,2000],    // GIMBAL_REPORT
+       "225": [0,1000,2000,4000],    // EFI_STATUS
+       "226": [0,500,1000,2000],    // RPM
+       "230": [0,500,1000,2000],    // ESTIMATOR_STATUS
+       "231": [0,1000,2000,4000],    // WIND_COV
+       "234": [0,250,1000,2000],    // HIGH_LATENCY
+       "235": [0,250,1000,2000],    // HIGH_LATENCY2
+       "241": [0,250,1000,2000],    // VIBRATION
+       "242": [0,2000,4000,8000],    // HOME_POSITION
+       "245": [0,1000,2000,4000],    // EXTENDED_SYS_STATE
+       "246": [0,500,1000,2000],    // ADSB_VEHICLE
+       "250": [0,500,1000,2000],    // DEBUG_VECT
+       "251": [0,500,1000,2000],    // NAMED_VALUE_FLOAT
+       "254": [0,500,1000,2000],    // DEBUG
+       "264": [0,1000,3000,4000],    // FLIGHT_INFORMATION
+       "265": [0,500,1000,2000],    // MOUNT_ORIENTATION
+       "275": [0,250,500,1000],    // CAMERA_TRACKING_IMAGE_STATUS
+       "276": [0,250,500,1000],    // CAMERA_TRACKING_GEO_STATUS
+       "277": [0,1000,2000,4000],    // CAMERA_THERMAL_RANGE
+       "281": [0,500,1000,2000],    // GIMBAL_MANAGER_STATUS
+       "285": [0,1000,1000,2000],    // GIMBAL_DEVICE_ATTITUDE_STATUS
+       "286": [0,250,1000,2000],    // AUTOPILOT_STATE_FOR_GIMBAL_DEVICE
+       "295": [0,500,1000,2000],    // AIRSPEED
+       "301": [0,500,1000,2000],    // AIS_VESSEL
+       "330": [0,250,1000,2000],    // OBSTACLE_DISTANCE
+       "331": [0,250,1000,2000],    // ODOMETRY
+       "340": [0,250,1000,2000],    // UTM_GLOBAL_POSITION
+       "350": [0,500,1000,2000],    // DEBUG_FLOAT_ARRAY
+       "360": [0,500,1000,2000],    // ORBIT_EXECUTION_STATUS
+       "375": [0,500,1000,2000],    // ACTUATOR_OUTPUT_STATUS
+       "390": [0,1000,2000,4000],    // ONBOARD_COMPUTER_STATUS
+       "420": [0,250,1000,2000],    // RADIO_RC_CHANNELS
+       "9005": [0,250,1000,2000],    // WINCH_STATUS
+       "11011": [0,250,1000,2000],    // VISION_POSITION_DELTA
+       "11020": [0,500,1000,2000],    // AOA_SSA
+       "11030": [0,500,1000,5000],    // ESC_TELEMETRY_1_TO_4
+       "11031": [0,1000,2000,5000],    // ESC_TELEMETRY_5_TO_8
+       "11032": [0,1000,2000,5000],    // ESC_TELEMETRY_9_TO_12
+       "11037": [0,250,1000,2000],    // OBSTACLE_DISTANCE_3D
+       "11039": [0,1000,2000,4000],    // MCU_STATUS
+       "11040": [0,1000,2000,5000],    // ESC_TELEMETRY_13_TO_16
+       "11041": [0,1000,2000,5000],    // ESC_TELEMETRY_17_TO_20
+       "11042": [0,1000,2000,5000],    // ESC_TELEMETRY_21_TO_24
+       "11043": [0,1000,2000,5000],    // ESC_TELEMETRY_25_TO_28
+       "11044": [0,1000,2000,5000],    // ESC_TELEMETRY_29_TO_32
+       "12901": [0,1000,1000,2000],    // OPEN_DRONE_ID_LOCATION
+       "12915": [0,1000,1000,2000],    // OPEN_DRONE_ID_MESSAGE_PACK
+       "12919": [0,1000,2000,4000],    // OPEN_DRONE_ID_SYSTEM_UPDATE
+       "12920": [0,1000,2000,4000]     // HYGROMETER_SENSOR
   },
 
   

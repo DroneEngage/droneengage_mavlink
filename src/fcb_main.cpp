@@ -161,6 +161,10 @@ bool CFCBMain::init() {
 
   m_mavlink_optimizer.init(m_jsonConfig["message_timeouts"]);
 
+  if (m_jsonConfig.contains("auto_optimization")) {
+    m_mavlink_optimizer.initAuto(m_jsonConfig["auto_optimization"]);
+  }
+
   if (m_jsonConfig.contains(
           "default_optimization_level")) { // TODO: convert this to inline as
                                            // validatefield
@@ -728,8 +732,15 @@ void CFCBMain::OnMessageReceived(const mavlink_message_t &mavlink_message, const
       // messages.
       if ((last_access_duration < UDP_PROXY_TIMEOUT) ||
           (mavlink_message.msgid == MAVLINK_MSG_ID_HEARTBEAT)) {
-        m_fcb_facade.sendUdpProxyMavlink(mavlink_message,
-                                         m_udp_proxy.udp_client);
+        const std::int64_t send_result =
+            m_fcb_facade.sendUdpProxyMavlink(mavlink_message,
+                                             m_udp_proxy.udp_client);
+        // feeds the AUTO optimization-level controller (no-op otherwise).
+        if (m_mavlink_optimizer.recordSendFeedback(send_result)) {
+          // AUTO changed the effective level: push it to GCS so the
+          // webclient speed-line reflects it without waiting for a poll.
+          sendUdpProxyStatus(std::string());
+        }
       }
     }
   }
@@ -1779,6 +1790,27 @@ void CFCBMain::setStreamingLevel(const int &streaming_level) {
   }
 }
 
+void CFCBMain::applyConfigUpdate() {
+  // m_jsonConfig was copied at init(); refresh it so runtime reads
+  // (e.g. read_only_mode) see the updated values too.
+  m_jsonConfig = de::CConfigFile::getInstance().GetConfigJSON();
+
+  if (m_jsonConfig.contains("message_timeouts") &&
+      m_jsonConfig["message_timeouts"].is_object()) {
+    m_mavlink_optimizer.init(m_jsonConfig["message_timeouts"]);
+  }
+
+  if (m_jsonConfig.contains("auto_optimization") &&
+      m_jsonConfig["auto_optimization"].is_object()) {
+    m_mavlink_optimizer.initAuto(m_jsonConfig["auto_optimization"]);
+  }
+
+  if (m_jsonConfig.contains("default_optimization_level")) {
+    m_mavlink_optimizer.setOptimizationLevel(
+        m_jsonConfig["default_optimization_level"].get<int>());
+  }
+}
+
 /**
  * @brief updates RCMAP_CHANNELS_MAP_INFO_STRUCT with valid values.
  * @details should be called after parmaters are all uploaded and available.
@@ -1957,7 +1989,8 @@ void CFCBMain::sendUdpProxyStatus(const std::string &target_party_id) {
   m_fcb_facade.sendUdpProxyStatus(std::string(), m_udp_proxy.enabled,
                                   m_udp_proxy.paused, m_udp_proxy.udp_ip2,
                                   m_udp_proxy.udp_port2,
-                                  m_mavlink_optimizer.getOptimizationLevel());
+                                  m_mavlink_optimizer.getOptimizationLevel(),
+                                  m_mavlink_optimizer.getEffectiveLevel());
   ;
 }
 
