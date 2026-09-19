@@ -716,20 +716,20 @@ void CFCBFacade::sendWayPoints(const std::string&target_party_id) const
     return ;
 }
 
-void CFCBFacade::sendUdpProxyMavlink(const mavlink_message_t& mavlink_message, de::comm::CUDPProxy& udp_client) const
+std::int64_t CFCBFacade::sendUdpProxyMavlink(const mavlink_message_t& mavlink_message, de::comm::CUDPProxy& udp_client) const
 {
 
      char buf[300];
     // Translate message to buffer
 	unsigned len = mavlink_msg_to_send_buffer((uint8_t*)buf, &mavlink_message);
-	if (len >= 300) 
+	if (len >= 300)
 	{
 		std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "ERROR LEN = " << std::to_string(len) << _NORMAL_CONSOLE_TEXT_ << std::endl;
-		return ;
+		return (std::int64_t)(-1);
 	}
 
-    
-    udp_client.sendMSG (buf, len);
+
+    return udp_client.sendMSG (buf, len);
 }
 
 
@@ -1240,22 +1240,24 @@ void CFCBFacade::requestUdpProxyTelemetry(const bool enable, const std::string&u
 
 
 
-void CFCBFacade::sendUdpProxyStatus(const std::string&target_party_id, const bool& enabled, const bool& paused, const std::string&udp_ip_other, const int& udp_port_other, const int& optimization_level)
+void CFCBFacade::sendUdpProxyStatus(const std::string&target_party_id, const bool& enabled, const bool& paused, const std::string&udp_ip_other, const int& udp_port_other, const int& optimization_level, const int& effective_level)
 {
     /*
         {
             en: enabled (true/false)
             a: ip address_"x.x.x.x",
             p: port in integer
-            o: optimization_level in integer
+            o: optimization_level in integer (4 = AUTO)
+            e: effective optimization level while AUTO (optional)
         }
     */
-    
+
     Json_de message =
             {
                 {"a", udp_ip_other},
-                {"p", udp_port_other}, 
+                {"p", udp_port_other},
                 {"o", optimization_level},
+                {"e", effective_level},
                 {"en", enabled},
                 {"z", paused},
             };

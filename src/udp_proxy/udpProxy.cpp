@@ -294,19 +294,27 @@ void de::comm::CUDPProxy::InternalReceiverEntry()
 /**
  * Sends binary to Communicator
  **/
-void de::comm::CUDPProxy::sendMSG (const char * msg, const int length)
+std::int64_t de::comm::CUDPProxy::sendMSG (const char * msg, const int length)
 {
-    
+
     try
     {
-        sendto(m_SocketFD, msg, length,  
-            MSG_CONFIRM, (const struct sockaddr *) m_udpProxyServer, 
-                sizeof(struct sockaddr_in));         
+        const auto t0 = std::chrono::steady_clock::now();
+        const ssize_t sent = sendto(m_SocketFD, msg, length,
+            MSG_CONFIRM, (const struct sockaddr *) m_udpProxyServer,
+                sizeof(struct sockaddr_in));
+        const int err = errno;
+        const auto t1 = std::chrono::steady_clock::now();
+        if (sent != (ssize_t)length)
+        {
+            return (std::int64_t)(-(err != 0 ? err : EIO));
+        }
+        return (std::int64_t)std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
     }
     catch(const std::exception& e)
     {
         std::cerr << e.what() << '\n';
     }
-    
 
+    return (std::int64_t)(-EIO);
 }

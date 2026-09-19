@@ -123,11 +123,14 @@ namespace fcb
             // END SWARM API
             
             void requestUdpProxyTelemetry(const bool enable, const std::string&udp_ip1, const int& udp_port1, const std::string&udp_ip2, const int& udp_port2);
-            void sendUdpProxyStatus(const std::string&target_party_id, const bool& enabled, const bool& paused, const std::string&udp_ip_other, const int& udp_port_other, const int& optimization_level);
+            void sendUdpProxyStatus(const std::string&target_party_id, const bool& enabled, const bool& paused, const std::string&udp_ip_other, const int& udp_port_other, const int& optimization_level, const int& effective_level);
             // Inter Module Remote Execute Commands - commands executed by other modules in droneengage.
             void callModule_reloadSavedTasks (const int& inter_module_command);
             void internalCommand_takeImage () const;
-            void sendUdpProxyMavlink(const mavlink_message_t& mavlink_message, de::comm::CUDPProxy& udp_client) const;
+            /**
+             * @return UDP send() duration in usec, or negative errno on failure.
+             */
+            std::int64_t sendUdpProxyMavlink(const mavlink_message_t& mavlink_message, de::comm::CUDPProxy& udp_client) const;
             void sendMissionItemSequence(const std::string event_sid) const;
             
         public:

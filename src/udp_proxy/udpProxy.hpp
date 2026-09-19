@@ -5,6 +5,8 @@
 #include <thread>         // std::thread
 #include <mutex>          // std::mutex, std::unique_lock
 #include <chrono>
+#include <cstdint>
+#include <string>
 
 #ifndef MAXLINE
 #define MAXLINE 65507 
@@ -44,7 +46,12 @@ class CUDPProxy
         }
         void start();
         void stop();
-        void sendMSG(const char * msg, const int length);
+        /**
+         * @return send() duration in usec, or a negative errno on failure.
+         * The socket has SO_SNDTIMEO, so a long duration means the kernel
+         * send buffer is congested (UDP backpressure signal).
+         */
+        std::int64_t sendMSG(const char * msg, const int length);
 
         bool isStarted() const { return m_starrted;}
 
