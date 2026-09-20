@@ -44,6 +44,7 @@ protected:
   void parseCommand(Json_de &andruav_message, const char *full_message,
                     const int &full_message_length, int messageType,
                     uint32_t permission) override;
+  void onConfigUpdated(const Json_de &cmd) override;
 
 private:
   de::fcb::CFCBMain &m_fcbMain = de::fcb::CFCBMain::getInstance();

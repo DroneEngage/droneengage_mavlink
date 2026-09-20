@@ -145,9 +145,11 @@ namespace fcb
             /**
              * @details Re-reads the live CConfigFile JSON (updated by
              * CONFIG_ACTION_APPLY_CONFIG) into m_jsonConfig and re-applies the
-             * runtime-tunable telemetry optimization keys.
+             * runtime-tunable telemetry optimization keys. Lightweight — does
+             * NOT reconnect the FCB or reload module parameters; that heavier
+             * path runs in the fileUpdated() block on the main loop.
              */
-            void applyConfigUpdate ();
+            void applyRuntimeConfig ();
 
             bool isFCBConnected () const { return m_fcb_connected;}; 
             

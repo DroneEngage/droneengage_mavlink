@@ -644,6 +644,7 @@ void CFCBMain::loopScheduler() {
       const bool updated = cConfigFile.fileUpdated();
       if (updated) {
         cConfigFile.reloadFile();
+        applyRuntimeConfig();
 
         std::cout << _ERROR_CONSOLE_BOLD_TEXT_ "Config file updated"
                   << _NORMAL_CONSOLE_TEXT_ << std::endl;
@@ -1790,7 +1791,7 @@ void CFCBMain::setStreamingLevel(const int &streaming_level) {
   }
 }
 
-void CFCBMain::applyConfigUpdate() {
+void CFCBMain::applyRuntimeConfig() {
   // m_jsonConfig was copied at init(); refresh it so runtime reads
   // (e.g. read_only_mode) see the updated values too.
   m_jsonConfig = de::CConfigFile::getInstance().GetConfigJSON();
