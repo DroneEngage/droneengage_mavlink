@@ -104,7 +104,11 @@ void CMissionManager::clearMissionItems ()
  */
 void CMissionManager::uploadMissionIntoSystem2(const Json_de& plan)
 {
-    extractPlanMavlinkMission(plan);
+    if (extractPlanMavlinkMission(plan) == false)
+    {
+        // parse failed: error already reported to GCS, upload nothing
+        return ;
+    }
 
     extractPlanModule(plan);
 
@@ -115,6 +119,10 @@ void CMissionManager::uploadMissionIntoSystem2(const Json_de& plan)
     }
 
     mission::ANDRUAV_UNIT_MISSION& andruav_missions = de::fcb::mission::CMissionManager::getInstance().getAndruavMission();                
+
+    // replace the whole mission: std::map::insert never overwrites an existing key,
+    // so items left from a previous upload/read-back would keep stale seqs.
+    andruav_missions.clear();
 
     std::map<int, std::unique_ptr<mission::CMissionItem>>::iterator it;
     for (it = m_mission_items.begin(); it != m_mission_items.end(); it++)
@@ -127,8 +135,10 @@ void CMissionManager::uploadMissionIntoSystem2(const Json_de& plan)
     saveWayPointsToFCB();       
 }
 
-void CMissionManager::extractPlanMavlinkMission (const Json_de& plan)
+bool CMissionManager::extractPlanMavlinkMission (const Json_de& plan)
 {
+    std::map<int, std::unique_ptr<mission::CMissionItem>> new_mission_items;
+
     try
     {
         clearMissionItems();
@@ -137,54 +147,65 @@ void CMissionManager::extractPlanMavlinkMission (const Json_de& plan)
         {
             if (plan.contains("de_mission"))
             {
+                // mission seq zero is the home position: always create it so that
+                // seq 1..n of mav_waypoints map directly onto the uploaded mission.
+                mavlink_mission_item_int_t mavlink_mission_item = {};
+                mavlink_mission_item.seq = 0; // message zero is home
+                mavlink_mission_item.autocontinue = 1;
+                mavlink_mission_item.current = false;
+                mavlink_mission_item.command = MAV_CMD_NAV_WAYPOINT;
+                mavlink_mission_item.frame = MAV_FRAME_GLOBAL_RELATIVE_ALT;
+                mavlink_mission_item.mission_type = MAV_MISSION_TYPE_MISSION;
+
+                bool home_found = false;
                 if (validateField(plan, "unit",Json_de::value_t::object))
                 {
                     const Json_de unit = plan["unit"];
 
                     if (validateField(unit, "home",Json_de::value_t::object))
                     {
-
                         const Json_de home = unit["home"];
 
-                        // mission zero is home position
-                        mavlink_mission_item_int_t mavlink_mission_item;
-                        mavlink_mission_item.seq = 0; // message zero is home
-                        mavlink_mission_item.autocontinue = 1;
-                        mavlink_mission_item.current = false;
-                        mavlink_mission_item.command = MAV_CMD_NAV_WAYPOINT;
-                        mavlink_mission_item.param1 = 0;
-                        mavlink_mission_item.param2 = 0;
-                        mavlink_mission_item.param3 = 0;
-                        mavlink_mission_item.param4 = 0;
                         if (home.contains("lat")
                             && home.contains("lng")
                             && home.contains("alt"))
                         {
-                            mavlink_mission_item.frame = MAV_FRAME_GLOBAL_RELATIVE_ALT;
                             mavlink_mission_item.x = home["lat"].get<double>() * 10000000;
                             mavlink_mission_item.y = home["lng"].get<double>() * 10000000;
                             mavlink_mission_item.z = home["alt"].get<int>();
+                            home_found = true;
                         }
-                        else
-                        {
-                            mavlinksdk::CVehicle &vehicle =  mavlinksdk::CVehicle::getInstance();
-                            const mavlink_home_position_t& home_pos = vehicle.getMsgHomePosition();
-        
-                            mavlink_mission_item.frame = MAV_FRAME_GLOBAL_RELATIVE_ALT;
-                            mavlink_mission_item.x = home_pos.latitude * 10000000;
-                            mavlink_mission_item.y = home_pos.longitude * 10000000;
-                            mavlink_mission_item.z = home_pos.altitude;
-                        }
-                            
-                        de::fcb::mission::CMissionItem *mission_item = de::fcb::mission::CMissionItemBuilder::getClassByMavlinkCMD(mavlink_mission_item);
-                        if (mission_item != nullptr)
-                        {
-                            mission_item->decodeMavlink (mavlink_mission_item);
-                            addMissionItem(mavlink_mission_item.seq, std::unique_ptr<de::fcb::mission::CMissionItem>(mission_item));
-                        }
-
                     }
                 }
+
+                if (home_found == false)
+                {
+                    mavlinksdk::CVehicle &vehicle =  mavlinksdk::CVehicle::getInstance();
+                    const mavlink_home_position_t& home_pos = vehicle.getMsgHomePosition();
+
+                    if ((home_pos.latitude != 0) && (home_pos.longitude != 0))
+                    {
+                        // HOME_POSITION latitude/longitude are already degE7.
+                        mavlink_mission_item.x = home_pos.latitude;
+                        mavlink_mission_item.y = home_pos.longitude;
+                        mavlink_mission_item.z = 0;
+                    }
+                    else
+                    {
+                        mavlink_mission_item.x = 0;
+                        mavlink_mission_item.y = 0;
+                        mavlink_mission_item.z = 0;
+                        std::cout << _LOG_CONSOLE_TEXT << "extractPlanMavlinkMission: no unit.home and no FC home position, seq 0 set to 0,0,0" << _NORMAL_CONSOLE_TEXT_ << std::endl;
+                    }
+                }
+                    
+                de::fcb::mission::CMissionItem *mission_item = de::fcb::mission::CMissionItemBuilder::getClassByMavlinkCMD(mavlink_mission_item);
+                if (mission_item != nullptr)
+                {
+                    mission_item->decodeMavlink (mavlink_mission_item);
+                    new_mission_items.insert(std::make_pair(mavlink_mission_item.seq, std::unique_ptr<de::fcb::mission::CMissionItem>(mission_item)));
+                }
+
                 // there is a waypoint data
                 const Json_de de_mission = plan["de_mission"];
                 
@@ -194,9 +215,27 @@ void CMissionManager::extractPlanMavlinkMission (const Json_de& plan)
                     
                     int item_id = 0;
                     for (const auto& waypoint : waypoints) {
-                        const Json_de mavlink_params = waypoint["mv"];
                         item_id++;
-                        mavlink_mission_item_int_t mavlink_mission_item;
+
+                        if ((waypoint.is_object() == false)
+                            || (waypoint.contains("c") == false) || (waypoint["c"].is_number_integer() == false)
+                            || (waypoint.contains("ft") == false) || (waypoint["ft"].is_number_integer() == false)
+                            || (waypoint.contains("mv") == false) || (waypoint["mv"].is_array() == false)
+                            || (waypoint["mv"].size() < 7))
+                        {
+                            throw std::runtime_error("item " + std::to_string(item_id) + ": expected integer 'c' and 'ft' and 'mv' array of at least 7 numbers");
+                        }
+
+                        const Json_de mavlink_params = waypoint["mv"];
+                        for (int k = 0; k < 7; ++k)
+                        {
+                            if (mavlink_params[k].is_number() == false)
+                            {
+                                throw std::runtime_error("item " + std::to_string(item_id) + ": mv[" + std::to_string(k) + "] is not a number");
+                            }
+                        }
+
+                        mavlink_mission_item_int_t mavlink_mission_item = {};
                         mavlink_mission_item.seq = item_id;
                         mavlink_mission_item.frame = waypoint["ft"].get<int>();
                         mavlink_mission_item.autocontinue = 1;
@@ -215,7 +254,7 @@ void CMissionManager::extractPlanMavlinkMission (const Json_de& plan)
                         if (mission_item != nullptr)
                         {
                             mission_item->decodeMavlink (mavlink_mission_item);
-                            addMissionItem(mavlink_mission_item.seq, std::unique_ptr<de::fcb::mission::CMissionItem>(mission_item));
+                            new_mission_items.insert(std::make_pair(mavlink_mission_item.seq, std::unique_ptr<de::fcb::mission::CMissionItem>(mission_item)));
                         }
                     }
                 }
@@ -224,10 +263,15 @@ void CMissionManager::extractPlanMavlinkMission (const Json_de& plan)
     }
     catch(const std::exception& e)
     {
-        std::cerr << e.what() << '\n';
+        // m_mission_items stays empty (cleared above): nothing is uploaded.
+        CFCBFacade::getInstance().sendErrorMessage(std::string(), 0, ERROR_3DR, NOTIFICATION_TYPE_ERROR, std::string("DE plan rejected: ") + e.what());
+        return false;
     }
-}
 
+    m_mission_items = std::move(new_mission_items);
+
+    return true;
+}
 
 void CMissionManager::extractPlanModule (const Json_de& plan) 
 {
@@ -460,10 +504,24 @@ void CMissionManager::saveWayPointsToFCB()
         return;
     }
 
-    std::map<int, mavlink_mission_item_int_t> mavlink_mission;
-    for (int i = 0; i < length; ++i)
+    // seq keys must be exactly 0..n-1 (seq 0 is home). A gap means the plan is
+    // inconsistent: report it and upload nothing. Keys are NOT renumbered
+    // because module 'ls' linkage depends on the seq value.
+    int expected_seq = 0;
+    for (const auto& pair : m_andruav_missions.mission_items)
     {
-        mavlink_mission.insert(std::make_pair(i, m_andruav_missions.mission_items.at(i).get()->getArdupilotMission()));
+        if (pair.first != expected_seq)
+        {
+            CFCBFacade::getInstance().sendErrorMessage(std::string(), 0, ERROR_3DR, NOTIFICATION_TYPE_ERROR, std::string("DE plan rejected: mission has gap at seq ") + std::to_string(expected_seq));
+            return;
+        }
+        ++expected_seq;
+    }
+
+    std::map<int, mavlink_mission_item_int_t> mavlink_mission;
+    for (const auto& pair : m_andruav_missions.mission_items)
+    {
+        mavlink_mission.insert(std::make_pair(pair.first, pair.second.get()->getArdupilotMission()));
     }
 
     mavlinksdk::CMavlinkWayPointManager::getInstance().saveWayPoints(mavlink_mission, MAV_MISSION_TYPE_MISSION);

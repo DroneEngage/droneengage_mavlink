@@ -58,7 +58,7 @@ namespace mission
                 
                 void uploadMissionIntoSystem2(const Json_de& plan);
 
-                void extractPlanMavlinkMission (const Json_de& plan);
+                bool extractPlanMavlinkMission (const Json_de& plan);
                 
                 void extractPlanModule (const Json_de& plan) override;
                 void deEventFiredExternally (const std::string de_event_sid) override;
@@ -117,7 +117,7 @@ namespace mission
             private:
 
                 std::string m_event_waiting_for;
-                bool m_event_waiting_for_has_processed;
+                bool m_event_waiting_for_has_processed = true;
                 std::map <int, std::unique_ptr<CMissionItem>> m_mission_items;
                 de::fcb::mission::ANDRUAV_UNIT_MISSION m_andruav_missions;      
 
@@ -125,17 +125,17 @@ namespace mission
                 std::vector<std::string>  m_event_received_from_others;
             
                 //event sent from Ardupilot-Board (RCOUT) to indicate that it is waiting for it.
-                int m_mavlink_event_waiting_for;
-                int m_event_fired_by_me;   
-                uint16_t m_mavlink_mission_item_last_seq;
+                int m_mavlink_event_waiting_for = 0;
+                int m_event_fired_by_me = -1;   
+                uint16_t m_mavlink_mission_item_last_seq = 0;
 
             private:
                 /**
                 * @brief servo channel used for sending events
                 * 
                 */
-                int m_event_fire_channel;
-                int m_event_wait_channel;
+                int m_event_fire_channel = AP_EVENT_DISABLED;
+                int m_event_wait_channel = AP_EVENT_DISABLED;
             
     };
 }
