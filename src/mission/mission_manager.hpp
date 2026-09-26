@@ -3,6 +3,9 @@
 
 #include <iostream>
 #include <vector>
+#include <deque>
+#include <set>
+#include <string>
 
 #include <mavlink_command.h>
 #include <mavlink_sdk.h>
@@ -62,6 +65,7 @@ namespace mission
                 
                 void extractPlanModule (const Json_de& plan) override;
                 void deEventFiredExternally (const std::string de_event_sid) override;
+                void deEventFiredExternally (const std::string de_event_sid, const std::string sender, const std::string nonce, const std::string scope);
                 void deEventFiredInternally (const std::string de_event_sid);
                 
 
@@ -133,6 +137,28 @@ namespace mission
         
             private:
 
+                /**
+                 * @brief find the DO_SET_SERVO values of the DO block that runs
+                 *  when nav leg nav_seq starts: items with key in
+                 *  (nav_seq, next_nav) where next_nav is the first key > nav_seq
+                 *  whose command is a nav command (id <= MAV_CMD_NAV_LAST).
+                 * 
+                 * @param nav_seq nav item seq whose leg is starting
+                 * @param fire_v out: last DO_SET_SERVO value on the fire channel, -1 if none
+                 * @param wait_v out: last DO_SET_SERVO value on the wait channel, -1 if none
+                 */
+                void collectLegServoValues (const uint16_t nav_seq, int& fire_v, int& wait_v) const;
+
+                /**
+                 * @brief broadcast a fire event exactly as a servo edge does
+                 *  (GCS warning + Sync_EventFire + local latch).
+                 * 
+                 * @param event_value event id read from the fire channel
+                 */
+                void broadcastFiredEvent (const int event_value);
+
+            private:
+
                 std::string m_event_waiting_for;
                 bool m_event_waiting_for_has_processed = true;
                 std::map <int, std::unique_ptr<CMissionItem>> m_mission_items;
@@ -149,6 +175,14 @@ namespace mission
                 uint8_t m_last_mission_mode = 0;
                 // last cur_seq we logged a "latched, waiting for hold" line for
                 int m_last_gate_log_seq = -1;
+                // false until the first fire-channel servo sample was read
+                bool m_fire_channel_primed = false;
+
+                // optional plan scope (de_mission.event_scope): filters incoming events
+                std::string m_event_scope;
+                // bounded FIFO of seen (sender|event|nonce) keys for duplicate drops
+                std::deque<std::string>  m_received_event_keys_fifo;
+                std::set<std::string>    m_received_event_keys;
 
             private:
                 /**

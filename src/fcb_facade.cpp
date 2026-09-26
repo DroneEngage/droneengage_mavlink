@@ -1028,6 +1028,29 @@ void CFCBFacade::sendSyncFireEvent(const std::string&target_party_id, const std:
 }
 
 /**
+ * Same as above plus optional dedup nonce ("n") and plan event scope ("sc").
+ * Fields are only added when non-empty, so legacy receivers see {"d": sid}.
+ */
+void CFCBFacade::sendSyncFireEvent(const std::string&target_party_id, const std::string event_sid, const std::string nonce, const std::string scope, const bool internal_only) const
+{
+    Json_de message =
+    {
+        {"d", event_sid}
+    };
+    if (nonce.empty() == false)
+    {
+        message["n"] = nonce;
+    }
+    if (scope.empty() == false)
+    {
+        message["sc"] = scope;
+    }
+                
+    m_module.sendJMSG (target_party_id, message, TYPE_AndruavMessage_Sync_EventFire, internal_only);
+   
+}
+
+/**
  * This is an INTERMODULE Message ONLY used to tell communicator about the current mission item so that
  * it can trigger related module mission items.
  */

@@ -112,6 +112,7 @@ namespace fcb
 
             void sendSyncFireEvent(const std::string&target_party_id, const std::string event_sid, const bool internal_only) const;
             void sendSyncFireEvent(const std::string&target_party_id, const std::string event_sid, const Json_de& json_event_message, const bool internal_only) const;
+            void sendSyncFireEvent(const std::string&target_party_id, const std::string event_sid, const std::string nonce, const std::string scope, const bool internal_only) const;
             
             // SWARM API
             void requestToFollowLeader(const std::string&target_party_id) const;

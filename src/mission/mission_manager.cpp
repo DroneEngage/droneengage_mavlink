@@ -1,5 +1,6 @@
 
 #include <vector>
+#include <chrono>
 
 #include <plog/Log.h>
 
@@ -26,6 +27,18 @@ static_assert(de::fcb::mission::DE_GATE_MAV_CMD_DO_SET_SERVO == MAV_CMD_DO_SET_S
 #include "../fcb_main.hpp"
 
 using namespace de::fcb::mission;
+
+/**
+ * @brief fresh nonce for a new Sync_EventFire occurrence:
+ * "<ms-since-epoch>-<counter>".
+ */
+static std::string fn_makeEventNonce ()
+{
+    static uint64_t s_counter = 0;
+    const uint64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    return std::to_string(ms) + "-" + std::to_string(++s_counter);
+}
 
 /**
  * @brief only Mavlink Mission Upload for Mission Planner & QGC files.
@@ -89,6 +102,13 @@ void CMissionManager::clearMissionItems ()
     m_mavlink_mission_item_last_seq =0;
     m_last_mission_mode = 0;
 
+    // events latched for the OLD plan must not release gates of the NEW one
+    m_event_received_from_others.clear();
+    // first fire-channel sample after clear only initialises, never broadcasts
+    m_fire_channel_primed = false;
+    // scope is re-read from the uploaded plan right after this clear
+    m_event_scope.clear();
+
     m_mission_items.clear();
 
     if (m_event_fire_channel != AP_EVENT_DISABLED)
@@ -116,6 +136,17 @@ void CMissionManager::uploadMissionIntoSystem2(const Json_de& plan)
     {
         // parse failed: error already reported to GCS, upload nothing
         return ;
+    }
+
+    // optional event scope of this plan ("de_mission.event_scope"):
+    // filters incoming Sync_EventFire messages that carry a different "sc".
+    if (validateField(plan, "de_mission", Json_de::value_t::object))
+    {
+        const Json_de de_mission = plan["de_mission"];
+        if (validateField(de_mission, "event_scope", Json_de::value_t::string))
+        {
+            m_event_scope = de_mission["event_scope"].get<std::string>();
+        }
     }
 
     extractPlanModule(plan);
@@ -298,6 +329,44 @@ void CMissionManager::extractPlanModule (const Json_de& plan)
  */
 void CMissionManager::deEventFiredExternally(const std::string de_event_sid) 
 {
+    deEventFiredExternally(de_event_sid, std::string(), std::string(), std::string());
+}
+
+/**
+ * @brief external Sync_EventFire handler with de-dup and scope filtering.
+ * 
+ * @param de_event_sid event id ("d")
+ * @param sender message sender (ANDRUAV_PROTOCOL_SENDER), "" if unknown
+ * @param nonce optional "n" field - drops a duplicate delivery of the same fire
+ * @param scope optional "sc" field - dropped only if both sides set a scope and differ
+ */
+void CMissionManager::deEventFiredExternally(const std::string de_event_sid, const std::string sender, const std::string nonce, const std::string scope)
+{
+    // scope filter: drop only when both sides carry a scope and they differ.
+    // events without "sc" (e.g. from the GCS) are accepted by all.
+    if ((m_event_scope.empty() == false) && (scope.empty() == false) && (scope != m_event_scope))
+    {
+        return ;
+    }
+
+    // nonce de-dup: drop a duplicated delivery of the same fire.
+    // events without "n" are always accepted (legacy senders).
+    if (nonce.empty() == false)
+    {
+        const std::string key = sender + "|" + de_event_sid + "|" + nonce;
+        if (m_received_event_keys.find(key) != m_received_event_keys.end())
+        {
+            return ;
+        }
+        m_received_event_keys.insert(key);
+        m_received_event_keys_fifo.push_back(key);
+        while (m_received_event_keys_fifo.size() > 64)
+        {
+            m_received_event_keys.erase(m_received_event_keys_fifo.front());
+            m_received_event_keys_fifo.pop_front();
+        }
+    }
+
     //TODO:: In future you may determine if the event will be used or not, so unneeded events dont need to be stored.
     if (std::find(m_event_received_from_others.begin(), m_event_received_from_others.end(), de_event_sid) == m_event_received_from_others.end())
     {
@@ -474,17 +543,77 @@ void CMissionManager::readFiredEventFromFCB(const mavlink_servo_output_raw_t &se
         return ;
     }
 
+    if (m_fire_channel_primed == false)
+    {   // first sample after start / clearMissionItems only initialises the
+        // last-seen value - it may be a stale servo state, never broadcast it.
+        m_fire_channel_primed = true;
+        m_event_fired_by_me = event_value;
+        return ;
+    }
+
+    if (event_value == AP_EVENT_DISABLED)
+    {   // 0 is "no event": never broadcast, just track the servo state
+        m_event_fired_by_me = event_value;
+        return ;
+    }
+
     if (m_event_fired_by_me != event_value)
     {   // event is not in the list ... i.e. has not been fired yet....
-        m_event_fired_by_me = event_value;
-        CFCBFacade::getInstance().sendErrorMessage(std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0, ERROR_TYPE_LO7ETTA7AKOM, NOTIFICATION_TYPE_WARNING, std::string("Trigger Event:") + std::to_string(event_value));
-        const std::string de_event_sid = std::to_string(event_value);
+        broadcastFiredEvent(event_value);
+    }
+}
 
-        //IMPORTANT: this is a event from servo channel. You need to broadcast it globally.
-        CFCBFacade::getInstance().sendSyncFireEvent(ANDRUAV_PROTOCOL_SENDER_ALL_AGENTS, de_event_sid, false);
-        
-        de::fcb::mission::CMissionManager::getInstance().deEventFiredInternally(de_event_sid);
-        std::cout << _INFO_CONSOLE_TEXT << "Event Triggered: " << std::to_string(event_value) << _NORMAL_CONSOLE_TEXT_ << std::endl;
+
+/**
+ * @brief broadcast a fire event exactly as a servo edge does
+ *  (GCS warning + Sync_EventFire + local latch).
+ *  Used by readFiredEventFromFCB and by the leg-start re-fire for repeated
+ *  event values that produce no PWM edge.
+ * 
+ * @param event_value event id
+ */
+void CMissionManager::broadcastFiredEvent (const int event_value)
+{
+    m_event_fired_by_me = event_value;
+
+    CFCBFacade::getInstance().sendErrorMessage(std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0, ERROR_TYPE_LO7ETTA7AKOM, NOTIFICATION_TYPE_WARNING, std::string("Trigger Event:") + std::to_string(event_value));
+    const std::string de_event_sid = std::to_string(event_value);
+
+    //IMPORTANT: this is a event from servo channel. You need to broadcast it globally.
+    CFCBFacade::getInstance().sendSyncFireEvent(ANDRUAV_PROTOCOL_SENDER_ALL_AGENTS, de_event_sid, fn_makeEventNonce(), m_event_scope, false);
+    
+    de::fcb::mission::CMissionManager::getInstance().deEventFiredInternally(de_event_sid);
+    std::cout << _INFO_CONSOLE_TEXT << "Event Triggered: " << std::to_string(event_value) << _NORMAL_CONSOLE_TEXT_ << std::endl;
+}
+
+
+/**
+ * @brief find the DO_SET_SERVO values of the DO block that runs when nav leg
+ *  nav_seq starts: items with key in (nav_seq, next_nav) where next_nav is the
+ *  first key > nav_seq whose command is a nav command (id <= MAV_CMD_NAV_LAST).
+ *  The last servo write in the block wins, same as on the FC.
+ */
+void CMissionManager::collectLegServoValues (const uint16_t nav_seq, int& fire_v, int& wait_v) const
+{
+    fire_v = -1;
+    wait_v = -1;
+
+    auto it = m_andruav_missions.mission_items.upper_bound(nav_seq);
+    for (; it != m_andruav_missions.mission_items.end(); ++it)
+    {
+        const CMissionItem* item = it->second.get();
+        if (item->m_mission_command <= MAV_CMD_NAV_LAST)
+        {
+            break; // next nav item reached - end of this leg's DO block
+        }
+        if (item->m_mission_command == MAV_CMD_DO_SET_SERVO)
+        {
+            const mavlink_mission_item_int_t cmd = item->getArdupilotMission();
+            const int channel = (int) cmd.param1;
+            const int value   = (int) cmd.param2;
+            if (channel == m_event_fire_channel) fire_v = value;
+            if (channel == m_event_wait_channel) wait_v = value;
+        }
     }
 }
 
@@ -532,6 +661,32 @@ void CMissionManager::handleMissionCurrentCount(const mavlink_mission_current_t 
         CFCBFacade::getInstance().sendMissionItemSequence(std::to_string(seq), true);
     }
 
+    // a new current nav seq means the FC just ran that leg's DO block.
+    // If the block writes the same servo values we already track, no PWM edge
+    // will occur - re-arm / re-fire them here.
+    // Known limit: if two legs that both fire v are so short that the first
+    // fire has not been sampled yet when the second leg starts, one fire can
+    // still be lost.
+    if (m_mavlink_mission_item_last_seq != last)
+    {
+        int fire_v;
+        int wait_v;
+        collectLegServoValues(m_mavlink_mission_item_last_seq, fire_v, wait_v);
+
+        if ((fire_v != -1) && (fire_v != AP_EVENT_DISABLED) && (fire_v == m_event_fired_by_me))
+        {
+            // repeated fire of the same value produces no PWM edge: broadcast now
+            broadcastFiredEvent(fire_v);
+        }
+
+        if ((wait_v != -1) && (wait_v != AP_EVENT_DISABLED) && (wait_v == m_mavlink_event_waiting_for)
+            && (m_event_waiting_for_has_processed == true))
+        {
+            // repeated wait for the same value produces no PWM edge: re-arm the gate
+            setCurrentWaitingEvent(std::to_string(wait_v));
+        }
+    }
+
     m_last_mission_mode = mission_mode;
 }
 
@@ -542,6 +697,10 @@ void CMissionManager::handleMissionCurrentCount(const mavlink_mission_current_t 
  */
 void CMissionManager::onMissionRestart ()
 {
+    // a new run begins: events latched during the previous run must not
+    // release this run's gates
+    m_event_received_from_others.clear();
+
     #ifdef DDEBUG
     std::cout << _LOG_CONSOLE_TEXT << "onMissionRestart: new mission run" << _NORMAL_CONSOLE_TEXT_ << std::endl;
     #endif
@@ -579,7 +738,13 @@ void CMissionManager::readWaitingEventFromFCB(const mavlink_servo_output_raw_t &
         return ;
     }
 
-    if (m_mavlink_event_waiting_for != event_value)
+    if (event_value == AP_EVENT_DISABLED)
+    {   // 0 means "no gate": nothing is waiting
+        m_mavlink_event_waiting_for = event_value;
+        m_event_waiting_for = "";
+        m_event_waiting_for_has_processed = true;
+    }
+    else if (m_mavlink_event_waiting_for != event_value)
     {   // new event has been fired.
         m_mavlink_event_waiting_for = event_value;
         de::fcb::mission::CMissionManager::getInstance().setCurrentWaitingEvent(std::to_string(event_value));

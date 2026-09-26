@@ -458,7 +458,16 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
 
     if (validateField(cmd, "d", Json_de::value_t::string)) {
       // string droneengage event format.
-      m_mission_manager.deEventFiredExternally(cmd["d"].get<std::string>());
+      // optional "n" (dedup nonce) and "sc" (event scope) are handled by the
+      // extended deEventFiredExternally; absent fields keep legacy behaviour.
+      std::string sender;
+      if (validateField(andruav_message, ANDRUAV_PROTOCOL_SENDER, Json_de::value_t::string))
+      {
+          sender = andruav_message[ANDRUAV_PROTOCOL_SENDER].get<std::string>();
+      }
+      const std::string nonce = validateField(cmd, "n", Json_de::value_t::string) ? cmd["n"].get<std::string>() : "";
+      const std::string scope = validateField(cmd, "sc", Json_de::value_t::string) ? cmd["sc"].get<std::string>() : "";
+      m_mission_manager.deEventFiredExternally(cmd["d"].get<std::string>(), sender, nonce, scope);
     }
   } break;
 
