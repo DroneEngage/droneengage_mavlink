@@ -97,6 +97,18 @@ namespace mission
                  *  back to the start / AUTO re-entered at seq <= 1).
                  */
                 void onMissionRestart ();
+
+                /**
+                 * @brief returns the plan_hash of the last DE plan handed to
+                 *  the FC and clears it. Used by OnMissionSaveFinished to echo
+                 *  the applied hash to the GCS.
+                 */
+                inline std::string takePendingPlanHash ()
+                {
+                    const std::string hash = m_pending_plan_hash;
+                    m_pending_plan_hash.clear();
+                    return hash;
+                }
                 
                 /**
                  * @brief scan forward for the next DO_SET_SERVO gate for
@@ -180,6 +192,8 @@ namespace mission
 
                 // optional plan scope (de_mission.event_scope): filters incoming events
                 std::string m_event_scope;
+                // plan_hash of the last DE plan handed to the FC, echoed on MAV_MISSION_ACCEPTED
+                std::string m_pending_plan_hash;
                 // bounded FIFO of seen (sender|event|nonce) keys for duplicate drops
                 std::deque<std::string>  m_received_event_keys_fifo;
                 std::set<std::string>    m_received_event_keys;

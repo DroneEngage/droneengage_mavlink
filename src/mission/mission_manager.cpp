@@ -47,6 +47,8 @@ static std::string fn_makeEventNonce ()
  */
 void CMissionManager::uploadMissionIntoSystem(const std::string& plan_text)
 {
+    m_pending_plan_hash.clear(); // QGC/MP text missions carry no plan_hash
+
     CMissionTranslator cMissionTranslator;
 
     std::unique_ptr<std::map <int, std::unique_ptr<mission::CMissionItem>>> new_mission_items = cMissionTranslator.translateMissionText(plan_text);
@@ -83,6 +85,7 @@ void CMissionManager::uploadMissionIntoSystem(const std::string& plan_text)
  */
 void CMissionManager::clearWayPoints()
 {
+    m_pending_plan_hash.clear();
     
     clearMissionItems();
     m_andruav_missions.clear();
@@ -132,9 +135,20 @@ void CMissionManager::clearMissionItems ()
  */
 void CMissionManager::uploadMissionIntoSystem2(const Json_de& plan)
 {
+    // plan_hash stamped by the GCS is echoed back when the FC accepts the upload
+    if (validateField(plan, "plan_hash", Json_de::value_t::string))
+    {
+        m_pending_plan_hash = plan["plan_hash"].get<std::string>();
+    }
+    else
+    {
+        m_pending_plan_hash.clear();
+    }
+
     if (extractPlanMavlinkMission(plan) == false)
     {
         // parse failed: error already reported to GCS, upload nothing
+        m_pending_plan_hash.clear(); // rejected plan is never handed to the FC
         return ;
     }
 
@@ -153,6 +167,7 @@ void CMissionManager::uploadMissionIntoSystem2(const Json_de& plan)
 
     if (m_mission_items.size()==0)
     {
+        m_pending_plan_hash.clear(); // rejected plan is never handed to the FC
         CFCBFacade::getInstance().sendErrorMessage(std::string(), 0, ERROR_3DR, NOTIFICATION_TYPE_ERROR, "Bad input plan file");
         return ;
     }

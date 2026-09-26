@@ -1045,12 +1045,24 @@ void CFCBMain::OnWayPointsLoadingCompleted() {
 void CFCBMain::OnMissionSaveFinished(const int &result, const int &mission_type,
                                      const std::string &result_msg) {
   if (result == MAV_MISSION_RESULT::MAV_MISSION_ACCEPTED) {
-    m_fcb_facade.sendErrorMessage(std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS),
-                                  0, ERROR_TYPE_LO7ETTA7AKOM,
-                                  NOTIFICATION_TYPE_INFO,
-                                  "mission saved successfully");
+    // echo the plan_hash of the DE plan the FC just accepted so the GCS can
+    // verify it applied the same plan de_comm did. No hash -> legacy message.
+    const std::string plan_hash = de::fcb::mission::CMissionManager::getInstance().takePendingPlanHash();
+    if (plan_hash.empty() == false) {
+      m_fcb_facade.sendErrorMessageWithPlan(
+          std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0,
+          ERROR_TYPE_LO7ETTA7AKOM, NOTIFICATION_TYPE_INFO,
+          "mission saved successfully", plan_hash, "fcb");
+    } else {
+      m_fcb_facade.sendErrorMessage(std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS),
+                                    0, ERROR_TYPE_LO7ETTA7AKOM,
+                                    NOTIFICATION_TYPE_INFO,
+                                    "mission saved successfully");
+    }
     // reloadWayPoints();
   } else {
+    // the FC rejected the upload: no plan applied, drop the pending hash
+    de::fcb::mission::CMissionManager::getInstance().takePendingPlanHash();
     // broadcast error.
     OnMissionACK(result, mission_type, result_msg);
   }

@@ -5,6 +5,7 @@
 #include "./de_common/helpers/json_nlohmann.hpp"
 using Json_de = nlohmann::json;
 #include "./de_common/helpers/helpers.hpp"
+#include "./de_common/helpers/colors.hpp"
 #include "./de_common/de_databus/messages.hpp"
 
 #include "fcb_facade.hpp"
@@ -1025,6 +1026,30 @@ void CFCBFacade::sendSyncFireEvent(const std::string&target_party_id, const std:
                 
     m_module.sendJMSG (target_party_id, message, TYPE_AndruavMessage_Sync_EventFire, internal_only);
    
+}
+
+/**
+ * @brief TYPE_AndruavMessage_Error with "ph" (plan_hash) + "pm" (source)
+ *  added on top of CFacade_Base::sendErrorMessage fields. Lets the GCS verify
+ *  that the FC-side upload applied the plan it sent.
+ */
+void CFCBFacade::sendErrorMessageWithPlan (const std::string&target_party_id, const int& error_number, const int& info_type, const int& notification_type, const std::string& description, const std::string& plan_hash, const std::string& plan_source) const
+{
+    Json_de message =
+        {
+            {"EN", error_number},
+            {"IT", info_type},
+            {"NT", notification_type},
+            {"DS", description},
+            {"ph", plan_hash},
+            {"pm", plan_source}
+        };
+
+    m_module.sendJMSG (target_party_id, message, TYPE_AndruavMessage_Error, false);
+    
+    std::cout << std::endl << _SUCCESS_CONSOLE_BOLD_TEXT_ << " -- sendErrorMessage " << _NORMAL_CONSOLE_TEXT_ << description << std::endl;
+    
+    return ;
 }
 
 /**

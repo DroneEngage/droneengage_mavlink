@@ -110,6 +110,13 @@ namespace fcb
             void sendGeoFenceToTarget(const std::string&target_party_id, const geofence::GEO_FENCE_STRUCT * geo_fenct_struct) const;
             void sendGeoFenceHit(const std::string&target_party_id, const std::string fence_name, const double distance, const bool in_zone, const bool should_keep_outside) const;
 
+            /**
+             * @brief TYPE_AndruavMessage_Error plus optional plan-hash echo
+             *  fields "ph" (hash) and "pm" (source: "fcb"/"comm") used by the
+             *  GCS to verify both modules applied the same plan.
+             */
+            void sendErrorMessageWithPlan(const std::string&target_party_id, const int& error_number, const int& info_type, const int& notification_type, const std::string& description, const std::string& plan_hash, const std::string& plan_source) const;
+
             void sendSyncFireEvent(const std::string&target_party_id, const std::string event_sid, const bool internal_only) const;
             void sendSyncFireEvent(const std::string&target_party_id, const std::string event_sid, const Json_de& json_event_message, const bool internal_only) const;
             void sendSyncFireEvent(const std::string&target_party_id, const std::string event_sid, const std::string nonce, const std::string scope, const bool internal_only) const;
