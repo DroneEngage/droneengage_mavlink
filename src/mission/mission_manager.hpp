@@ -162,6 +162,20 @@ namespace mission
                 void collectLegServoValues (const uint16_t nav_seq, int& fire_v, int& wait_v) const;
 
                 /**
+                 * @brief first key > after_seq whose command is a nav command,
+                 *  -1 if none.
+                 */
+                int nextNavSeq (const int after_seq) const;
+
+                /**
+                 * @brief the nav leg whose DO block writes event_value on the
+                 *  fire channel: the current leg, else the next one (the servo
+                 *  sample can arrive before MISSION_CURRENT reports the new leg).
+                 *  -1 if neither leg fires it (e.g. mission unknown).
+                 */
+                int findLegFiringValue (const int event_value) const;
+
+                /**
                  * @brief broadcast a fire event exactly as a servo edge does
                  *  (GCS warning + Sync_EventFire + local latch).
                  * 
@@ -189,6 +203,9 @@ namespace mission
                 int m_last_gate_log_seq = -1;
                 // false until the first fire-channel servo sample was read
                 bool m_fire_channel_primed = false;
+                // nav seq whose DO-block fire was already broadcast; stops the
+                // servo edge and the leg-start path from both broadcasting it
+                int m_fire_leg_seq = -1;
 
                 // optional plan scope (de_mission.event_scope): filters incoming events
                 std::string m_event_scope;

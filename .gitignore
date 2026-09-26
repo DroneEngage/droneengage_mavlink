@@ -53,3 +53,7 @@ local/
 wiki/mywiki/
 .version
 *.tlog
+
+# standalone test build outputs
+src/test/test_wait_gate
+src/test/*.o

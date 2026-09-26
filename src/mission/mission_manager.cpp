@@ -109,6 +109,7 @@ void CMissionManager::clearMissionItems ()
     m_event_received_from_others.clear();
     // first fire-channel sample after clear only initialises, never broadcasts
     m_fire_channel_primed = false;
+    m_fire_leg_seq = -1;
     // scope is re-read from the uploaded plan right after this clear
     m_event_scope.clear();
 
@@ -574,8 +575,49 @@ void CMissionManager::readFiredEventFromFCB(const mavlink_servo_output_raw_t &se
 
     if (m_event_fired_by_me != event_value)
     {   // event is not in the list ... i.e. has not been fired yet....
+        // SERVO_OUTPUT_RAW and MISSION_CURRENT arrive in either order: if the
+        // leg-start path in handleMissionCurrentCount already broadcast this
+        // leg's fire, only track the servo value - never broadcast twice.
+        const int leg = findLegFiringValue(event_value);
+        if ((leg != -1) && (leg == m_fire_leg_seq))
+        {
+            m_event_fired_by_me = event_value;
+            return ;
+        }
+
         broadcastFiredEvent(event_value);
+        if (leg != -1) m_fire_leg_seq = leg;
     }
+}
+
+
+int CMissionManager::nextNavSeq (const int after_seq) const
+{
+    auto it = m_andruav_missions.mission_items.upper_bound(after_seq);
+    for (; it != m_andruav_missions.mission_items.end(); ++it)
+    {
+        if (it->second->m_mission_command <= MAV_CMD_NAV_LAST) return it->first;
+    }
+
+    return -1;
+}
+
+
+int CMissionManager::findLegFiringValue (const int event_value) const
+{
+    int fire_v;
+    int wait_v;
+
+    const int cur = m_mavlink_mission_item_last_seq;
+    collectLegServoValues(cur, fire_v, wait_v);
+    if (fire_v == event_value) return cur;
+
+    const int next = nextNavSeq(cur);
+    if (next == -1) return -1;
+    collectLegServoValues(next, fire_v, wait_v);
+    if (fire_v == event_value) return next;
+
+    return -1;
 }
 
 
@@ -640,6 +682,7 @@ void CMissionManager::handleMissionCurrentCount(const mavlink_mission_current_t 
     const uint16_t seq = mission_current.seq ;
     const uint16_t last = m_mavlink_mission_item_last_seq;
     const uint8_t mission_mode = mission_current.mission_mode; // 0 unknown, 1 in mission, 2 suspended
+    bool restarted = false;
 
     if (last < seq)
     {
@@ -654,6 +697,7 @@ void CMissionManager::handleMissionCurrentCount(const mavlink_mission_current_t 
     {
         // restart: mission went back to its first item (re-run, AUTO re-entered)
         onMissionRestart();
+        restarted = true;
         std::cout << _INFO_CONSOLE_TEXT << "mission restart (last=" << last << ", seq=" << seq << ")" << _NORMAL_CONSOLE_TEXT_ << std::endl;
         PLOG(plog::info) << "mission restart (last=" << last << ", seq=" << seq << ")";
         m_mavlink_mission_item_last_seq = seq;
@@ -665,33 +709,37 @@ void CMissionManager::handleMissionCurrentCount(const mavlink_mission_current_t 
         std::cout << _INFO_CONSOLE_TEXT << "mission rewind (last=" << last << ", seq=" << seq << ")" << _NORMAL_CONSOLE_TEXT_ << std::endl;
         PLOG(plog::info) << "mission rewind (last=" << last << ", seq=" << seq << ")";
         m_mavlink_mission_item_last_seq = seq;
+        m_fire_leg_seq = -1; // re-flown legs fire again
         CFCBFacade::getInstance().sendMissionItemSequence(std::to_string(seq), true);
     }
     else if ((seq == last) && (seq <= 1) && (m_last_mission_mode != 1) && (mission_mode == 1))
     {
         // AUTO re-entered while still at the first item: same as a restart
         onMissionRestart();
+        restarted = true;
         std::cout << _INFO_CONSOLE_TEXT << "mission restart (last=" << last << ", seq=" << seq << ")" << _NORMAL_CONSOLE_TEXT_ << std::endl;
         PLOG(plog::info) << "mission restart (last=" << last << ", seq=" << seq << ")";
         CFCBFacade::getInstance().sendMissionItemSequence(std::to_string(seq), true);
     }
 
-    // a new current nav seq means the FC just ran that leg's DO block.
-    // If the block writes the same servo values we already track, no PWM edge
-    // will occur - re-arm / re-fire them here.
-    // Known limit: if two legs that both fire v are so short that the first
-    // fire has not been sampled yet when the second leg starts, one fire can
-    // still be lost.
-    if (m_mavlink_mission_item_last_seq != last)
+    // a new current nav seq (or a restart) means the FC just ran that leg's
+    // DO block. The leg start is the primary trigger for its fire: it also
+    // covers a repeated value that produces no PWM edge. m_fire_leg_seq makes
+    // sure the servo-edge path in readFiredEventFromFCB does not broadcast the
+    // same fire again when its sample arrives before or after this message.
+    // Known limit: a leg shorter than one MISSION_CURRENT interval is never
+    // reported as current, so its fire relies on the servo edge alone.
+    if ((m_mavlink_mission_item_last_seq != last) || (restarted == true))
     {
+        const int leg = m_mavlink_mission_item_last_seq;
         int fire_v;
         int wait_v;
-        collectLegServoValues(m_mavlink_mission_item_last_seq, fire_v, wait_v);
+        collectLegServoValues(leg, fire_v, wait_v);
 
-        if ((fire_v != -1) && (fire_v != AP_EVENT_DISABLED) && (fire_v == m_event_fired_by_me))
+        if ((fire_v != -1) && (fire_v != AP_EVENT_DISABLED) && (m_fire_leg_seq != leg))
         {
-            // repeated fire of the same value produces no PWM edge: broadcast now
             broadcastFiredEvent(fire_v);
+            m_fire_leg_seq = leg;
         }
 
         if ((wait_v != -1) && (wait_v != AP_EVENT_DISABLED) && (wait_v == m_mavlink_event_waiting_for)
@@ -715,6 +763,8 @@ void CMissionManager::onMissionRestart ()
     // a new run begins: events latched during the previous run must not
     // release this run's gates
     m_event_received_from_others.clear();
+    // fires of the new run must broadcast again
+    m_fire_leg_seq = -1;
 
     #ifdef DDEBUG
     std::cout << _LOG_CONSOLE_TEXT << "onMissionRestart: new mission run" << _NORMAL_CONSOLE_TEXT_ << std::endl;
