@@ -83,9 +83,20 @@ namespace mission
                 {
                     m_event_waiting_for = event_id;
                     m_event_waiting_for_has_processed = false;
+                    m_last_gate_log_seq = -1;
                 }
 
                 void clearMissionItems ();
+                
+                /**
+                 * @brief scan forward for the next DO_SET_SERVO gate for
+                 *  event on the wait channel. Used for logging only.
+                 * 
+                 * @param from_seq first seq to inspect
+                 * @param event event id
+                 * @return gate servo seq, or -1 if none ahead
+                 */
+                int findWaitGateSeq (const int from_seq, const int event) const;
                 
 
                 /**
@@ -128,6 +139,8 @@ namespace mission
                 int m_mavlink_event_waiting_for = 0;
                 int m_event_fired_by_me = -1;   
                 uint16_t m_mavlink_mission_item_last_seq = 0;
+                // last cur_seq we logged a "latched, waiting for hold" line for
+                int m_last_gate_log_seq = -1;
 
             private:
                 /**

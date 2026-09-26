@@ -11,25 +11,30 @@ PID_SOURCES = $(SRCDIR)/de_pilot/advanced_pid_controller.cpp
 TEST_SOURCES = test_advanced_pid_controller_standalone.cpp
 INTEGRAL_TEST_SOURCES = test_integral_increment.cpp
 DETAILED_TEST_SOURCES = test_integral_detailed.cpp
+WAIT_GATE_TEST_SOURCES = test_wait_gate.cpp
 
 # Object files
 PID_OBJECTS = advanced_pid_controller.o
 TEST_OBJECTS = test_advanced_pid_controller_standalone.o
 INTEGRAL_TEST_OBJECTS = test_integral_increment.o
 DETAILED_TEST_OBJECTS = test_integral_detailed.o
+WAIT_GATE_TEST_OBJECTS = test_wait_gate.o
 
 # Target executables
 TARGET = test_advanced_pid_controller_standalone
 INTEGRAL_TARGET = test_integral_increment
 DETAILED_TARGET = test_integral_detailed
+WAIT_GATE_TARGET = test_wait_gate
 
-.PHONY: all clean test run integral detailed
+.PHONY: all clean test run integral detailed wait-gate
 
 all: $(TARGET)
 
 integral: $(INTEGRAL_TARGET)
 
 detailed: $(DETAILED_TARGET)
+
+wait-gate: $(WAIT_GATE_TARGET)
 
 $(TARGET): $(PID_OBJECTS) $(TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
@@ -38,6 +43,9 @@ $(INTEGRAL_TARGET): $(PID_OBJECTS) $(INTEGRAL_TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
 
 $(DETAILED_TARGET): $(PID_OBJECTS) $(DETAILED_TEST_OBJECTS)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
+
+$(WAIT_GATE_TARGET): $(WAIT_GATE_TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
 
 $(PID_OBJECTS): $(PID_SOURCES)
@@ -52,6 +60,9 @@ $(INTEGRAL_TEST_OBJECTS): $(INTEGRAL_TEST_SOURCES)
 $(DETAILED_TEST_OBJECTS): $(DETAILED_TEST_SOURCES)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(DETAILED_TEST_SOURCES)
 
+$(WAIT_GATE_TEST_OBJECTS): $(WAIT_GATE_TEST_SOURCES)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(WAIT_GATE_TEST_SOURCES)
+
 test: $(TARGET)
 	./$(TARGET)
 
@@ -61,10 +72,13 @@ run-integral: $(INTEGRAL_TARGET)
 run-detailed: $(DETAILED_TARGET)
 	./$(DETAILED_TARGET)
 
+run-wait-gate: $(WAIT_GATE_TARGET)
+	./$(WAIT_GATE_TARGET)
+
 run: test
 
 clean:
-	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET)
+	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET)
 
 # Help target
 help:
@@ -75,6 +89,7 @@ help:
 	@echo "  test         - Build and run main tests"
 	@echo "  run-integral - Build and run integral increment test"
 	@echo "  run-detailed - Build and run detailed integral test"
+	@echo "  run-wait-gate - Build and run wait-gate release test"
 	@echo "  run          - Same as test"
 	@echo "  clean        - Remove built files"
 	@echo "  help         - Show this help message"

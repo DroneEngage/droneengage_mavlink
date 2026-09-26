@@ -13,7 +13,12 @@ using Json_de = nlohmann::json;
 #include "../de_common/de_databus/messages.hpp"
 
 #include "mission_translator.hpp"
+#include "mission_event_logic.hpp"
 #include "mission_manager.hpp"
+
+// keep the literal command ids in mission_event_logic.hpp synced with mavlink
+static_assert(de::fcb::mission::DE_GATE_MAV_CMD_NAV_DELAY    == MAV_CMD_NAV_DELAY);
+static_assert(de::fcb::mission::DE_GATE_MAV_CMD_DO_SET_SERVO == MAV_CMD_DO_SET_SERVO);
 #include "../geofence/fcb_geo_fence_manager.hpp"
 #include "../fcb_facade.hpp"
 #include "../fcb_main.hpp"
@@ -326,55 +331,109 @@ void CMissionManager::processMyWaitingEvent()
 
         if (de::fcb::CFCBMain::getInstance().getAndruavVehicleInfo().flying_mode == VEHICLE_MODE_AUTO)
         {
-            // +3 because setServo & Delay does not appear in Mission Item Reached
-            //      - SetServo (WAIT FOR EVENT)
-            //      - MAV_CMD_NAV_DELAY()
-            //      - Next Mission.
-            // TODO: replace with break mode unless delay is used for timeout.
-            const ANDRUAV_VEHICLE_INFO& andruav_vehicle_info = de::fcb::CFCBMain::getInstance().getAndruavVehicleInfo();
-            
-            // Iterating using range-based for loop
-            for (const auto& pair : m_andruav_missions.mission_items) {
-                const int key = pair.first;
-                
-                // Skip early missions.
-                // remember the logic is: we are waiting for a single event to continue... 
-                // .. not trigerringdifferent missions based on events.
-                if (key < andruav_vehicle_info.current_waypoint) continue;
-                
-                const CMissionItem* item = pair.second.get();
-                
-                if (item->m_mission_command == MAV_CMD_DO_SET_SERVO)
+            int waiting_event;
+            try
+            {
+                waiting_event = std::stoi(m_event_waiting_for);
+            }
+            catch(const std::exception& e)
+            {
+                return ;
+            }
+
+            // A wait gate is SERVO(wait_channel, event) at seq S followed by
+            // NAV_DELAY at seq S+1. ArduPilot runs the SERVO item as soon as the
+            // previous nav leg starts, so releasing while MISSION_CURRENT is
+            // still the waypoint before S would cut the corner and skip that
+            // waypoint. Release only while the vehicle is really holding:
+            // MISSION_CURRENT.seq == S+1 (the NAV_DELAY itself).
+            const uint16_t cur_seq = mavlinksdk::CMavlinkWayPointManager::getInstance().getMissionCurrent().seq;
+            if (cur_seq == 0) return ; // no mission running yet
+
+            const auto it_delay = m_andruav_missions.mission_items.find(cur_seq);
+            const auto it_servo = m_andruav_missions.mission_items.find(cur_seq - 1);
+
+            int cmd_at_cur  = -1;
+            int cmd_at_prev = -1;
+            int prev_param1 = -1;
+            int prev_param2 = -1;
+
+            if (it_delay != m_andruav_missions.mission_items.end())
+            {
+                cmd_at_cur = it_delay->second->m_mission_command;
+            }
+            if (it_servo != m_andruav_missions.mission_items.end())
+            {
+                const CMissionItem* item = it_servo->second.get();
+                cmd_at_prev = item->m_mission_command;
+                const mavlink_mission_item_int_t cmd = item->getArdupilotMission();
+                prev_param1 = (int) cmd.param1;
+                prev_param2 = (int) cmd.param2;
+            }
+
+            if (isGateReleasable(cur_seq, cmd_at_cur, cmd_at_prev, prev_param1, prev_param2, m_event_wait_channel, waiting_event) == false)
+            {
+                // keep the event latched; the next SERVO_OUTPUT_RAW retries
+                if (m_last_gate_log_seq != (int)cur_seq)
                 {
-                    mavlink_mission_item_int_t cmd = item->getArdupilotMission();
-                    if (cmd.param1 !=  m_event_wait_channel) 
+                    m_last_gate_log_seq = cur_seq;
+                    const int gate_seq = findWaitGateSeq(cur_seq, waiting_event);
+                    if (gate_seq != -1)
                     {
-                        // Not a SYNC Event
-                        continue;
+                        std::cout << _INFO_CONSOLE_TEXT << "event " << m_event_waiting_for << " latched, waiting for hold at seq " << (gate_seq + 1) << _NORMAL_CONSOLE_TEXT_ << std::endl;
                     }
-                    
-                    if (cmd.param2 !=  std::stof(m_event_waiting_for)) 
-                    {   // not the event we are looking for.
-                        continue;
+                    else
+                    {
+                        std::cout << _INFO_CONSOLE_TEXT << "event " << m_event_waiting_for << " latched, no gate for it ahead" << _NORMAL_CONSOLE_TEXT_ << std::endl;
                     }
-                    
-                    m_event_waiting_for_has_processed = true;
-                
-                    mavlinksdk::CMavlinkCommand::getInstance().setCurrentMission(item->m_sequence+2);
-                    
-                    std::cout << "Continue from task Key: " << key << std::endl ;
-
-                    // erase it 
-                    m_event_received_from_others.erase(it);
-
-                    return;
                 }
-                
-                std::cout << "mission3: skip" << key << std::endl;
-                
+                return ;
+            }
+
+            m_event_waiting_for_has_processed = true;
+            m_last_gate_log_seq = -1;
+
+            // cur_seq is the NAV_DELAY: jump to the item after it (S+2)
+            mavlinksdk::CMavlinkCommand::getInstance().setCurrentMission(cur_seq + 1);
+
+            std::cout << "Continue from task Key: " << (cur_seq - 1) << std::endl ;
+
+            // erase it 
+            m_event_received_from_others.erase(it);
+
+            return;
+        }
+    }
+}
+
+
+/**
+ * @brief scan forward for the next DO_SET_SERVO gate for event on the wait
+ * channel. Used for logging only - not part of the release decision.
+ * 
+ * @param from_seq first seq to inspect
+ * @param event event id
+ * @return gate servo seq, or -1 if none ahead
+ */
+int CMissionManager::findWaitGateSeq (const int from_seq, const int event) const
+{
+    for (const auto& pair : m_andruav_missions.mission_items)
+    {
+        const int key = pair.first;
+        if (key < from_seq) continue;
+
+        const CMissionItem* item = pair.second.get();
+        if (item->m_mission_command == MAV_CMD_DO_SET_SERVO)
+        {
+            const mavlink_mission_item_int_t cmd = item->getArdupilotMission();
+            if (((int)cmd.param1 == m_event_wait_channel) && ((int)cmd.param2 == event))
+            {
+                return key;
             }
         }
     }
+
+    return -1;
 }
 
 
