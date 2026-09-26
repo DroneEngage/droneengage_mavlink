@@ -89,6 +89,12 @@ namespace mission
                 void clearMissionItems ();
                 
                 /**
+                 * @brief single hook for "a new mission run begins" (seq went
+                 *  back to the start / AUTO re-entered at seq <= 1).
+                 */
+                void onMissionRestart ();
+                
+                /**
                  * @brief scan forward for the next DO_SET_SERVO gate for
                  *  event on the wait channel. Used for logging only.
                  * 
@@ -139,6 +145,8 @@ namespace mission
                 int m_mavlink_event_waiting_for = 0;
                 int m_event_fired_by_me = -1;   
                 uint16_t m_mavlink_mission_item_last_seq = 0;
+                // last MISSION_CURRENT.mission_mode (0 unknown, 1 mission, 2 suspended)
+                uint8_t m_last_mission_mode = 0;
                 // last cur_seq we logged a "latched, waiting for hold" line for
                 int m_last_gate_log_seq = -1;
 

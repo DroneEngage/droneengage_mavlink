@@ -1,6 +1,8 @@
 
 #include <vector>
 
+#include <plog/Log.h>
+
 #include <all/mavlink.h>
 
 #include "../de_common/helpers/colors.hpp"
@@ -85,6 +87,7 @@ void CMissionManager::clearMissionItems ()
     m_event_waiting_for_has_processed = true;
     m_mavlink_event_waiting_for = 0;
     m_mavlink_mission_item_last_seq =0;
+    m_last_mission_mode = 0;
 
     m_mission_items.clear();
 
@@ -491,15 +494,57 @@ void CMissionManager::handleMissionCurrentCount(const mavlink_mission_current_t 
     // IMPORTANT: Ardupilot sends seq of mission items not mission commands.
     
     const uint16_t seq = mission_current.seq ;
-    if (m_mavlink_mission_item_last_seq < seq)
+    const uint16_t last = m_mavlink_mission_item_last_seq;
+    const uint8_t mission_mode = mission_current.mission_mode; // 0 unknown, 1 in mission, 2 suspended
+
+    if (last < seq)
     {
-        for (uint16_t i=m_mavlink_mission_item_last_seq; i<= seq; ++i)
+        for (uint16_t i=last; i<= seq; ++i)
         {
             CFCBFacade::getInstance().sendMissionItemSequence(std::to_string(i));
         }
 
         m_mavlink_mission_item_last_seq = seq;
     }
+    else if ((seq < last) && (seq <= 1))
+    {
+        // restart: mission went back to its first item (re-run, AUTO re-entered)
+        onMissionRestart();
+        std::cout << _INFO_CONSOLE_TEXT << "mission restart (last=" << last << ", seq=" << seq << ")" << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        PLOG(plog::info) << "mission restart (last=" << last << ", seq=" << seq << ")";
+        m_mavlink_mission_item_last_seq = seq;
+        CFCBFacade::getInstance().sendMissionItemSequence(std::to_string(seq), true);
+    }
+    else if (seq < last)
+    {
+        // rewind: GCS set-current or a jump back to an earlier item mid-mission
+        std::cout << _INFO_CONSOLE_TEXT << "mission rewind (last=" << last << ", seq=" << seq << ")" << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        PLOG(plog::info) << "mission rewind (last=" << last << ", seq=" << seq << ")";
+        m_mavlink_mission_item_last_seq = seq;
+        CFCBFacade::getInstance().sendMissionItemSequence(std::to_string(seq), true);
+    }
+    else if ((seq == last) && (seq <= 1) && (m_last_mission_mode != 1) && (mission_mode == 1))
+    {
+        // AUTO re-entered while still at the first item: same as a restart
+        onMissionRestart();
+        std::cout << _INFO_CONSOLE_TEXT << "mission restart (last=" << last << ", seq=" << seq << ")" << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        PLOG(plog::info) << "mission restart (last=" << last << ", seq=" << seq << ")";
+        CFCBFacade::getInstance().sendMissionItemSequence(std::to_string(seq), true);
+    }
+
+    m_last_mission_mode = mission_mode;
+}
+
+
+/**
+ * @brief single hook for "a new mission run begins" (seq went back to the
+ *  start / AUTO re-entered at seq <= 1). Currently logs only.
+ */
+void CMissionManager::onMissionRestart ()
+{
+    #ifdef DDEBUG
+    std::cout << _LOG_CONSOLE_TEXT << "onMissionRestart: new mission run" << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    #endif
 }
 
 /**

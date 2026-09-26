@@ -1033,10 +1033,23 @@ void CFCBFacade::sendSyncFireEvent(const std::string&target_party_id, const std:
  */
 void CFCBFacade::sendMissionItemSequence(const std::string event_sid) const
 {
+    sendMissionItemSequence(event_sid, false);
+}
+
+/**
+ * @param restart when true adds "rs": true so de_comm resets its per-seq
+ *  de-duplication (mission re-run / rewind).
+ */
+void CFCBFacade::sendMissionItemSequence(const std::string event_sid, const bool restart) const
+{
     Json_de message =
     {
         {"s", event_sid}
     };
+    if (restart == true)
+    {
+        message["rs"] = true;
+    }
                 
     m_module.sendJMSG (std::string(""), message, TYPE_AndruavMessage_Mission_Item_Sequence, true);
    

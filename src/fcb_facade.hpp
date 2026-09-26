@@ -132,6 +132,7 @@ namespace fcb
              */
             std::int64_t sendUdpProxyMavlink(const mavlink_message_t& mavlink_message, de::comm::CUDPProxy& udp_client) const;
             void sendMissionItemSequence(const std::string event_sid) const;
+            void sendMissionItemSequence(const std::string event_sid, const bool restart) const;
             
         public:
 
