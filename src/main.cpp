@@ -16,6 +16,7 @@
 #include "./de_common/helpers/util_rpi.hpp"
 #include "./mission/mission_manager.hpp"
 #include "./mission/missions.hpp"
+#include "./mission/nav_adapter.hpp"
 #include "./swarm/fcb_swarm_follower.hpp"
 #include "./swarm/fcb_swarm_manager.hpp"
 #include "fcb_andruav_message_parser.hpp"
@@ -57,6 +58,7 @@ using namespace de;
         TYPE_AndruavMessage_DEPilot_Control,                                   \
         TYPE_AndruavMessage_PRECLAND_TARGET,                                   \
         TYPE_AndruavMessage_PRECLAND_STATUS,                                   \
+        TYPE_AndruavMessage_NAV_ADAPTER_ACTION,                              \
         TYPE_AndruavMessage_CONFIG_ACTION, TYPE_AndruavMessage_DUMMY           \
   }
 
@@ -194,6 +196,10 @@ void onReceive(const char *message, int len, Json_de jMsg) {
 
       if (messageType == TYPE_AndruavModule_ID) {
         cFCBMain.setPartyID(cModule.getPartyId(), cModule.getGroupId());
+
+        // P2-04: announce nav-adapter support to de_comm on every
+        // registration ack (also covers a de_comm restart)
+        fcb::mission::CNavAdapter::getInstance().sendHello();
 
         const int status = cmd["g"].get<int>();
         // TODO: Status Message should be a separate message

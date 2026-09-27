@@ -58,5 +58,5 @@ wiki/mywiki/
 # standalone test build outputs
 src/test/test_wait_gate
 src/test/test_saved_mission_guard
-src/test/test_saved_mission_guard
+src/test/test_nav_adapter_logic
 src/test/*.o

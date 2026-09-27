@@ -13,6 +13,7 @@ INTEGRAL_TEST_SOURCES = test_integral_increment.cpp
 DETAILED_TEST_SOURCES = test_integral_detailed.cpp
 WAIT_GATE_TEST_SOURCES = test_wait_gate.cpp
 SAVED_MISSION_GUARD_TEST_SOURCES = test_saved_mission_guard.cpp
+NAV_ADAPTER_LOGIC_TEST_SOURCES = test_nav_adapter_logic.cpp
 
 # Object files
 PID_OBJECTS = advanced_pid_controller.o
@@ -21,6 +22,7 @@ INTEGRAL_TEST_OBJECTS = test_integral_increment.o
 DETAILED_TEST_OBJECTS = test_integral_detailed.o
 WAIT_GATE_TEST_OBJECTS = test_wait_gate.o
 SAVED_MISSION_GUARD_TEST_OBJECTS = test_saved_mission_guard.o
+NAV_ADAPTER_LOGIC_TEST_OBJECTS = test_nav_adapter_logic.o
 
 # Target executables
 TARGET = test_advanced_pid_controller_standalone
@@ -28,8 +30,9 @@ INTEGRAL_TARGET = test_integral_increment
 DETAILED_TARGET = test_integral_detailed
 WAIT_GATE_TARGET = test_wait_gate
 SAVED_MISSION_GUARD_TARGET = test_saved_mission_guard
+NAV_ADAPTER_LOGIC_TARGET = test_nav_adapter_logic
 
-.PHONY: all clean test run integral detailed wait-gate saved-mission-guard
+.PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic
 
 all: $(TARGET)
 
@@ -40,6 +43,8 @@ detailed: $(DETAILED_TARGET)
 wait-gate: $(WAIT_GATE_TARGET)
 
 saved-mission-guard: $(SAVED_MISSION_GUARD_TARGET)
+
+nav-adapter-logic: $(NAV_ADAPTER_LOGIC_TARGET)
 
 $(TARGET): $(PID_OBJECTS) $(TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
@@ -54,6 +59,9 @@ $(WAIT_GATE_TARGET): $(WAIT_GATE_TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
 
 $(SAVED_MISSION_GUARD_TARGET): $(SAVED_MISSION_GUARD_TEST_OBJECTS)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
+
+$(NAV_ADAPTER_LOGIC_TARGET): $(NAV_ADAPTER_LOGIC_TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
 
 $(PID_OBJECTS): $(PID_SOURCES)
@@ -74,6 +82,9 @@ $(WAIT_GATE_TEST_OBJECTS): $(WAIT_GATE_TEST_SOURCES)
 $(SAVED_MISSION_GUARD_TEST_OBJECTS): $(SAVED_MISSION_GUARD_TEST_SOURCES)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(SAVED_MISSION_GUARD_TEST_SOURCES)
 
+$(NAV_ADAPTER_LOGIC_TEST_OBJECTS): $(NAV_ADAPTER_LOGIC_TEST_SOURCES)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(NAV_ADAPTER_LOGIC_TEST_SOURCES)
+
 test: $(TARGET)
 	./$(TARGET)
 
@@ -89,10 +100,13 @@ run-wait-gate: $(WAIT_GATE_TARGET)
 run-saved-mission-guard: $(SAVED_MISSION_GUARD_TARGET)
 	./$(SAVED_MISSION_GUARD_TARGET)
 
+run-nav-adapter-logic: $(NAV_ADAPTER_LOGIC_TARGET)
+	./$(NAV_ADAPTER_LOGIC_TARGET)
+
 run: test
 
 clean:
-	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET)
+	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET)
 
 # Help target
 help:

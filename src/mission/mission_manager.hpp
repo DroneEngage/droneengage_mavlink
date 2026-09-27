@@ -163,6 +163,13 @@ namespace mission
                     return m_andruav_missions;      
                 } 
 
+                /**
+                 * @brief seq-0 synthesized home item shared by the v1 plan
+                 *  loader and the P2-04 nav adapter: waypoint at the FC home
+                 *  position (0,0,0 when no home is known yet).
+                 */
+                static mavlink_mission_item_int_t makeHomeMissionItem ();
+
             protected:
 
                 inline void addMissionItem(int id, std::unique_ptr<CMissionItem> item) {

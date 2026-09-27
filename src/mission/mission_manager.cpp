@@ -18,6 +18,7 @@ using Json_de = nlohmann::json;
 #include "mission_translator.hpp"
 #include "mission_event_logic.hpp"
 #include "mission_manager.hpp"
+#include "nav_adapter.hpp"
 
 // keep the literal command ids in mission_event_logic.hpp synced with mavlink
 static_assert(de::fcb::mission::DE_GATE_MAV_CMD_NAV_DELAY    == MAV_CMD_NAV_DELAY);
@@ -39,6 +40,35 @@ static std::string fn_makeEventNonce ()
         std::chrono::system_clock::now().time_since_epoch()).count();
     return std::to_string(ms) + "-" + std::to_string(++s_counter);
 }
+
+/**
+ * @brief seq-0 home item shared by the v1 loader (extractPlanMavlinkMission)
+ *  and the P2-04 nav adapter. Position comes from the FC HOME_POSITION
+ *  (degE7); when no home is known the item is left at 0,0,0.
+ */
+mavlink_mission_item_int_t CMissionManager::makeHomeMissionItem ()
+{
+    mavlink_mission_item_int_t item = {};
+    item.seq = 0;
+    item.autocontinue = 1;
+    item.current = false;
+    item.command = MAV_CMD_NAV_WAYPOINT;
+    item.frame = MAV_FRAME_GLOBAL_RELATIVE_ALT;
+    item.mission_type = MAV_MISSION_TYPE_MISSION;
+
+    mavlinksdk::CVehicle &vehicle = mavlinksdk::CVehicle::getInstance();
+    const mavlink_home_position_t& home_pos = vehicle.getMsgHomePosition();
+    if ((home_pos.latitude != 0) && (home_pos.longitude != 0))
+    {
+        // HOME_POSITION latitude/longitude are already degE7.
+        item.x = home_pos.latitude;
+        item.y = home_pos.longitude;
+        item.z = 0;
+    }
+
+    return item;
+}
+
 
 /**
  * @brief only Mavlink Mission Upload for Mission Planner & QGC files.
@@ -209,13 +239,8 @@ bool CMissionManager::extractPlanMavlinkMission (const Json_de& plan)
             {
                 // mission seq zero is the home position: always create it so that
                 // seq 1..n of mav_waypoints map directly onto the uploaded mission.
-                mavlink_mission_item_int_t mavlink_mission_item = {};
-                mavlink_mission_item.seq = 0; // message zero is home
-                mavlink_mission_item.autocontinue = 1;
-                mavlink_mission_item.current = false;
-                mavlink_mission_item.command = MAV_CMD_NAV_WAYPOINT;
-                mavlink_mission_item.frame = MAV_FRAME_GLOBAL_RELATIVE_ALT;
-                mavlink_mission_item.mission_type = MAV_MISSION_TYPE_MISSION;
+                mavlink_mission_item_int_t mavlink_mission_item =
+                    makeHomeMissionItem(); // seq 0, waypoint at the FC home
 
                 bool home_found = false;
                 if (validateField(plan, "unit",Json_de::value_t::object))
@@ -238,25 +263,11 @@ bool CMissionManager::extractPlanMavlinkMission (const Json_de& plan)
                     }
                 }
 
-                if (home_found == false)
+                if ((home_found == false)
+                    && (mavlink_mission_item.x == 0)
+                    && (mavlink_mission_item.y == 0))
                 {
-                    mavlinksdk::CVehicle &vehicle =  mavlinksdk::CVehicle::getInstance();
-                    const mavlink_home_position_t& home_pos = vehicle.getMsgHomePosition();
-
-                    if ((home_pos.latitude != 0) && (home_pos.longitude != 0))
-                    {
-                        // HOME_POSITION latitude/longitude are already degE7.
-                        mavlink_mission_item.x = home_pos.latitude;
-                        mavlink_mission_item.y = home_pos.longitude;
-                        mavlink_mission_item.z = 0;
-                    }
-                    else
-                    {
-                        mavlink_mission_item.x = 0;
-                        mavlink_mission_item.y = 0;
-                        mavlink_mission_item.z = 0;
-                        std::cout << _LOG_CONSOLE_TEXT << "extractPlanMavlinkMission: no unit.home and no FC home position, seq 0 set to 0,0,0" << _NORMAL_CONSOLE_TEXT_ << std::endl;
-                    }
+                    std::cout << _LOG_CONSOLE_TEXT << "extractPlanMavlinkMission: no unit.home and no FC home position, seq 0 set to 0,0,0" << _NORMAL_CONSOLE_TEXT_ << std::endl;
                 }
                     
                 de::fcb::mission::CMissionItem *mission_item = de::fcb::mission::CMissionItemBuilder::getClassByMavlinkCMD(mavlink_mission_item);
@@ -413,6 +424,9 @@ void CMissionManager::deEventFiredInternally(const std::string de_event_sid)
  */
 void CMissionManager::processMyWaitingEvent()
 {
+    // P2-04: a v2 package owns the FC mission - v1 wait-gate logic is off
+    if (CNavAdapter::getInstance().isV2Active()) return ;
+
     if (m_event_waiting_for_has_processed) return ;
 
     std::vector<std::string>::iterator it = std::find(m_event_received_from_others.begin(), m_event_received_from_others.end(), m_event_waiting_for);
@@ -537,6 +551,9 @@ int CMissionManager::findWaitGateSeq (const int from_seq, const int event) const
  */
 void CMissionManager::readFiredEventFromFCB(const mavlink_servo_output_raw_t &servo_output_raw)
 {
+    // P2-04: a v2 package owns the FC mission - v1 servo-event logic is off
+    if (CNavAdapter::getInstance().isV2Active()) return ;
+
     // no need to get here with every event.
     int event_value;
     switch (m_event_fire_channel)
@@ -683,10 +700,21 @@ void CMissionManager::collectLegServoValues (const uint16_t nav_seq, int& fire_v
 void CMissionManager::handleMissionCurrentCount(const mavlink_mission_current_t &mission_current)
 {
     // IMPORTANT: Ardupilot sends seq of mission items not mission commands.
-    
+
     const uint16_t seq = mission_current.seq ;
     const uint16_t last = m_mavlink_mission_item_last_seq;
     const uint8_t mission_mode = mission_current.mission_mode; // 0 unknown, 1 in mission, 2 suspended
+
+    // P2-04: a v2 package owns the FC mission - the v1 servo-leg logic and
+    // Mission_Item_Sequence (6518) are off. The seq/mode trackers still
+    // follow the FC so v1 resumes without a phantom restart on unload.
+    if (CNavAdapter::getInstance().isV2Active())
+    {
+        m_mavlink_mission_item_last_seq = seq;
+        m_last_mission_mode = mission_mode;
+        return ;
+    }
+
     bool restarted = false;
 
     if (last < seq)
@@ -782,6 +810,9 @@ void CMissionManager::onMissionRestart ()
  */
 void CMissionManager::readWaitingEventFromFCB(const mavlink_servo_output_raw_t &servo_output_raw)
 {
+    // P2-04: a v2 package owns the FC mission - v1 servo-event logic is off
+    if (CNavAdapter::getInstance().isV2Active()) return ;
+
     // Events that I am waiting for from other drones or modules.
     int event_value;
     switch (m_event_wait_channel)

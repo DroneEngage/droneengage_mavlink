@@ -33,6 +33,18 @@ void CMavlinkWayPointManager::clearWayPoints ()
 
 }
 
+
+/**
+ * @brief abort an in-flight read/write transfer (TASK-P2-04 nav adapter
+ *  deadline). Returns the state machine to IDLE; late FC replies are then
+ *  ignored by the state guards in the handle_* methods.
+ */
+void CMavlinkWayPointManager::cancel ()
+{
+    m_mission_waiting_for_seq = 0;
+    m_state = WAYPOINT_STATE_IDLE;
+}
+
 /**
  * @brief Upload Mission to Ardupilot.
  * This is the entery function.

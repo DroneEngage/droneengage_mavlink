@@ -10,6 +10,7 @@
 #include "./geofence/fcb_geo_fence_base.hpp"
 #include "./geofence/fcb_geo_fence_manager.hpp"
 #include "./mission/saved_mission_guard.hpp"
+#include "./mission/nav_adapter.hpp"
 #include "defines.hpp"
 #include "fcb_modes.hpp"
 #include "plog/Initializers/RollingFileInitializer.h"
@@ -309,11 +310,14 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
           m_fcbMain.getAndruavVehicleInfo();
       if (mission::shouldApplySavedMission(
               m_is_system, vehicle_info.is_armed, vehicle_info.is_flying,
-              m_mission_manager.isDePlanActive()) == false) {
+              m_mission_manager.isDePlanActive(),
+              mission::CNavAdapter::getInstance().isV2Active()) == false) {
         const std::string reason =
             (vehicle_info.is_armed || vehicle_info.is_flying)
                 ? "vehicle armed"
-                : "DE plan active";
+                : (mission::CNavAdapter::getInstance().isV2Active()
+                       ? "v2 package active"
+                       : "DE plan active");
         std::cout << _INFO_CONSOLE_BOLD_TEXT << "UploadWayPoints: "
                   << _ERROR_CONSOLE_BOLD_TEXT_
                   << "Saved cloud mission not applied: " << reason
@@ -343,6 +347,9 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
     }
 
     std::string plan_text = cmd["a"];
+    // P2-04: a GCS-sent v1 upload ends v2 ownership of the FC mission
+    // (de_comm blocks these during a v2 run, so this only fires out-of-run)
+    mission::CNavAdapter::getInstance().setV2Active(false);
     geofence::CGeoFenceManager::getInstance().uploadFencesIntoSystem(plan_text);
     m_mission_manager.uploadMissionIntoSystem(plan_text);
   } break;
@@ -367,11 +374,14 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
           m_fcbMain.getAndruavVehicleInfo();
       if (mission::shouldApplySavedMission(
               m_is_system, vehicle_info.is_armed, vehicle_info.is_flying,
-              m_mission_manager.isDePlanActive()) == false) {
+              m_mission_manager.isDePlanActive(),
+              mission::CNavAdapter::getInstance().isV2Active()) == false) {
         const std::string reason =
             (vehicle_info.is_armed || vehicle_info.is_flying)
                 ? "vehicle armed"
-                : "DE plan active";
+                : (mission::CNavAdapter::getInstance().isV2Active()
+                       ? "v2 package active"
+                       : "DE plan active");
         std::cout << _INFO_CONSOLE_BOLD_TEXT << "Upload_DE_Mission: "
                   << _ERROR_CONSOLE_BOLD_TEXT_
                   << "Saved cloud mission not applied: " << reason
@@ -406,11 +416,24 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
 
     const Json_de plan_object = cmd["j"];
 
+    // P2-04: a GCS-sent v1 upload ends v2 ownership of the FC mission
+    mission::CNavAdapter::getInstance().setV2Active(false);
+
     // CMissionManager::getInstance().
     geofence::CGeoFenceManager::getInstance().uploadFencesIntoSystem(
         plan_object);
 
     m_mission_manager.uploadMissionIntoSystem2(plan_object);
+  } break;
+
+  // P2-04: mission supervisor actions are intermodule-only; de_comm blocks
+  // server-sourced 6540 before it is forwarded, and the routing type is
+  // checked again here (a GCS can never drive the nav adapter).
+  case TYPE_AndruavMessage_NAV_ADAPTER_ACTION: {
+    if (m_is_inter_module == false)
+      break;
+
+    mission::CNavAdapter::getInstance().handleActionMessage(cmd);
   } break;
 
   case TYPE_AndruavMessage_GeoFence: {

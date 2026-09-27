@@ -28,6 +28,7 @@
 #include "./geofence/fcb_geo_fence_base.hpp"
 #include "./geofence/fcb_geo_fence_manager.hpp"
 #include "./mission/mission_manager.hpp"
+#include "./mission/nav_adapter.hpp"
 #include "./tracking/fcb_tracking_manager.hpp"
 #include "./precland/fcb_precland_manager.hpp"
 #include "./de_pilot/fcb_de_pilot_manager.hpp"
@@ -596,6 +597,9 @@ void CFCBMain::loopScheduler() {
     if (m_counter % 10 == 0) { // each 100 msec
       fcb_swarm_leader.handleSwarmsAsLeader();
 
+      // P2-04: nav adapter action deadlines / resend / mode-status diff
+      mission::CNavAdapter::getInstance().onTick();
+
       // Update DRONEENGAGE_PILOT operations
       if (de::fcb::depilot::CDEPilotManager::getInstance().getActive()) {
         updateDEPilotOperations();
@@ -1015,6 +1019,9 @@ void CFCBMain::OnMissionACK(const int &result, const int &mission_type,
 void CFCBMain::OnWaypointReached(const int &seq) {
   m_andruav_vehicle_info.current_waypoint = seq;
   m_fcb_facade.sendWayPointReached(std::string(), seq);
+
+  // P2-04: supervisor status stream (only emits while a v2 package is active)
+  mission::CNavAdapter::getInstance().onWaypointReached(seq);
   
   Json_de mavlink_event_message = Json_de::object();
   mavlink_event_message["sequence"] = seq;
@@ -1025,6 +1032,10 @@ void CFCBMain::OnWaypointReached(const int &seq) {
 
 void CFCBMain::OnWayPointReceived(
     const mavlink_mission_item_int_t &mission_item_int) {
+  // P2-04: nav adapter collects items during its own read-back; the local
+  // mission cache below is fed either way
+  mission::CNavAdapter::getInstance().onWayPointReceived(mission_item_int);
+
   if (mission_item_int.mission_type == MAV_MISSION_TYPE_MISSION) {
     mission::CMissionItem *mission_item =
         mission::CMissionItemBuilder::getClassByMavlinkCMD(mission_item_int);
@@ -1040,6 +1051,10 @@ void CFCBMain::OnWayPointReceived(
 }
 
 void CFCBMain::OnWayPointsLoadingCompleted() {
+  // P2-04: a v2 read-back is consumed by the adapter (its result carries
+  // the compare verdict); the GCS waypoint view is refreshed either way
+  mission::CNavAdapter::getInstance().onWayPointsLoadingCompleted();
+
   // ?Please check if we need to notify GCS.
   // notify that mission has been updated
   m_fcb_facade.sendWayPoints(std::string());
@@ -1056,6 +1071,13 @@ void CFCBMain::OnWayPointsLoadingCompleted() {
  */
 void CFCBMain::OnMissionSaveFinished(const int &result, const int &mission_type,
                                      const std::string &result_msg) {
+  // P2-04: a v2 load owns this ACK - result goes to de_comm via 6541 and
+  // no v1 plan-hash echo / GCS broadcast is emitted
+  if (mission::CNavAdapter::getInstance().onMissionSaveFinished(result,
+                                                              result_msg)) {
+    return;
+  }
+
   de::fcb::mission::CMissionManager::getInstance().onMissionSaveFinished(
       result == MAV_MISSION_RESULT::MAV_MISSION_ACCEPTED);
 
@@ -1095,6 +1117,9 @@ void CFCBMain::OnMissionCurrentChanged(
   // item can be ANYTHING it is just a SYNC with other modules that has waiting
   // events linked to waypoints mission-items using. so instead of Filtering
   // message I have chosen to sent.
+
+  // P2-04: nav adapter (goto confirm + "current" status while v2 is active)
+  mission::CNavAdapter::getInstance().onMissionCurrentChanged(mission_current);
 
   // IMPORTANT: Ardupilot sends seq of mission items not mission commands.
   de::fcb::mission::CMissionManager::getInstance().handleMissionCurrentCount(

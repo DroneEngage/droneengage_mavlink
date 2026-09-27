@@ -1,0 +1,202 @@
+#ifndef NAV_ADAPTER_LOGIC_H_
+#define NAV_ADAPTER_LOGIC_H_
+
+/**
+ * @file nav_adapter_logic.hpp
+ * @brief pure helpers for the NAV_ADAPTER (TASK-P2-04): wire item compare,
+ *  action validation and deadline math. No MAVLink SDK, no module state -
+ *  nav_adapter.cpp converts mavlink_mission_item_int_t <-> NavItemNorm at
+ *  the boundary.
+ *
+ * Wire item form (PROTOCOL.md, 6540 NAV_ADAPTER_ACTION):
+ *   {"c": <MAV_CMD>, "ft": <MAV_FRAME>, "mv": [p1,p2,p3,p4,lat,lng,alt]}
+ *   lat/lng in degrees, alt in metres. Seq on the FC is (index + 1); seq 0
+ *   is the synthesized home item and is NEVER compared.
+ *
+ * Compare tolerances (FC may normalize what it stores):
+ *   - command: exact
+ *   - frame: exact, except MAV_FRAME_MISSION(2) -> MAV_FRAME_GLOBAL(0),
+ *     which AP_Mission applies to items whose location is unused (RTL,
+ *     DO_*). SITL-verified.
+ *   - params 1..4: |a-b| <= 1e-4, except the per-command params the FC
+ *     provably rewrites (navParamRelaxed, SITL findings documented there)
+ *   - x/y (lat/lng): within NAV_XY_TOLERANCE_E7 degE7 — AP_Mission stores
+ *     coordinates through a float32, so degE7 ints above 2^24 (~1.7 deg)
+ *     lose up to ~32 units of precision on the round trip
+ *   - z (alt): |a-b| <= 0.01 m
+ */
+
+#include <cmath>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "../de_common/helpers/json_nlohmann.hpp"
+using Json_de = nlohmann::json;
+
+namespace de
+{
+namespace fcb
+{
+namespace mission
+{
+
+// normalized comparison form: lat/lng already in degE7 integers
+struct NavItemNorm
+{
+    int      c = 0;             // MAV_CMD
+    int      ft = 0;            // MAV_FRAME
+    double   p[4] = {0,0,0,0};  // params 1..4
+    int64_t  x = 0;             // lat, degE7
+    int64_t  y = 0;             // lng, degE7
+    double   z = 0;             // alt, metres
+};
+
+constexpr double  NAV_PARAM_TOLERANCE   = 1e-4;
+constexpr double  NAV_ALT_TOLERANCE     = 0.01;
+// degE7: float32 round-trip inside AP_Mission can lose ~32 units (2^24
+// mantissa on a ~3.5e8 value); 64 covers two round trips with margin
+constexpr int64_t NAV_XY_TOLERANCE_E7   = 64;
+
+/**
+ * @brief frame compare: AP_Mission normalizes MAV_FRAME_MISSION (2) to
+ *  MAV_FRAME_GLOBAL (0) when storing an item whose location is unused
+ *  (e.g. NAV_RTL, DO_*). SITL-verified on copter.
+ */
+inline bool navFrameEqual (const int expected, const int actual)
+{
+    return (expected == actual) || (expected == 2 && actual == 0);
+}
+
+/**
+ * @brief wire params whose value the FC provably rewrites on storage —
+ *  skip their equality check. Every entry MUST carry the SITL evidence.
+ *
+ *  MAV_CMD_NAV_WAYPOINT (16), param2 (acceptance radius):
+ *      copter drops it - wire 5.0 reads back 0.0 (SITL quad, P2-04).
+ *  MAV_CMD_NAV_LOITER_TIME (19), param3 (loiter radius):
+ *      wire 0 reads back 1.0 - AP writes its default turn radius.
+ */
+inline bool navParamRelaxed (const int command, const int param_index)
+{
+    switch (command)
+    {
+    case 16: // MAV_CMD_NAV_WAYPOINT
+        return param_index == 1;
+    case 19: // MAV_CMD_NAV_LOITER_TIME
+        return param_index == 2;
+    default:
+        return false;
+    }
+}
+
+/// wire item {"c","ft","mv[7]"} -> normalized (degE7 x/y)
+inline NavItemNorm navNormFromWire (const int c, const int ft, const Json_de& mv)
+{
+    NavItemNorm n;
+    n.c = c;
+    n.ft = ft;
+    for (int i = 0; i < 4; ++i) n.p[i] = mv[i].get<double>();
+    n.x = (int64_t) llround(mv[4].get<double>() * 1e7);
+    n.y = (int64_t) llround(mv[5].get<double>() * 1e7);
+    n.z = mv[6].get<double>();
+    return n;
+}
+
+inline bool navItemEqual (const NavItemNorm& expected, const NavItemNorm& actual)
+{
+    if (expected.c != actual.c) return false;
+    if (!navFrameEqual(expected.ft, actual.ft)) return false;
+    for (int i = 0; i < 4; ++i)
+        if (!navParamRelaxed(expected.c, i) &&
+            std::fabs(expected.p[i] - actual.p[i]) > NAV_PARAM_TOLERANCE) return false;
+    if (std::llabs(expected.x - actual.x) > NAV_XY_TOLERANCE_E7) return false;
+    if (std::llabs(expected.y - actual.y) > NAV_XY_TOLERANCE_E7) return false;
+    if (std::fabs(expected.z - actual.z) > NAV_ALT_TOLERANCE) return false;
+    return true;
+}
+
+/**
+ * @brief compare read-back FC items against the expected wire items.
+ * @param expected normalized wire items, index i has FC seq (i+1)
+ * @param actual   read-back items keyed by FC seq (seq 0 = home, skipped)
+ * @return 0 on match; the 1-based seq of the first mismatch; -1 when an
+ *  expected seq is missing (or extra trailing items exist)
+ */
+inline int navFindMismatch (const std::vector<NavItemNorm>& expected,
+                            const std::map<int, NavItemNorm>& actual)
+{
+    for (int i = 0; i < (int) expected.size(); ++i)
+    {
+        const int seq = i + 1;
+        const auto it = actual.find(seq);
+        if (it == actual.end()) return -1;
+        if (!navItemEqual(expected[i], it->second)) return seq;
+    }
+    // extra items beyond the package are a mismatch too (stale tail)
+    for (const auto& kv : actual)
+        if (kv.first > (int) expected.size()) return -1;
+    return 0;
+}
+
+// action names accepted on 6540 (a-field)
+inline bool navActionKnown (const std::string& a)
+{
+    return (a == "load") || (a == "check") || (a == "goto")
+        || (a == "hold") || (a == "unload");
+}
+
+/// deadline budget per action, milliseconds
+inline int navActionDeadlineMs (const std::string& a)
+{
+    if (a == "load" || a == "check") return 30000;
+    return 3000; // goto / hold and any short action
+}
+
+/**
+ * @brief validate a NAV_ADAPTER_ACTION "ms" payload.
+ * @return "" when valid; a short reason string otherwise.
+ */
+inline std::string navActionValidate (const Json_de& cmd)
+{
+    if (!cmd.is_object()) return "not an object";
+    if (!cmd.contains("a") || !cmd["a"].is_string()) return "missing 'a'";
+    const std::string a = cmd["a"].get<std::string>();
+    if (!cmd.contains("id") || !cmd["id"].is_number_integer()) return "missing 'id'";
+
+    if (a == "load" || a == "check")
+    {
+        if (!cmd.contains("items") || !cmd["items"].is_array()) return "missing 'items'";
+        int i = 0;
+        for (const Json_de& it : cmd["items"])
+        {
+            const std::string path = "items[" + std::to_string(i++) + "]";
+            if (!it.is_object()) return path + " not an object";
+            if (!it.contains("c") || !it["c"].is_number_integer()) return path + " bad 'c'";
+            if (!it.contains("ft") || !it["ft"].is_number_integer()) return path + " bad 'ft'";
+            if (!it.contains("mv") || !it["mv"].is_array() || it["mv"].size() != 7)
+                return path + " 'mv' must be 7 numbers";
+            for (int k = 0; k < 7; ++k)
+                if (!it["mv"][k].is_number()) return path + " 'mv' must be 7 numbers";
+        }
+        return "";
+    }
+
+    if (a == "goto")
+    {
+        if (!cmd.contains("seq") || !cmd["seq"].is_number_integer()) return "missing 'seq'";
+        if (cmd["seq"].get<int>() < 1) return "'seq' must be >= 1";
+        return "";
+    }
+
+    if (a == "hold" || a == "unload") return "";
+
+    return "unknown action '" + a + "'";
+}
+
+}
+}
+}
+
+#endif

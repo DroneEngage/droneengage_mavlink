@@ -33,16 +33,18 @@ namespace mission
  * @param armed          vehicle armed state
  * @param flying         vehicle flying state
  * @param de_plan_active a DE plan was uploaded and accepted by the FC
- *                       (Phase 2 P2-04 adds v2 package state to this check)
+ * @param v2_active      a Phase-2 package owns the FC mission (P2-04)
  */
 inline bool shouldApplySavedMission (const bool is_system,
                                      const bool armed,
                                      const bool flying,
-                                     const bool de_plan_active)
+                                     const bool de_plan_active,
+                                     const bool v2_active)
 {
     if (is_system == false) return true;        // normal GCS upload path
     if (armed || flying) return false;          // never swap the mission in flight
     if (de_plan_active) return false;           // an uploaded DE plan is running
+    if (v2_active) return false;                // a v2 package owns the mission
 
     return true;
 }

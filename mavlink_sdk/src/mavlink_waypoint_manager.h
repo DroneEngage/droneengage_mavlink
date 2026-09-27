@@ -84,6 +84,15 @@ class CMavlinkWayPointManager
             void clearWayPoints();
             void saveWayPoints (std::map <int, mavlink_mission_item_int_t> mavlink_mission, const MAV_MISSION_TYPE& mission_type);
 
+            /**
+             * @brief abort an in-flight transfer and return the manager to
+             *  IDLE (TASK-P2-04: nav adapter action timeout). Stray FC
+             *  replies are ignored once the state is IDLE.
+             */
+            void cancel();
+
+            inline int getState () const { return m_state; }
+
             void handle_mission_ack   (const mavlink_mission_ack_t& mission_ack);
             void handle_mission_count (const mavlink_mission_count_t& mission_count);
             void handle_mission_current   (const mavlink_mission_current_t& mission_current);
