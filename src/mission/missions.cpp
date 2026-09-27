@@ -285,7 +285,8 @@ Json_de CContinue_And_Change_Altitude_Step::getAndruavMission()
         {"t", TYPE_CMissionAction_CONTINUE_AND_CHANGE_ALT},
         {"s", this->m_sequence},
         {"c", this->m_ascend_descent_command},
-        {"a", this->m_desired_altitude}
+        {"a", this->m_desired_altitude},
+        {"ft", this->m_frame}
     };
 
     return message;
@@ -527,7 +528,8 @@ Json_de CLoiter_Turns_Step::getAndruavMission()
         {"x", this->m_xtrack_location},
         {"a", this->m_latitude  / 10000000.0},
         {"g", this->m_longitude / 10000000.0},
-        {"l", this->m_altitude}
+        {"l", this->m_altitude},
+        {"ft", this->m_frame}
         
     };
 
@@ -629,7 +631,8 @@ Json_de CTakeOff_Step::getAndruavMission()
         {"t", TYPE_CMissionAction_TakeOff},
         {"s", this->m_sequence},
         {"l", this->m_altitude},
-        {"p", this->m_minimum_pitch}
+        {"p", this->m_minimum_pitch},
+        {"ft", this->m_frame}
     };
 
     return message;
@@ -756,7 +759,8 @@ Json_de CWayPoint_Step::getAndruavMission()
         {"g", this->m_longitude / 10000000.0},
         {"l", this->m_altitude},
         {"h", this->m_desired_yaw},
-        {"y", this->m_time_to_stay}
+        {"y", this->m_time_to_stay},
+        {"ft", this->m_frame}
     };
 
     return message;
