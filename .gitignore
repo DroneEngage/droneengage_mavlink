@@ -53,7 +53,10 @@ local/
 wiki/mywiki/
 .version
 *.tlog
+*.local.sh
 
 # standalone test build outputs
 src/test/test_wait_gate
+src/test/test_saved_mission_guard
+src/test/test_saved_mission_guard
 src/test/*.o

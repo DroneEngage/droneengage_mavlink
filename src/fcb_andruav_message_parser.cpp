@@ -9,6 +9,7 @@
 #include "./de_pilot/fcb_de_pilot_tracking.hpp"
 #include "./geofence/fcb_geo_fence_base.hpp"
 #include "./geofence/fcb_geo_fence_manager.hpp"
+#include "./mission/saved_mission_guard.hpp"
 #include "defines.hpp"
 #include "fcb_modes.hpp"
 #include "plog/Initializers/RollingFileInitializer.h"
@@ -300,6 +301,34 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       break;
     }
 
+    // TASK-P1F-03: a saved cloud task is delivered by the comm server
+    // (m_is_system) and skips the permission check above; apply it only
+    // when the vehicle is on the ground and no DE plan is active.
+    {
+      const ANDRUAV_VEHICLE_INFO &vehicle_info =
+          m_fcbMain.getAndruavVehicleInfo();
+      if (mission::shouldApplySavedMission(
+              m_is_system, vehicle_info.is_armed, vehicle_info.is_flying,
+              m_mission_manager.isDePlanActive()) == false) {
+        const std::string reason =
+            (vehicle_info.is_armed || vehicle_info.is_flying)
+                ? "vehicle armed"
+                : "DE plan active";
+        std::cout << _INFO_CONSOLE_BOLD_TEXT << "UploadWayPoints: "
+                  << _ERROR_CONSOLE_BOLD_TEXT_
+                  << "Saved cloud mission not applied: " << reason
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        PLOG(plog::warning) << "UploadWayPoints: saved cloud mission not "
+                               "applied ("
+                            << reason << ")";
+        CFCBFacade::getInstance().sendErrorMessage(
+            std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0, ERROR_3DR,
+            NOTIFICATION_TYPE_WARNING,
+            std::string("Saved cloud mission not applied: ") + reason);
+        break;
+      }
+    }
+
     // UDP communication for de_databus should allow any size of waypoints.
 
     /*
@@ -328,6 +357,34 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
                 << "UploadWayPoints: " << _ERROR_CONSOLE_BOLD_TEXT_
                 << "Permission Denied." << _NORMAL_CONSOLE_TEXT_ << std::endl;
       break;
+    }
+
+    // TASK-P1F-03: a saved cloud task is delivered by the comm server
+    // (m_is_system) and skips the permission check above; apply it only
+    // when the vehicle is on the ground and no DE plan is active.
+    {
+      const ANDRUAV_VEHICLE_INFO &vehicle_info =
+          m_fcbMain.getAndruavVehicleInfo();
+      if (mission::shouldApplySavedMission(
+              m_is_system, vehicle_info.is_armed, vehicle_info.is_flying,
+              m_mission_manager.isDePlanActive()) == false) {
+        const std::string reason =
+            (vehicle_info.is_armed || vehicle_info.is_flying)
+                ? "vehicle armed"
+                : "DE plan active";
+        std::cout << _INFO_CONSOLE_BOLD_TEXT << "Upload_DE_Mission: "
+                  << _ERROR_CONSOLE_BOLD_TEXT_
+                  << "Saved cloud mission not applied: " << reason
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        PLOG(plog::warning) << "Upload_DE_Mission: saved cloud mission not "
+                               "applied ("
+                            << reason << ")";
+        CFCBFacade::getInstance().sendErrorMessage(
+            std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0, ERROR_3DR,
+            NOTIFICATION_TYPE_WARNING,
+            std::string("Saved cloud mission not applied: ") + reason);
+        break;
+      }
     }
 
     // UDP communication for de_databus should allow any size of waypoints.

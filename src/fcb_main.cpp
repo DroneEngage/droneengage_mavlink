@@ -179,6 +179,18 @@ bool CFCBMain::init() {
         m_jsonConfig["udp_proxy_enabled"].get<bool>();
   }
 
+  if (m_jsonConfig.contains("reload_tasks_on_every_reconnect") &&
+      m_jsonConfig["reload_tasks_on_every_reconnect"].is_boolean()) {
+    m_reload_tasks_on_every_reconnect =
+        m_jsonConfig["reload_tasks_on_every_reconnect"].get<bool>();
+    std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "Variable "
+              << _INFO_CONSOLE_BOLD_TEXT << " reload_tasks_on_every_reconnect "
+              << _SUCCESS_CONSOLE_BOLD_TEXT_ << " is set to "
+              << _INFO_CONSOLE_BOLD_TEXT
+              << (m_reload_tasks_on_every_reconnect ? "true" : "false")
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+  }
+
   m_udp_proxy_requested_enabled = m_enable_udp_telemetry_in_config;
 
   if (m_jsonConfig.contains("tlog_enabled") && m_jsonConfig["tlog_enabled"].is_boolean()) {
@@ -1044,6 +1056,9 @@ void CFCBMain::OnWayPointsLoadingCompleted() {
  */
 void CFCBMain::OnMissionSaveFinished(const int &result, const int &mission_type,
                                      const std::string &result_msg) {
+  de::fcb::mission::CMissionManager::getInstance().onMissionSaveFinished(
+      result == MAV_MISSION_RESULT::MAV_MISSION_ACCEPTED);
+
   if (result == MAV_MISSION_RESULT::MAV_MISSION_ACCEPTED) {
     // echo the plan_hash of the DE plan the FC just accepted so the GCS can
     // verify it applied the same plan de_comm did. No hash -> legacy message.
@@ -1272,7 +1287,15 @@ void CFCBMain::OnConnectionStatusChangedWithAndruavServer(const int status) {
     PLOG(plog::info)
         << "Communicator Server Connection Status: SOCKET_STATUS_REGISTERED";
 
-    m_fcb_facade.callModule_reloadSavedTasks(TYPE_AndruavSystem_LoadTasks);
+    // TASK-P1F-03: saved tasks are meant for units that were offline when
+    // they came up; a link flap in flight must not replay a stale cloud
+    // mission. Reload once per boot unless the config flag restores the
+    // old behaviour.
+    if ((m_saved_tasks_reloaded == false) ||
+        (m_reload_tasks_on_every_reconnect == true)) {
+      m_saved_tasks_reloaded = true;
+      m_fcb_facade.callModule_reloadSavedTasks(TYPE_AndruavSystem_LoadTasks);
+    }
 
     // open or close -if open- udpProxy once connection with communication
     // server is established.
@@ -1821,6 +1844,12 @@ void CFCBMain::applyRuntimeConfig() {
   if (m_jsonConfig.contains("default_optimization_level")) {
     m_mavlink_optimizer.setOptimizationLevel(
         m_jsonConfig["default_optimization_level"].get<int>());
+  }
+
+  if (m_jsonConfig.contains("reload_tasks_on_every_reconnect") &&
+      m_jsonConfig["reload_tasks_on_every_reconnect"].is_boolean()) {
+    m_reload_tasks_on_every_reconnect =
+        m_jsonConfig["reload_tasks_on_every_reconnect"].get<bool>();
   }
 }
 

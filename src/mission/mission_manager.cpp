@@ -105,6 +105,10 @@ void CMissionManager::clearMissionItems ()
     m_mavlink_mission_item_last_seq =0;
     m_last_mission_mode = 0;
 
+    // DE plan state belongs to the plan being cleared
+    m_de_plan_pending = false;
+    m_de_plan_active = false;
+
     // events latched for the OLD plan must not release gates of the NEW one
     m_event_received_from_others.clear();
     // first fire-channel sample after clear only initialises, never broadcasts
@@ -187,7 +191,8 @@ void CMissionManager::uploadMissionIntoSystem2(const Json_de& plan)
         andruav_missions.mission_items.insert(std::make_pair( seq, std::move(it->second)));
     }
 
-    saveWayPointsToFCB();       
+    m_de_plan_pending = true; // becomes m_de_plan_active when the FC accepts (OnMissionSaveFinished)
+    saveWayPointsToFCB();
 }
 
 bool CMissionManager::extractPlanMavlinkMission (const Json_de& plan)

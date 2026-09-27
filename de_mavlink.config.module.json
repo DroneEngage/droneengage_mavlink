@@ -20,7 +20,7 @@
     "event_fire_channel": 16,
     "event_wait_channel": 15,
     "fcb_connection_uri": {
-        "ip": "0.0.0.0",
+        "ip": "127.0.0.1",
         "port": 7660,
         "type": "tcp"
     },
@@ -905,6 +905,11 @@
         }
     },
     "read_only_mode": false,
+    // Saved cloud tasks (geofences, missions) are reloaded only on the first
+    // comm-server registration after boot; a link flap in flight must not
+    // replay a stale cloud mission. Set true to restore the old
+    // reload-on-every-reconnect behaviour.
+    "reload_tasks_on_every_reconnect": false,
     // Precision-landing safety gate: de_mavlink converts de_precland's semantic
     // PRECLAND_TARGET (6537) into MAVLink LANDING_TARGET only when armed, in an
     // allowed mode, target is fresh, and the tracker is not controlling.

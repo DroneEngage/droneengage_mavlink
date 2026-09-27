@@ -109,6 +109,30 @@ namespace mission
                     m_pending_plan_hash.clear();
                     return hash;
                 }
+
+                /**
+                 * @brief a DE plan is loaded in the FC (its upload was
+                 *  accepted). Saved cloud missions are blocked while this is
+                 *  true; Phase 2 P2-04 adds m_v2_active to the same check.
+                 */
+                inline const bool isDePlanActive () const
+                {
+                    return m_de_plan_active;
+                }
+
+                /**
+                 * @brief called by CFCBMain::OnMissionSaveFinished where
+                 *  TASK-16 echoes the plan hash: a pending DE plan becomes
+                 *  active only when the FC accepted it.
+                 */
+                inline void onMissionSaveFinished (const bool accepted)
+                {
+                    if (m_de_plan_pending == true)
+                    {
+                        m_de_plan_pending = false;
+                        m_de_plan_active = accepted;
+                    }
+                }
                 
                 /**
                  * @brief scan forward for the next DO_SET_SERVO gate for
@@ -211,6 +235,10 @@ namespace mission
                 std::string m_event_scope;
                 // plan_hash of the last DE plan handed to the FC, echoed on MAV_MISSION_ACCEPTED
                 std::string m_pending_plan_hash;
+                // a DE plan (1075) was sent to the FC and awaits the mission ACK
+                bool m_de_plan_pending = false;
+                // a DE plan is loaded in the FC (upload accepted); blocks cloud-task reloads
+                bool m_de_plan_active = false;
                 // bounded FIFO of seen (sender|event|nonce) keys for duplicate drops
                 std::deque<std::string>  m_received_event_keys_fifo;
                 std::set<std::string>    m_received_event_keys;
