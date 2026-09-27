@@ -140,11 +140,99 @@ inline int navFindMismatch (const std::vector<NavItemNorm>& expected,
     return 0;
 }
 
+// =============================================================== P2-09
+// guided behaviours (goto | orbit) flown in GUIDED mode under a lease
+
+/// end reason for e:"guided" {"state":"ended","why":...}; nullptr = keep
+/// going. A pilot mode change wins over lease/max expiry - the pilot is
+/// in control and no on_end policy is applied for "mode".
+inline const char* navGuidedEndReason (const uint64_t now_us,
+                                       const uint64_t lease_deadline_us,
+                                       const uint64_t max_deadline_us,
+                                       const bool mode_seen,
+                                       const bool in_guided_mode)
+{
+    if (mode_seen && !in_guided_mode) return "mode";
+    if (now_us > lease_deadline_us)   return "lease";
+    if (now_us > max_deadline_us)     return "max";
+    return nullptr;
+}
+
+constexpr double NAV_EARTH_RADIUS_M = 6371000.0;
+
+/// haversine ground distance, metres
+inline double navDistanceM (const double lat1_deg, const double lng1_deg,
+                            const double lat2_deg, const double lng2_deg)
+{
+    const double r1 = lat1_deg * M_PI / 180.0, r2 = lat2_deg * M_PI / 180.0;
+    const double dlat = r2 - r1;
+    const double dlng = (lng2_deg - lng1_deg) * M_PI / 180.0;
+    const double a = std::sin(dlat / 2) * std::sin(dlat / 2) +
+                     std::cos(r1) * std::cos(r2) *
+                     std::sin(dlng / 2) * std::sin(dlng / 2);
+    return 2.0 * NAV_EARTH_RADIUS_M * std::asin(std::sqrt(a));
+}
+
+/// initial bearing from->to in degrees (0 = north, clockwise positive)
+inline double navBearingDeg (const double from_lat, const double from_lng,
+                             const double to_lat,   const double to_lng)
+{
+    const double r1 = from_lat * M_PI / 180.0, r2 = to_lat * M_PI / 180.0;
+    const double dlng = (to_lng - from_lng) * M_PI / 180.0;
+    const double y = std::sin(dlng) * std::cos(r2);
+    const double x = std::cos(r1) * std::sin(r2) -
+                     std::sin(r1) * std::cos(r2) * std::cos(dlng);
+    double b = std::atan2(y, x) * 180.0 / M_PI;
+    if (b < 0.0) b += 360.0;
+    return b;
+}
+
+/// the point on a circle of radius_m around the centre at bearing_deg
+/// (bearing 0 = due north of the centre, bearing grows clockwise)
+inline void navOrbitPoint (const double center_lat, const double center_lng,
+                           const double radius_m, const double bearing_deg,
+                           double& lat_deg, double& lng_deg)
+{
+    const double d  = radius_m / NAV_EARTH_RADIUS_M;   // angular distance
+    const double b  = bearing_deg * M_PI / 180.0;
+    const double r1 = center_lat * M_PI / 180.0;
+    const double g1 = center_lng * M_PI / 180.0;
+    const double r2 = std::asin(std::sin(r1) * std::cos(d) +
+                                std::cos(r1) * std::sin(d) * std::cos(b));
+    const double g2 = g1 + std::atan2(std::sin(b) * std::sin(d) * std::cos(r1),
+                                      std::cos(d) - std::sin(r1) * std::sin(r2));
+    lat_deg = r2 * 180.0 / M_PI;
+    lng_deg = g2 * 180.0 / M_PI;
+}
+
+/// lead angle in degrees: the arc a vehicle flying tangentially at
+/// speed_ms on a circle of radius_m covers in lead_s seconds
+inline double navOrbitLeadDeg (const double radius_m, const double speed_ms,
+                               const double lead_s)
+{
+    if (radius_m <= 0.0) return 0.0;
+    return (speed_ms * lead_s / radius_m) * (180.0 / M_PI);
+}
+
+/// the streamed orbit target bearing for a copter: the vehicle's own
+/// bearing from the centre advanced by the lead angle - the vehicle
+/// chases the point and keeps flying at ~speed_ms, clockwise
+inline double navOrbitTargetBearingDeg (const double center_lat, const double center_lng,
+                                        const double radius_m,
+                                        const double veh_lat, const double veh_lng,
+                                        const double speed_ms, const double lead_s)
+{
+    return std::fmod(navBearingDeg(center_lat, center_lng, veh_lat, veh_lng) +
+                     navOrbitLeadDeg(radius_m, speed_ms, lead_s), 360.0);
+}
+
+
 // action names accepted on 6540 (a-field)
 inline bool navActionKnown (const std::string& a)
 {
     return (a == "load") || (a == "check") || (a == "goto")
-        || (a == "hold") || (a == "unload") || (a == "upload_start");
+        || (a == "hold") || (a == "unload") || (a == "upload_start")
+        || (a == "guided") || (a == "lease") || (a == "guided_end");
 }
 
 /// deadline budget per action, milliseconds
@@ -152,6 +240,7 @@ inline int navActionDeadlineMs (const std::string& a)
 {
     if (a == "load" || a == "check") return 30000;
     if (a == "upload_start") return 20000;   // P2-08: hold + upload + start
+    if (a == "guided")       return 5000;    // P2-09: GUIDED mode entry
     return 3000; // goto / hold and any short action
 }
 
@@ -206,7 +295,53 @@ inline std::string navActionValidate (const Json_de& cmd)
         return "";
     }
 
-    if (a == "hold" || a == "unload") return "";
+    // P2-09: guided goto/orbit. {k,lat,lng,alt,r,max_s,lease_s,on_end}
+    if (a == "guided")
+    {
+        if (!cmd.contains("k") || !cmd["k"].is_string()) return "missing 'k'";
+        const std::string k = cmd["k"].get<std::string>();
+        if (k != "goto" && k != "orbit") return "'k' must be goto|orbit";
+        if (!cmd.contains("lat") || !cmd["lat"].is_number()) return "missing 'lat'";
+        if (!cmd.contains("lng") || !cmd["lng"].is_number()) return "missing 'lng'";
+        if (!cmd.contains("alt") || !cmd["alt"].is_number()) return "missing 'alt'";
+        if (k == "orbit" &&
+            (!cmd.contains("r") || !cmd["r"].is_number() ||
+             cmd["r"].get<double>() <= 0.0))
+            return "'orbit' needs 'r' > 0";
+        if (!cmd.contains("max_s") || !cmd["max_s"].is_number())
+            return "missing 'max_s'";
+        const double max_s = cmd["max_s"].get<double>();
+        if (max_s < 1.0 || max_s > 3600.0) return "'max_s' must be 1..3600";
+        if (cmd.contains("lease_s") &&
+            (!cmd["lease_s"].is_number() ||
+             cmd["lease_s"].get<double>() < 1.0 ||
+             cmd["lease_s"].get<double>() > 60.0))
+            return "'lease_s' must be 1..60";
+        if (!cmd.contains("on_end")) return "missing 'on_end'";
+        const Json_de& oe = cmd["on_end"];
+        if (oe.is_object())
+        {
+            if (!oe.contains("seq") || !oe["seq"].is_number_integer() ||
+                oe["seq"].get<int>() < 1)
+                return "'on_end.seq' must be an integer >= 1";
+        }
+        else if (oe.is_string())
+        {
+            const std::string e = oe.get<std::string>();
+            if (e == "hold")
+            {
+                // hold leaves the vehicle without a mission backstop -
+                // allowed only for short behaviours
+                if (max_s > 60.0) return "on_end 'hold' requires max_s <= 60";
+            }
+            else if (e != "rtl") return "'on_end' must be {seq}|rtl|hold";
+        }
+        else return "bad 'on_end'";
+        return "";
+    }
+
+    if (a == "hold" || a == "unload" ||
+        a == "lease" || a == "guided_end") return "";
 
     return "unknown action '" + a + "'";
 }

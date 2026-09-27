@@ -44,7 +44,37 @@ enum class NavActionKind
     CHECK,
     GOTO,
     HOLD,
-    UPLOAD_START                       // P2-08: hold -> upload -> start
+    UPLOAD_START,                      // P2-08: hold -> upload -> start
+    GUIDED                             // P2-09: waiting GUIDED mode confirm
+};
+
+/**
+ * @brief P2-09: the lease-guarded guided behaviour. Unlike a NavAction it
+ *  is persistent (seconds to minutes), so it lives outside m_active -
+ *  the "guided" action finishes with result ok the moment the behaviour
+ *  starts; afterwards "lease" renews and "guided_end"/timers end it.
+ */
+struct NavGuidedState
+{
+    bool        active = false;
+    int         id = -1;               // the "guided" action id
+    std::string kind;                  // "goto" | "orbit"
+    double      lat = 0, lng = 0;      // target / orbit centre, degrees
+    double      alt = 0;               // metres
+    double      radius_m = 0;          // orbit radius, metres
+    int         max_s = 0;
+    double      lease_s = 3.0;
+    int         on_end_seq = -1;       // >= 1 -> AUTO + setCurrentMission
+    bool        on_end_hold = false;   // neither seq nor hold -> RTL
+    uint64_t    lease_deadline_us = 0; // last lease renewal + lease_s
+    uint64_t    max_deadline_us = 0;   // start + max_s
+    bool        mode_seen = false;     // GUIDED observed at least once -
+                                       // only then does leaving it mean
+                                       // "the pilot took over"
+    // copter orbit streamer: next 2 Hz target + WPNAV_SPEED (m/s) read
+    // once at start
+    uint64_t    next_stream_us = 0;
+    double      speed_ms = 5.0;
 };
 
 struct NavPendingAction
@@ -139,6 +169,19 @@ class CNavAdapter
         void doHold (const Json_de& cmd);
         void doUnload (const Json_de& cmd);
         void doUploadStart (const Json_de& cmd);   // P2-08
+        void doGuided (const Json_de& cmd);        // P2-09
+        void doLease (const Json_de& cmd);         // P2-09 (no queue)
+        void doGuidedEnd (const Json_de& cmd);     // P2-09 (no queue)
+
+        /// P2-09: GUIDED confirmed - start the goto/orbit behaviour
+        void startGuidedBehaviour ();
+        /// P2-09: end the behaviour; on_end applies except for "mode"
+        void endGuided (const char* why);
+        /// P2-09: copter orbit - send the next 2 Hz circle target
+        void streamOrbitTarget ();
+        void sendGuidedStatus (const int id, const char* state,
+                               const std::string& why = std::string(),
+                               const std::string& note = std::string());
 
         void sendStatusField (const Json_de& fields);
         void sendResult (const int id, const bool ok, const std::string& err,
@@ -172,6 +215,8 @@ class CNavAdapter
         NavPendingAction     m_active;
         std::deque<Json_de>  m_queue;          // at most NAV_QUEUE_MAX actions
         bool                 m_busy = false;   // a waypoint transfer is ours
+
+        NavGuidedState       m_guided;         // P2-09 persistent behaviour
 
         // last mode tuple sent on the status stream (diff detection)
         int  m_last_mode   = -1;

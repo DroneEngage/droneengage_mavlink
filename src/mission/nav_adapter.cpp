@@ -5,11 +5,14 @@
 
 #include <iostream>
 #include <cmath>
+#include <cstring>
 
 #include <plog/Log.h>
 
 #include <mavlink_command.h>
+#include <mavlink_parameter_manager.h>
 #include <mavlink_waypoint_manager.h>
+#include <vehicle.h>
 
 #include "../de_common/helpers/colors.hpp"
 #include "../de_common/helpers/helpers.hpp"
@@ -65,6 +68,7 @@ void CNavAdapter::setV2Active (const bool active)
         m_active = NavPendingAction();
         m_queue.clear();
         m_busy = false;
+        m_guided = NavGuidedState();   // P2-09: behaviour dies with v2
     }
 }
 
@@ -91,8 +95,21 @@ void CNavAdapter::handleActionMessage (const Json_de& cmd)
         return;
     }
 
+    // P2-09: lease / guided_end drive the persistent guided behaviour -
+    // they are not queued actions
+    if (a == "lease")      { doLease(cmd);     return; }
+    if (a == "guided_end") { doGuidedEnd(cmd); return; }
+
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_guided.active || m_active.kind == NavActionKind::GUIDED)
+        {
+            // the guided behaviour owns the FC mission + mode; nothing
+            // else may touch it until it ends
+            sendResult(cmd["id"].get<int>(), false,
+                       "guided behaviour active");
+            return;
+        }
         if (m_busy)
         {
             if ((int) m_queue.size() >= NAV_QUEUE_MAX)
@@ -120,6 +137,7 @@ void CNavAdapter::executeAction (const Json_de& cmd)
     else if (a == "hold")   doHold(cmd);
     else if (a == "unload") doUnload(cmd);
     else if (a == "upload_start") doUploadStart(cmd);
+    else if (a == "guided")       doGuided(cmd);
 }
 
 
@@ -464,6 +482,297 @@ void CNavAdapter::failUploadStart (const std::string& err)
 }
 
 
+// ---------------------------------------------------------------- P2-09
+// guided behaviours (goto | orbit) with a lease
+
+void CNavAdapter::sendGuidedStatus (const int id, const char* state,
+                                    const std::string& why,
+                                    const std::string& note)
+{
+    Json_de msg = {{"e", "guided"}, {"id", id}, {"state", state}};
+    if (!why.empty())  msg["why"]  = why;
+    if (!note.empty()) msg["note"] = note;
+    sendStatusField(msg);
+}
+
+
+/**
+ * @brief {a:"guided", id, k:"goto"|"orbit", lat,lng,alt,r,max_s,lease_s,
+ *  on_end}. Preconditions: flying, v2 active, orbit not on rover. The
+ *  action completes with result ok once GUIDED mode is confirmed and the
+ *  behaviour is running; the behaviour then lives in m_guided until the
+ *  lease/max timers, guided_end, or a pilot mode change ends it.
+ */
+void CNavAdapter::doGuided (const Json_de& cmd)
+{
+    const int id = cmd["id"].get<int>();
+    const ANDRUAV_VEHICLE_INFO& vi =
+        CFCBMain::getInstance().getAndruavVehicleInfo();
+
+    if (m_v2_active == false)
+    {
+        rejectAction(id, "no v2 package loaded");
+        return;
+    }
+    if (!vi.is_flying)
+    {
+        rejectAction(id, "vehicle not flying");
+        return;
+    }
+    const std::string k = cmd["k"].get<std::string>();
+    if ((vi.vehicle_type == VEHICLE_TYPE_ROVER ||
+         vi.vehicle_type == VEHICLE_TYPE_BOAT) && k == "orbit")
+    {
+        rejectAction(id, "orbit unsupported on rover");
+        return;
+    }
+
+    // stash the parameters now; the behaviour starts on GUIDED confirm
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        NavGuidedState g;
+        g.id       = id;
+        g.kind     = k;
+        g.lat      = cmd["lat"].get<double>();
+        g.lng      = cmd["lng"].get<double>();
+        g.alt      = cmd["alt"].get<double>();
+        g.radius_m = (cmd.contains("r") && cmd["r"].is_number())
+                   ? cmd["r"].get<double>() : 0.0;
+        g.max_s    = (int) cmd["max_s"].get<double>();
+        g.lease_s  = (cmd.contains("lease_s") && cmd["lease_s"].is_number())
+                   ? cmd["lease_s"].get<double>() : 3.0;
+        const Json_de& oe = cmd["on_end"];
+        if (oe.is_object())                              g.on_end_seq = oe["seq"].get<int>();
+        else if (oe.get<std::string>() == "hold")        g.on_end_hold = true;
+        m_guided = g;
+
+        m_active.kind = NavActionKind::GUIDED;
+        m_active.id = id;
+        m_active.expect_mode = VEHICLE_MODE_GUIDED;
+        m_active.deadline_us = get_time_usec_monotonic() +
+                               (uint64_t) navActionDeadlineMs("guided") * 1000ULL;
+    }
+
+    if (vi.flying_mode == VEHICLE_MODE_GUIDED)
+    {
+        startGuidedBehaviour();
+        return;
+    }
+    if (!sendVehicleMode(VEHICLE_MODE_GUIDED))
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_guided = NavGuidedState();
+        }
+        rejectAction(id, "no guided mode for this vehicle type");
+    }
+}
+
+
+/**
+ * @brief the FC is in GUIDED: arm the lease/max timers and start the
+ *  behaviour. goto / plane-orbit send one guided point; copter orbit
+ *  streams circle targets at 2 Hz. result ok follows the start.
+ */
+void CNavAdapter::startGuidedBehaviour ()
+{
+    NavGuidedState g;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const uint64_t now = get_time_usec_monotonic();
+        m_guided.active = true;
+        m_guided.mode_seen = true;
+        m_guided.lease_deadline_us = now + (uint64_t) (m_guided.lease_s * 1e6);
+        m_guided.max_deadline_us   = now + (uint64_t) (m_guided.max_s   * 1e6);
+        m_guided.next_stream_us = 0;
+        g = m_guided;
+    }
+
+    const ANDRUAV_VEHICLE_INFO& vi =
+        CFCBMain::getInstance().getAndruavVehicleInfo();
+    mavlinksdk::CVehicle& vehicle = mavlinksdk::CVehicle::getInstance();
+    mavlinksdk::CMavlinkParameterManager& pm =
+        mavlinksdk::CMavlinkParameterManager::getInstance();
+    std::string note;
+
+    const bool plane_orbit = (g.kind == "orbit") &&
+        (vi.vehicle_type == VEHICLE_TYPE_PLANE ||
+         vi.vehicle_type == VEHICLE_TYPE_VTOL);
+
+    if (g.kind == "goto" || plane_orbit)
+    {
+        // one point: goto holds at it; a plane in GUIDED loiters around
+        // it with WP_LOITER_RAD
+        mavlinksdk::CMavlinkCommand::getInstance()
+            .gotoGuidedPoint(g.lat, g.lng, g.alt);
+        vehicle.setGuidedPoint(g.lat, g.lng, g.alt * 1000.0);
+        if (plane_orbit && pm.isParametersListAvailable() &&
+            pm.isParameterExistsByName("WP_LOITER_RAD"))
+        {
+            const double loiter_rad =
+                std::fabs((double) pm.getParameterByName("WP_LOITER_RAD")
+                              .param_value);
+            if (std::fabs(g.radius_m - loiter_rad) > 0.5)
+            {
+                note = "orbit radius " + std::to_string((int) g.radius_m) +
+                       " != WP_LOITER_RAD " + std::to_string((int) loiter_rad);
+            }
+        }
+    }
+    else
+    {
+        // copter orbit: stream targets on the circle. WPNAV_SPEED is in
+        // cm/s - read once, fall back to 5 m/s
+        double speed = 5.0;
+        if (pm.isParametersListAvailable() &&
+            pm.isParameterExistsByName("WPNAV_SPEED"))
+        {
+            speed = (double) pm.getParameterByName("WPNAV_SPEED")
+                        .param_value / 100.0;
+        }
+        if (speed < 0.5) speed = 5.0;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_guided.speed_ms = speed;
+        }
+        streamOrbitTarget();   // first target now
+    }
+
+    sendGuidedStatus(g.id, "active", "", note);
+    finishAction(true, "");
+}
+
+
+/// copter orbit: stream the next circle point (called at ~2 Hz by onTick)
+void CNavAdapter::streamOrbitTarget ()
+{
+    NavGuidedState g;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_guided.active || m_guided.kind != "orbit") return;
+        g = m_guided;
+    }
+    const mavlink_global_position_int_t& pos =
+        mavlinksdk::CVehicle::getInstance().getMsgGlobalPositionInt();
+    const double veh_lat = (double) pos.lat / 1e7;
+    const double veh_lng = (double) pos.lon / 1e7;
+    const double bearing =
+        navOrbitTargetBearingDeg(g.lat, g.lng, g.radius_m,
+                                 veh_lat, veh_lng, g.speed_ms, 2.0);
+    double lat, lng;
+    navOrbitPoint(g.lat, g.lng, g.radius_m, bearing, lat, lng);
+    mavlinksdk::CMavlinkCommand::getInstance().gotoGuidedPoint(lat, lng, g.alt);
+    mavlinksdk::CVehicle::getInstance().setGuidedPoint(lat, lng, g.alt * 1000.0);
+}
+
+
+/**
+ * @brief end the guided behaviour. on_end applies: {seq} -> AUTO +
+ *  setCurrentMission, "rtl" -> RTL, "hold" -> LOITER/HOLD. why:"mode"
+ *  applies NO on_end - the pilot is in control.
+ */
+void CNavAdapter::endGuided (const char* why)
+{
+    NavGuidedState g;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_guided.active) return;
+        g = m_guided;
+        m_guided = NavGuidedState();
+    }
+
+    if (strcmp(why, "mode") != 0)
+    {
+        const ANDRUAV_VEHICLE_INFO& vi =
+            CFCBMain::getInstance().getAndruavVehicleInfo();
+        if (g.on_end_seq >= 1)
+        {
+            if (vi.flying_mode != VEHICLE_MODE_AUTO)
+                sendVehicleMode(VEHICLE_MODE_AUTO);
+            mavlinksdk::CMavlinkCommand::getInstance()
+                .setCurrentMission(g.on_end_seq);
+            // a jump to the seq the FC already had emits no
+            // MISSION_CURRENT - report it anyway so the supervisor can
+            // confirm the resume (its own dedup would drop a repeat)
+            const mavlink_mission_current_t& cur =
+                mavlinksdk::CMavlinkWayPointManager::getInstance()
+                    .getMissionCurrent();
+            if (cur.seq == g.on_end_seq)
+                sendStatusField({{"e", "current"}, {"seq", cur.seq},
+                                 {"mm", cur.mission_mode}});
+        }
+        else if (g.on_end_hold)
+        {
+            sendVehicleMode(navHoldMode());
+        }
+        else
+        {
+            sendVehicleMode(VEHICLE_MODE_RTL);
+        }
+    }
+    sendGuidedStatus(g.id, "ended", why);
+}
+
+
+/// {a:"lease", id} - renews the lease of the active guided behaviour
+void CNavAdapter::doLease (const Json_de& cmd)
+{
+    const int id = cmd["id"].get<int>();
+    bool ok;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        ok = m_guided.active;
+        if (ok)
+        {
+            m_guided.lease_deadline_us = get_time_usec_monotonic() +
+                (uint64_t) (m_guided.lease_s * 1e6);
+        }
+        else
+        {
+            // a "guided" start action is still waiting for GUIDED mode;
+            // its lease is armed at start - accept the renewal anyway
+            ok = (m_active.kind == NavActionKind::GUIDED);
+        }
+    }
+    // "a":"lease" tags the result so the supervisor does not confuse it
+    // with the guided start result (same nav id)
+    sendResult(id, ok, ok ? "" : "no guided behaviour",
+               {{"a", "lease"}});
+}
+
+
+/// {a:"guided_end", id} - end the behaviour now, with on_end applied
+void CNavAdapter::doGuidedEnd (const Json_de& cmd)
+{
+    const int id = cmd["id"].get<int>();
+    bool pending = false, active = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        active  = m_guided.active;
+        pending = (m_active.kind == NavActionKind::GUIDED);
+    }
+    if (active)
+    {
+        endGuided("cmd");
+        sendResult(id, true, "", {{"a", "guided_end"}});
+        return;
+    }
+    if (pending)
+    {
+        // never reached GUIDED: drop the stashed parameters and close
+        // the pending action; the FC never left its mode
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_guided = NavGuidedState();
+        }
+        finishAction(true, "");
+        sendResult(id, true, "", {{"a", "guided_end"}});
+        return;
+    }
+    sendResult(id, false, "no guided behaviour", {{"a", "guided_end"}});
+}
+
+
 void CNavAdapter::doUnload (const Json_de& cmd)
 {
     const int id = cmd["id"].get<int>();
@@ -765,10 +1074,43 @@ void CNavAdapter::onTick ()
         sendModeStatus();
     }
 
+    // ---- P2-09: the persistent guided behaviour (lease / max / pilot
+    //      mode) plus the copter orbit streamer - runs whether or not an
+    //      adapter action is in flight
+    {
+        const char* guided_why = nullptr;
+        bool stream_now = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_guided.active)
+            {
+                const bool in_guided =
+                    (vi.flying_mode == VEHICLE_MODE_GUIDED) ||
+                    (vi.flying_mode == VEHICLE_MODE_GUIDED_NO_GPS);
+                if (in_guided) m_guided.mode_seen = true;
+                guided_why = navGuidedEndReason(
+                    now, m_guided.lease_deadline_us, m_guided.max_deadline_us,
+                    m_guided.mode_seen, in_guided);
+                if (guided_why == nullptr &&
+                    m_guided.kind == "orbit" &&
+                    vi.vehicle_type != VEHICLE_TYPE_PLANE &&
+                    vi.vehicle_type != VEHICLE_TYPE_VTOL &&
+                    now >= m_guided.next_stream_us)
+                {
+                    m_guided.next_stream_us = now + 500000ULL;  // 2 Hz
+                    stream_now = true;
+                }
+            }
+        }
+        if (guided_why != nullptr) endGuided(guided_why);
+        else if (stream_now)       streamOrbitTarget();
+    }
+
     bool timed_out = false;
     bool hold_done = false;
     bool goto_resend = false;
     int goto_seq = -1;
+    bool guided_confirm = false;         // GUIDED mode entered -> start
     bool upstart_hold_done = false;      // UPLOAD_START phase 0 -> begin upload
     bool upstart_hold_timeout = false;   // hold never confirmed in 3 s
     bool upstart_timeout = false;        // whole-action deadline in flight
@@ -786,6 +1128,12 @@ void CNavAdapter::onTick ()
                  vi.flying_mode == m_active.expect_mode)
         {
             hold_done = true;
+        }
+        else if (m_active.kind == NavActionKind::GUIDED &&
+                 vi.flying_mode == VEHICLE_MODE_GUIDED)
+        {
+            // P2-09: the mode change confirmed - start the behaviour
+            guided_confirm = true;
         }
         else if (m_active.kind == NavActionKind::UPLOAD_START &&
                  m_active.phase == 0)
@@ -843,12 +1191,23 @@ void CNavAdapter::onTick ()
         return;
     }
 
+    if (guided_confirm)
+    {
+        startGuidedBehaviour();
+        return;
+    }
+
     if (timed_out)
     {
         if (upstart_timeout)
         {
             failUploadStart("timeout");
             return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_active.kind == NavActionKind::GUIDED)
+                m_guided = NavGuidedState();   // GUIDED never confirmed
         }
         // return the waypoint manager to IDLE so a stale transfer cannot
         // eat the next action's replies

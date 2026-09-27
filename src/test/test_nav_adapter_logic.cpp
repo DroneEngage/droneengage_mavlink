@@ -142,7 +142,9 @@ bool test_action_known_and_deadline ()
     ASSERT_TRUE (navActionKnown("hold"));
     ASSERT_TRUE (navActionKnown("unload"));
     ASSERT_TRUE (navActionKnown("upload_start")); // P2-08
-    ASSERT_FALSE(navActionKnown("guided"));       // P2-09 - not this task
+    ASSERT_TRUE (navActionKnown("guided"));       // P2-09
+    ASSERT_TRUE (navActionKnown("lease"));        // P2-09
+    ASSERT_TRUE (navActionKnown("guided_end"));   // P2-09
     ASSERT_FALSE(navActionKnown(""));
     ASSERT_FALSE(navActionKnown("bogus"));
 
@@ -151,6 +153,7 @@ bool test_action_known_and_deadline ()
     ASSERT_EQ(navActionDeadlineMs("goto"),  3000);
     ASSERT_EQ(navActionDeadlineMs("hold"),  3000);
     ASSERT_EQ(navActionDeadlineMs("upload_start"), 20000);   // P2-08
+    ASSERT_EQ(navActionDeadlineMs("guided"),       5000);    // P2-09
 
     std::cout << "passed" << std::endl;
     return true;
@@ -225,6 +228,162 @@ bool test_action_validate ()
     up_baditems["items"][0]["mv"] = Json_de::array({1,2});
     ASSERT_FALSE(navActionValidate(up_baditems).empty());         // bad item
 
+    // ---- P2-09 guided ----
+    // lease / guided_end need only a + id
+    ASSERT_TRUE(navActionValidate(Json_de{{"a","lease"},{"id",7}}).empty());
+    ASSERT_TRUE(navActionValidate(Json_de{{"a","guided_end"},{"id",7}}).empty());
+    ASSERT_FALSE(navActionValidate(Json_de{{"a","lease"}}).empty());   // no id
+
+    Json_de gu = Json_de{{"a","guided"},{"id",30},{"k","orbit"},
+        {"lat",30.0},{"lng",31.0},{"alt",50.0},{"r",30.0},
+        {"max_s",60},{"lease_s",3},{"on_end",Json_de{{"seq",5}}}};
+    ASSERT_TRUE(navActionValidate(gu).empty());
+
+    Json_de g2 = gu; g2["k"] = "goto"; g2.erase("r");
+    ASSERT_TRUE(navActionValidate(g2).empty());           // goto needs no r
+    g2 = gu; g2.erase("r");
+    ASSERT_FALSE(navActionValidate(g2).empty());          // orbit needs r > 0
+    g2 = gu; g2["r"] = 0.0;
+    ASSERT_FALSE(navActionValidate(g2).empty());
+    g2 = gu; g2["k"] = "fly";
+    ASSERT_FALSE(navActionValidate(g2).empty());          // bad k
+    g2 = gu; g2.erase("lat");
+    ASSERT_FALSE(navActionValidate(g2).empty());          // no lat
+    g2 = gu; g2.erase("max_s");
+    ASSERT_FALSE(navActionValidate(g2).empty());          // no max_s
+    g2 = gu; g2["max_s"] = 0;
+    ASSERT_FALSE(navActionValidate(g2).empty());          // max_s < 1
+    g2 = gu; g2["max_s"] = 3601;
+    ASSERT_FALSE(navActionValidate(g2).empty());          // max_s > 3600
+    g2 = gu; g2["max_s"] = 3600;
+    ASSERT_TRUE(navActionValidate(g2).empty());           // boundary ok
+    g2 = gu; g2["lease_s"] = 0.5;
+    ASSERT_FALSE(navActionValidate(g2).empty());          // lease_s < 1
+    g2 = gu; g2.erase("lease_s");
+    ASSERT_TRUE(navActionValidate(g2).empty());           // lease_s optional
+    g2 = gu; g2.erase("on_end");
+    ASSERT_FALSE(navActionValidate(g2).empty());          // no on_end
+    g2 = gu; g2["on_end"] = "rtl";
+    ASSERT_TRUE(navActionValidate(g2).empty());
+    g2 = gu; g2["on_end"] = "hold";
+    ASSERT_TRUE(navActionValidate(g2).empty());           // hold, max_s = 60
+    g2 = gu; g2["on_end"] = "hold"; g2["max_s"] = 61;
+    ASSERT_FALSE(navActionValidate(g2).empty());          // hold needs max<=60
+    g2 = gu; g2["on_end"] = "land";
+    ASSERT_FALSE(navActionValidate(g2).empty());          // bad on_end
+    g2 = gu; g2["on_end"] = Json_de{{"seq", 0}};
+    ASSERT_FALSE(navActionValidate(g2).empty());          // seq < 1
+    g2 = gu; g2["on_end"] = 5;
+    ASSERT_FALSE(navActionValidate(g2).empty());          // not obj|string
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+// ---- P2-09: the copter orbit generator -------------------------------
+
+bool test_orbit_points_on_radius ()
+{
+    std::cout << "Testing: navOrbitPoint - every bearing on the radius..." << std::endl;
+
+    const double clat = 30.0, clng = 31.0, r = 50.0;
+    double lat, lng;
+    for (double b = 0.0; b < 360.0; b += 15.0)
+    {
+        navOrbitPoint(clat, clng, r, b, lat, lng);
+        // each point sits exactly radius metres from the centre
+        const double d = navDistanceM(clat, clng, lat, lng);
+        ASSERT_TRUE(std::fabs(d - r) < 0.05);
+        // and bears `b` from the centre
+        const double bb = navBearingDeg(clat, clng, lat, lng);
+        double diff = std::fabs(bb - b);
+        if (diff > 180.0) diff = 360.0 - diff;
+        ASSERT_TRUE(diff < 0.01);
+    }
+    // bearing 0 = due north, 90 = due east (clockwise)
+    navOrbitPoint(clat, clng, r, 0.0, lat, lng);
+    ASSERT_TRUE(lat > clat);
+    ASSERT_TRUE(std::fabs(lng - clng) < 1e-5);
+    navOrbitPoint(clat, clng, r, 90.0, lat, lng);
+    ASSERT_TRUE(lng > clng);
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_orbit_target_lead_and_direction ()
+{
+    std::cout << "Testing: orbit target bearing - lead + clockwise..." << std::endl;
+
+    // lead angle: speed*lead_s/r in radians, in degrees
+    // 5 m/s * 2 s on r=50 -> 0.2 rad = 11.459 deg
+    ASSERT_TRUE(std::fabs(navOrbitLeadDeg(50.0, 5.0, 2.0) - 11.4592) < 0.01);
+    // doubles with speed, halves with radius
+    ASSERT_TRUE(std::fabs(navOrbitLeadDeg(50.0, 10.0, 2.0) - 22.9183) < 0.01);
+    ASSERT_TRUE(std::fabs(navOrbitLeadDeg(100.0, 5.0, 2.0) - 5.7296) < 0.01);
+    ASSERT_EQ(navOrbitLeadDeg(0.0, 5.0, 2.0), 0.0);        // degenerate radius
+
+    // vehicle due north of the centre (bearing 0): the streamed target
+    // bears ~11.5 deg - ahead, i.e. clockwise
+    double veh_lat, veh_lng;
+    navOrbitPoint(30.0, 31.0, 50.0, 0.0, veh_lat, veh_lng);
+    double tb = navOrbitTargetBearingDeg(30.0, 31.0, 50.0,
+                                         veh_lat, veh_lng, 5.0, 2.0);
+    ASSERT_TRUE(std::fabs(tb - 11.4592) < 0.05);
+
+    // vehicle due east (bearing 90): target bears ~101.5 - still ahead
+    navOrbitPoint(30.0, 31.0, 50.0, 90.0, veh_lat, veh_lng);
+    tb = navOrbitTargetBearingDeg(30.0, 31.0, 50.0,
+                                  veh_lat, veh_lng, 5.0, 2.0);
+    ASSERT_TRUE(std::fabs(tb - 101.4592) < 0.05);
+
+    // consecutive streamed targets advance clockwise: simulate 4 ticks
+    double bearing = 0.0;
+    double prev_lat, prev_lng, lat, lng;
+    for (int i = 0; i < 4; ++i)
+    {
+        const double tb2 = navOrbitTargetBearingDeg(30.0, 31.0, 50.0,
+                                                    veh_lat, veh_lng, 5.0, 2.0);
+        navOrbitPoint(30.0, 31.0, 50.0, tb2, lat, lng);
+        if (i > 0)
+        {
+            // the bearing of the new target exceeds the previous one
+            const double db = navBearingDeg(30.0, 31.0, lat, lng) -
+                              navBearingDeg(30.0, 31.0, prev_lat, prev_lng);
+            ASSERT_TRUE(db > 0.0);
+        }
+        prev_lat = lat; prev_lng = lng;
+        // the vehicle follows: next tick it sits on the old target
+        veh_lat = lat; veh_lng = lng;
+        bearing = tb2;
+    }
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+// the lease/max/mode decision (drives the "why" field of e:"guided" ended)
+bool test_guided_end_reason ()
+{
+    std::cout << "Testing: navGuidedEndReason - mode/lease/max..." << std::endl;
+
+    // before GUIDED is ever seen, a non-guided mode is NOT an end
+    ASSERT_TRUE(navGuidedEndReason(1000, 4000, 60000, false, false) == nullptr);
+    // alive: inside both deadlines and still in GUIDED
+    ASSERT_TRUE(navGuidedEndReason(3000, 4000, 60000, true, true) == nullptr);
+    // lease expiry
+    const char* w = navGuidedEndReason(4001, 4000, 60000, true, true);
+    ASSERT_TRUE(w != nullptr && std::string(w) == "lease");
+    // max expiry
+    w = navGuidedEndReason(60001, 80000, 60000, true, true);
+    ASSERT_TRUE(w != nullptr && std::string(w) == "max");
+    // pilot mode change wins over lease/max expiry
+    w = navGuidedEndReason(70000, 4000, 60000, true, false);
+    ASSERT_TRUE(w != nullptr && std::string(w) == "mode");
+
     std::cout << "passed" << std::endl;
     return true;
 }
@@ -247,6 +406,9 @@ int main()
     RUN_TEST(test_find_mismatch);
     RUN_TEST(test_action_known_and_deadline);
     RUN_TEST(test_action_validate);
+    RUN_TEST(test_orbit_points_on_radius);
+    RUN_TEST(test_orbit_target_lead_and_direction);
+    RUN_TEST(test_guided_end_reason);
 
     std::cout << "\n" << passed << "/" << total << " tests passed" << std::endl;
     return (passed == total) ? 0 : 1;
