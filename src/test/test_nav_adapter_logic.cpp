@@ -141,8 +141,8 @@ bool test_action_known_and_deadline ()
     ASSERT_TRUE (navActionKnown("goto"));
     ASSERT_TRUE (navActionKnown("hold"));
     ASSERT_TRUE (navActionKnown("unload"));
+    ASSERT_TRUE (navActionKnown("upload_start")); // P2-08
     ASSERT_FALSE(navActionKnown("guided"));       // P2-09 - not this task
-    ASSERT_FALSE(navActionKnown("upload_start")); // P2-08 - not this task
     ASSERT_FALSE(navActionKnown(""));
     ASSERT_FALSE(navActionKnown("bogus"));
 
@@ -150,6 +150,7 @@ bool test_action_known_and_deadline ()
     ASSERT_EQ(navActionDeadlineMs("check"), 30000);
     ASSERT_EQ(navActionDeadlineMs("goto"),  3000);
     ASSERT_EQ(navActionDeadlineMs("hold"),  3000);
+    ASSERT_EQ(navActionDeadlineMs("upload_start"), 20000);   // P2-08
 
     std::cout << "passed" << std::endl;
     return true;
@@ -193,6 +194,36 @@ bool test_action_validate ()
 
     // unknown action name
     ASSERT_FALSE(navActionValidate(Json_de{{"a","warp"},{"id",4}}).empty());
+
+    // upload_start (P2-08): items + start seq + optional fail policy
+    Json_de up = Json_de{{"a", "upload_start"}, {"id", 20},
+        {"items", Json_de::array({
+            makeItem(16, 3, {0,0,0,0, 30.0, 31.0, 50.0}),
+            makeItem(19, 3, {30,0,0,0, 30.1, 31.1, 50.0})})},
+        {"start", 1}};
+    ASSERT_TRUE(navActionValidate(up).empty());
+    up["fail"] = "hold";
+    ASSERT_TRUE(navActionValidate(up).empty());
+    up["fail"] = "warp";
+    ASSERT_FALSE(navActionValidate(up).empty());     // bad policy
+    up["fail"] = 3;
+    ASSERT_FALSE(navActionValidate(up).empty());     // non-string policy
+    up.erase("fail");
+
+    Json_de up_nostart = up; up_nostart.erase("start");
+    ASSERT_FALSE(navActionValidate(up_nostart).empty());          // no start
+    Json_de up_start0 = up; up_start0["start"] = 0;
+    ASSERT_FALSE(navActionValidate(up_start0).empty());           // start < 1
+    Json_de up_over = up; up_over["start"] = 3;                   // 2 items only
+    ASSERT_FALSE(navActionValidate(up_over).empty());             // start > items
+    up["start"] = 2;
+    ASSERT_TRUE(navActionValidate(up).empty());
+
+    Json_de up_noitems = Json_de{{"a","upload_start"},{"id",21},{"start",1}};
+    ASSERT_FALSE(navActionValidate(up_noitems).empty());          // no items
+    Json_de up_baditems = up;
+    up_baditems["items"][0]["mv"] = Json_de::array({1,2});
+    ASSERT_FALSE(navActionValidate(up_baditems).empty());         // bad item
 
     std::cout << "passed" << std::endl;
     return true;

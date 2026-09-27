@@ -144,13 +144,14 @@ inline int navFindMismatch (const std::vector<NavItemNorm>& expected,
 inline bool navActionKnown (const std::string& a)
 {
     return (a == "load") || (a == "check") || (a == "goto")
-        || (a == "hold") || (a == "unload");
+        || (a == "hold") || (a == "unload") || (a == "upload_start");
 }
 
 /// deadline budget per action, milliseconds
 inline int navActionDeadlineMs (const std::string& a)
 {
     if (a == "load" || a == "check") return 30000;
+    if (a == "upload_start") return 20000;   // P2-08: hold + upload + start
     return 3000; // goto / hold and any short action
 }
 
@@ -165,7 +166,7 @@ inline std::string navActionValidate (const Json_de& cmd)
     const std::string a = cmd["a"].get<std::string>();
     if (!cmd.contains("id") || !cmd["id"].is_number_integer()) return "missing 'id'";
 
-    if (a == "load" || a == "check")
+    if (a == "load" || a == "check" || a == "upload_start")
     {
         if (!cmd.contains("items") || !cmd["items"].is_array()) return "missing 'items'";
         int i = 0;
@@ -179,6 +180,21 @@ inline std::string navActionValidate (const Json_de& cmd)
                 return path + " 'mv' must be 7 numbers";
             for (int k = 0; k < 7; ++k)
                 if (!it["mv"][k].is_number()) return path + " 'mv' must be 7 numbers";
+        }
+        if (a != "upload_start") return "";
+
+        // P2-08: seq the new mission starts at (>=1), fail policy on
+        // any error: "rtl" (default) sets RTL, "hold" keeps the hold.
+        if (!cmd.contains("start") || !cmd["start"].is_number_integer())
+            return "missing 'start'";
+        if (cmd["start"].get<int>() < 1) return "'start' must be >= 1";
+        if (cmd["start"].get<int>() > (int) cmd["items"].size())
+            return "'start' beyond items";
+        if (cmd.contains("fail"))
+        {
+            if (!cmd["fail"].is_string()) return "bad 'fail'";
+            const std::string f = cmd["fail"].get<std::string>();
+            if (f != "rtl" && f != "hold") return "'fail' must be rtl|hold";
         }
         return "";
     }

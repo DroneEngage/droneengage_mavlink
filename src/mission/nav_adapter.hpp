@@ -43,7 +43,8 @@ enum class NavActionKind
     LOAD,
     CHECK,
     GOTO,
-    HOLD
+    HOLD,
+    UPLOAD_START                       // P2-08: hold -> upload -> start
 };
 
 struct NavPendingAction
@@ -51,13 +52,27 @@ struct NavPendingAction
     NavActionKind kind = NavActionKind::NONE;
     int id = -1;
     uint64_t deadline_us = 0;          // monotonic µs
-    int phase = 0;                     // LOAD: 0 writing, 1 reading back
-    int goto_seq = -1;                 // GOTO target
+    // LOAD/CHECK: 0 writing, 1 reading back
+    // UPLOAD_START: 0 waiting hold mode, 1 writing, 2 reading back,
+    //               3 waiting current == goto_seq (AUTO engaged)
+    int phase = 0;
+    int goto_seq = -1;                 // GOTO target / UPLOAD_START start seq
     bool goto_resent = false;
     uint64_t goto_resend_at = 0;
-    int expect_mode = -1;              // HOLD: andruav mode to observe
-    std::vector<NavItemNorm> expected; // LOAD/CHECK compare set
+    int expect_mode = -1;              // HOLD/UPLOAD_START: andruav mode to observe
+    std::vector<NavItemNorm> expected; // LOAD/CHECK/UPLOAD_START compare set
     std::map<int, NavItemNorm> readback;
+
+    // UPLOAD_START (P2-08)
+    Json_de  items;                    // wire items, kept for the deferred upload
+    bool     fail_rtl = true;          // "fail":"hold" -> keep the hold
+    uint64_t sub_deadline_us = 0;      // phase-0 hold-wait budget
+    uint64_t t_hold_us = 0;            // phase start stamps for the
+    uint64_t t_upload_us = 0;          // measured durations in the result
+    uint64_t t_start_us = 0;
+    int64_t  ms_hold = -1;
+    int64_t  ms_upload = -1;
+    int64_t  ms_start = -1;
 };
 
 class CNavAdapter
@@ -113,7 +128,8 @@ class CNavAdapter
     protected:
 
         void executeAction (const Json_de& cmd);
-        void finishAction (const bool ok, const std::string& err);
+        void finishAction (const bool ok, const std::string& err,
+                           const Json_de& extra = Json_de::object());
         void rejectAction (const int id, const std::string& err);
         void startQueued ();
 
@@ -122,11 +138,28 @@ class CNavAdapter
         void doGoto (const Json_de& cmd);
         void doHold (const Json_de& cmd);
         void doUnload (const Json_de& cmd);
+        void doUploadStart (const Json_de& cmd);   // P2-08
 
         void sendStatusField (const Json_de& fields);
-        void sendResult (const int id, const bool ok, const std::string& err);
+        void sendResult (const int id, const bool ok, const std::string& err,
+                         const Json_de& extra = Json_de::object());
+        /// apply the upload_start fail policy (rtl | hold) before reporting
+        void applyUploadStartFail ();
+        /// phase 3 complete: report ok + the measured durations
+        void completeUploadStart ();
+        /// any upload_start failure: fail policy + result ok:false
+        void failUploadStart (const std::string& err);
 
         bool startReadback ();
+        /// wire items -> FC map (seq 0 = synthesized home, items[i] at i+1)
+        std::map<int, mavlink_mission_item_int_t> navMissionMapFromWire (
+            const Json_de& items) const;
+        /// upload_start: clear v1 mission state + write the segment
+        void startSegmentUpload (const Json_de& items);
+        /// shared hold mode for this vehicle type (copter/plane: LOITER)
+        int navHoldMode () const;
+        /// send an andruav mode (VEHICLE_MODE_*) to the FC
+        bool sendVehicleMode (const int andruav_mode);
         NavItemNorm navNormFromMavlink (const mavlink_mission_item_int_t& item) const;
         std::vector<NavItemNorm> navNormsFromWire (const Json_de& items) const;
 
