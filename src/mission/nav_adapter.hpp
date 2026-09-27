@@ -97,6 +97,10 @@ class CNavAdapter
         /// sent on module registration and in reply to unknown actions
         void sendHello ();
 
+        /// mode/arm/flying snapshot - sent with hello on registration ack
+        /// and on every change detected by onTick
+        void sendModeStatus ();
+
         // ---- CFCBMain callback hooks. The bool hooks return true when the
         // event was consumed by an in-flight nav action (caller returns early).
 
@@ -121,7 +125,6 @@ class CNavAdapter
 
         void sendStatusField (const Json_de& fields);
         void sendResult (const int id, const bool ok, const std::string& err);
-        void sendModeStatus ();
 
         bool startReadback ();
         NavItemNorm navNormFromMavlink (const mavlink_mission_item_int_t& item) const;

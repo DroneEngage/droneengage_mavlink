@@ -511,6 +511,24 @@ void CNavAdapter::onWaypointReached (const int& seq)
 }
 
 
+/**
+ * @brief current mode/arm/flying snapshot as a "mode" status. Sent on every
+ *  registration ack (with "hello") and on every change detected by onTick -
+ *  the first tick can race module registration and lose the status.
+ */
+void CNavAdapter::sendModeStatus ()
+{
+    const ANDRUAV_VEHICLE_INFO& vi =
+        CFCBMain::getInstance().getAndruavVehicleInfo();
+    m_last_mode   = vi.flying_mode;
+    m_last_armed  = vi.is_armed ? 1 : 0;
+    m_last_flying = vi.is_flying ? 1 : 0;
+    sendStatusField({{"e", "mode"},
+                     {"mode", vi.flying_mode},
+                     {"armed", vi.is_armed},
+                     {"flying", vi.is_flying}});
+}
+
 // ---------------------------------------------------------------- tick
 
 void CNavAdapter::onTick ()
@@ -525,13 +543,7 @@ void CNavAdapter::onTick ()
     if (vi.flying_mode != m_last_mode || armed != m_last_armed ||
         flying != m_last_flying)
     {
-        m_last_mode = vi.flying_mode;
-        m_last_armed = armed;
-        m_last_flying = flying;
-        sendStatusField({{"e", "mode"},
-                         {"mode", vi.flying_mode},
-                         {"armed", vi.is_armed},
-                         {"flying", vi.is_flying}});
+        sendModeStatus();
     }
 
     bool timed_out = false;

@@ -198,8 +198,10 @@ void onReceive(const char *message, int len, Json_de jMsg) {
         cFCBMain.setPartyID(cModule.getPartyId(), cModule.getGroupId());
 
         // P2-04: announce nav-adapter support to de_comm on every
-        // registration ack (also covers a de_comm restart)
+        // registration ack (also covers a de_comm restart). Mode goes with
+        // it - the first tick can race registration and lose the status.
         fcb::mission::CNavAdapter::getInstance().sendHello();
+        fcb::mission::CNavAdapter::getInstance().sendModeStatus();
 
         const int status = cmd["g"].get<int>();
         // TODO: Status Message should be a separate message
