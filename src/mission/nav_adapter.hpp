@@ -90,6 +90,11 @@ struct NavPendingAction
     int goto_seq = -1;                 // GOTO target / UPLOAD_START start seq
     bool goto_resent = false;
     uint64_t goto_resend_at = 0;
+    // GOTO{auto}/UPLOAD_START phase 3: ok needs current == goto_seq AND the
+    // FC reporting AUTO (a refused mode change - e.g. "requires position" -
+    // must fail the action, not leave the supervisor believing it runs)
+    bool goto_need_auto = false;
+    bool goto_seq_seen = false;
     int expect_mode = -1;              // HOLD/UPLOAD_START: andruav mode to observe
     std::vector<NavItemNorm> expected; // LOAD/CHECK/UPLOAD_START compare set
     std::map<int, NavItemNorm> readback;

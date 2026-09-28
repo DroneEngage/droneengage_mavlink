@@ -306,6 +306,8 @@ void CNavAdapter::doGoto (const Json_de& cmd)
         m_active.id = id;
         m_active.goto_seq = seq;
         m_active.goto_resent = false;
+        m_active.goto_need_auto = to_auto;
+        m_active.goto_seq_seen = false;
         const uint64_t now = get_time_usec_monotonic();
         m_active.deadline_us = now + 3000000ULL;
         m_active.goto_resend_at = now + 1500000ULL;
@@ -321,7 +323,16 @@ void CNavAdapter::doGoto (const Json_de& cmd)
     // already there (no MISSION_CURRENT change will fire)
     if (cur_seq == seq)
     {
-        finishAction(true, "");
+        if (!to_auto || vi.flying_mode == VEHICLE_MODE_AUTO)
+        {
+            finishAction(true, "");
+        }
+        else
+        {
+            // seq is right; the tick completes it once AUTO is reported
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_active.goto_seq_seen = true;
+        }
     }
 }
 
@@ -1050,6 +1061,8 @@ bool CNavAdapter::onWayPointsLoadingCompleted ()
             (int64_t) ((get_time_usec_monotonic() - m_active.t_upload_us) / 1000ULL);
         m_active.t_start_us = get_time_usec_monotonic();
         m_active.goto_resend_at = m_active.t_start_us + 1500000ULL;
+        m_active.goto_need_auto = true;
+        m_active.goto_seq_seen = false;
         start_seq = m_active.goto_seq;
     }
 
@@ -1063,7 +1076,15 @@ bool CNavAdapter::onWayPointsLoadingCompleted ()
     if (mavlinksdk::CMavlinkWayPointManager::getInstance()
             .getMissionCurrent().seq == start_seq)
     {
-        completeUploadStart();
+        if (vi.flying_mode == VEHICLE_MODE_AUTO)
+        {
+            completeUploadStart();
+        }
+        else
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_active.goto_seq_seen = true;   // tick completes on AUTO
+        }
     }
     return true;
 }
@@ -1072,17 +1093,25 @@ void CNavAdapter::onMissionCurrentChanged (const mavlink_mission_current_t& miss
 {
     bool done = false, upstart_done = false;
     {
+        const bool in_auto =
+            CFCBMain::getInstance().getAndruavVehicleInfo().flying_mode == VEHICLE_MODE_AUTO;
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_active.kind == NavActionKind::GOTO &&
-            mission_current.seq == m_active.goto_seq)
+        const bool at_target = (mission_current.seq == m_active.goto_seq);
+        const bool goto_wait = (m_active.kind == NavActionKind::GOTO) ||
+                               (m_active.kind == NavActionKind::UPLOAD_START &&
+                                m_active.phase == 3);
+        if (goto_wait && at_target)
         {
-            done = true;
-        }
-        else if (m_active.kind == NavActionKind::UPLOAD_START &&
-                 m_active.phase == 3 &&
-                 mission_current.seq == m_active.goto_seq)
-        {
-            upstart_done = true;
+            if (!m_active.goto_need_auto || in_auto)
+            {
+                if (m_active.kind == NavActionKind::GOTO) done = true;
+                else upstart_done = true;
+            }
+            else
+            {
+                // right seq, AUTO not reported yet - onTick finishes it
+                m_active.goto_seq_seen = true;
+            }
         }
     }
     if (done) finishAction(true, "");
@@ -1189,8 +1218,12 @@ void CNavAdapter::onTick ()
     }
 
     bool timed_out = false;
+    bool auto_missing = false;           // GOTO{auto}: seq reached, AUTO never reported
     bool hold_done = false;
+    bool goto_done = false;              // GOTO{auto}: seq seen + AUTO now reported
+    bool upstart_goto_done = false;      // UPLOAD_START phase 3, same rule
     bool goto_resend = false;
+    bool goto_resend_auto = false;
     int goto_seq = -1;
     bool guided_confirm = false;         // GUIDED mode entered -> start
     bool upstart_hold_done = false;      // UPLOAD_START phase 0 -> begin upload
@@ -1200,10 +1233,20 @@ void CNavAdapter::onTick ()
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_active.kind == NavActionKind::NONE) return;
 
+        const bool goto_wait = (m_active.kind == NavActionKind::GOTO) ||
+                               (m_active.kind == NavActionKind::UPLOAD_START &&
+                                m_active.phase == 3);
         if (now > m_active.deadline_us)
         {
             timed_out = true;
             upstart_timeout = (m_active.kind == NavActionKind::UPLOAD_START);
+            auto_missing = goto_wait && m_active.goto_seq_seen;
+        }
+        else if (goto_wait && m_active.goto_seq_seen &&
+                 vi.flying_mode == VEHICLE_MODE_AUTO)
+        {
+            if (m_active.kind == NavActionKind::GOTO) goto_done = true;
+            else upstart_goto_done = true;
         }
         else if ((m_active.kind == NavActionKind::HOLD ||
                   m_active.kind == NavActionKind::MODE) &&
@@ -1245,7 +1288,20 @@ void CNavAdapter::onTick ()
             m_active.goto_resent = true;
             goto_resend = true;
             goto_seq = m_active.goto_seq;
+            goto_resend_auto = m_active.goto_need_auto &&
+                               (vi.flying_mode != VEHICLE_MODE_AUTO);
         }
+    }
+
+    if (goto_done)
+    {
+        finishAction(true, "");
+        return;
+    }
+    if (upstart_goto_done)
+    {
+        completeUploadStart();
+        return;
     }
 
     if (upstart_hold_timeout)
@@ -1267,7 +1323,10 @@ void CNavAdapter::onTick ()
     }
 
     if (goto_resend)
+    {
+        if (goto_resend_auto) sendVehicleMode(VEHICLE_MODE_AUTO);
         mavlinksdk::CMavlinkCommand::getInstance().setCurrentMission(goto_seq);
+    }
 
     if (hold_done)
     {
@@ -1285,7 +1344,7 @@ void CNavAdapter::onTick ()
     {
         if (upstart_timeout)
         {
-            failUploadStart("timeout");
+            failUploadStart(auto_missing ? "AUTO mode not confirmed" : "timeout");
             return;
         }
         {
@@ -1296,6 +1355,6 @@ void CNavAdapter::onTick ()
         // return the waypoint manager to IDLE so a stale transfer cannot
         // eat the next action's replies
         mavlinksdk::CMavlinkWayPointManager::getInstance().cancel();
-        finishAction(false, "timeout");
+        finishAction(false, auto_missing ? "AUTO mode not confirmed" : "timeout");
     }
 }
