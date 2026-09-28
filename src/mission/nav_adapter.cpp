@@ -82,6 +82,10 @@ void CNavAdapter::handleActionMessage (const Json_de& cmd)
     if (!navActionKnown(a))
     {
         sendHello();
+        // P2-11: a hello probe (de_comm's boot re-sync) also needs the
+        // current mode/armed/flying snapshot - mode status is diff-sent
+        // on tick, so without this a steady-state FC reports nothing
+        sendModeStatus();
         if (cmd.contains("id") && cmd["id"].is_number_integer())
             sendResult(cmd["id"].get<int>(), false,
                        "unknown action '" + a + "'");
@@ -1019,7 +1023,20 @@ bool CNavAdapter::onWayPointsLoadingCompleted ()
 
     if (!is_upstart)
     {
+        // P2-11: a successful check (de_comm's boot re-sync) re-publishes
+        // the cached mission-current right after the result - the FC only
+        // emits MISSION_CURRENT on a seq change, so waiting for a fresh
+        // one could starve the re-sync's FC-state collection. Sent after
+        // finishAction so it lands once the supervisor's stage 3 is armed
         finishAction(true, "");
+        const mavlink_mission_current_t& cur =
+            mavlinksdk::CMavlinkWayPointManager::getInstance()
+                .getMissionCurrent();
+        m_last_status_seq = cur.seq;
+        m_last_status_mm  = cur.mission_mode;
+        sendStatusField({{"e", "current"},
+                         {"seq", (int) cur.seq},
+                         {"mm",  (int) cur.mission_mode}});
         return true;
     }
 
