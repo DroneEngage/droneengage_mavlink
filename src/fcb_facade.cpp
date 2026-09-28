@@ -683,14 +683,17 @@ void CFCBFacade::sendWayPoints(const std::string&target_party_id) const
     //Note: you can put any  number here. as UDP connection now in de_common/de_databus handles chunks implicitly.
     #define MAX_WAYPOINT_CHUNK  20
 
-    for (int i=0; i< length; i+=MAX_WAYPOINT_CHUNK)
+    // walk the map in seq order: a read-back can be sparse (an interrupted or
+    // interleaved transfer) - never assume keys 0..length-1 exist
+    auto it = andruav_missions.mission_items.begin();
+    for (std::size_t i=0; i< length; i+=MAX_WAYPOINT_CHUNK)
     {
         Json_de message;
         int lastsentIndex = 0;
-        for (int j =0; (j<MAX_WAYPOINT_CHUNK) && (j+i < length); ++j)
+        for (int j =0; (j<MAX_WAYPOINT_CHUNK) && (it != andruav_missions.mission_items.end()); ++j, ++it)
         {
-            auto it = andruav_missions.mission_items.find(i+j);
             mission::CMissionItem *mi= it->second.get();
+            if (mi == nullptr) continue;
             
             Json_de message_item = mi->getAndruavMission();
             message[std::to_string(lastsentIndex)] = message_item;
@@ -699,7 +702,7 @@ void CFCBFacade::sendWayPoints(const std::string&target_party_id) const
         }
 
         message ["n"] = lastsentIndex;
-        if (lastsentIndex + i >= length )
+        if (it == andruav_missions.mission_items.end())
         {
             message["i"] = WAYPOINT_LAST_CHUNK;
         }

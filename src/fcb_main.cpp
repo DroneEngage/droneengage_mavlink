@@ -976,6 +976,16 @@ void CFCBMain::OnStatusText(const std::uint8_t &severity,
   return;
 }
 
+/**
+ * @brief a MISSION_ACK no transfer of ours asked for: another GCS (Mission
+ *  Planner through the telemetry proxy) uploaded or cleared the FC mission.
+ */
+void CFCBMain::OnMissionAckUnsolicited(const int &result, const int &mission_type) {
+  if (mission_type != MAV_MISSION_TYPE_MISSION) return;
+  if (result != MAV_MISSION_ACCEPTED) return;
+  mission::CNavAdapter::getInstance().onExternalMissionChange("ack");
+}
+
 void CFCBMain::OnMissionACK(const int &result, const int &mission_type,
                             const std::string &result_msg) {
   int sevirity;

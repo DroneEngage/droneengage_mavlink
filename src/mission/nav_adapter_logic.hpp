@@ -383,6 +383,51 @@ inline std::string navLoadBlockReason (const bool in_auto,
     return "";
 }
 
+/**
+ * @brief MISSION_CURRENT.total watcher - detects a mission another GCS wrote
+ *  over its own telemetry link (the only broadcast trace ArduPilot leaves).
+ *  relearn: a transfer of ours is running / just ended, or first sight.
+ *  A new count must hold still for stable_us (ArduPilot grows the count
+ *  WHILE the other GCS uploads) before it counts as an external change.
+ *  Returns true when an external change is confirmed.
+ */
+struct NavTotalWatch
+{
+    int      known = -1;
+    int      pending = -1;
+    uint64_t pending_since_us = 0;
+};
+
+inline bool navTotalWatchStep (NavTotalWatch& w, const int total,
+                               const bool relearn, const uint64_t now_us,
+                               const uint64_t stable_us = 2000000ULL)
+{
+    if (w.known < 0 || relearn)
+    {
+        w.known = total;
+        w.pending = -1;
+        return false;
+    }
+    if (total == w.known)
+    {
+        w.pending = -1;
+        return false;
+    }
+    if (total != w.pending)
+    {
+        w.pending = total;
+        w.pending_since_us = now_us;
+        return false;
+    }
+    if (now_us - w.pending_since_us >= stable_us)
+    {
+        w.known = total;
+        w.pending = -1;
+        return true;
+    }
+    return false;
+}
+
 }
 }
 }

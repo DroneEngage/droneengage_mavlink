@@ -1,4 +1,5 @@
 #include <iostream>
+#include <chrono>
 #include "./helpers/colors.h"
 #include "mavlink_helper.h"
 #include "mavlink_command.h"
@@ -17,8 +18,16 @@ void CMavlinkWayPointManager::setCallbackWaypoint (mavlinksdk::CCallBack_WayPoin
 }
 
 
+void CMavlinkWayPointManager::touch ()
+{
+    m_last_activity_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+
 void CMavlinkWayPointManager::reloadWayPoints ()
 {
+    touch();
     m_mission_waiting_for_seq = 0;
     m_state = WAYPOINT_STATE_READ_REQUEST;
     mavlinksdk::CMavlinkCommand::getInstance().requestMissionList();
@@ -29,6 +38,7 @@ void CMavlinkWayPointManager::clearWayPoints ()
 {
     m_mission_waiting_for_seq = 0;
     m_state = WAYPOINT_STATE_IDLE;
+    m_expect_clear_ack = true;   // the FC ACKs the MISSION_CLEAR_ALL we send next
     m_callback_waypoint->OnWayPointsLoadingCompleted();
 
 }
@@ -54,6 +64,7 @@ void CMavlinkWayPointManager::cancel ()
  */
 void CMavlinkWayPointManager::saveWayPoints (std::map <int, mavlink_mission_item_int_t> mavlink_mission, const MAV_MISSION_TYPE& mission_type)
 {
+    touch();
     m_state = WAYPOINT_STATE_WRITING_WP_COUNT;
     m_mavlink_mission = mavlink_mission;
     const int waypoint_count = mavlink_mission.size();
@@ -67,9 +78,15 @@ void CMavlinkWayPointManager::saveWayPoints (std::map <int, mavlink_mission_item
 
 void CMavlinkWayPointManager::handle_mission_ack (const mavlink_mission_ack_t& mission_ack)
 {
+    touch();
 	#ifdef DDEBUG
     std::cout <<__FILE__ << "." << __FUNCTION__ << " line:" << __LINE__ << "  "  << _LOG_CONSOLE_TEXT << "DEBUG: handle_mission_ack "  << _NORMAL_CONSOLE_TEXT_ << std::endl;
     #endif
+    // an ACK is ours while a transfer is in flight, or when it answers our
+    // own MISSION_CLEAR_ALL; anything else was triggered by another GCS
+    const bool ours = (m_state != WAYPOINT_STATE_IDLE) || m_expect_clear_ack;
+    m_expect_clear_ack = false;
+
     switch (m_state)
     {
         case WAYPOINT_STATE_WRITING_WP_COUNT:
@@ -77,6 +94,9 @@ void CMavlinkWayPointManager::handle_mission_ack (const mavlink_mission_ack_t& m
         break;
 
         case WAYPOINT_STATE_WRITING_ACK:
+            // the write is over - back to IDLE first (the callback may start
+            // a read-back), so a later foreign ACK is not taken for ours
+            m_state = WAYPOINT_STATE_IDLE;
             m_callback_waypoint->OnMissionSaveFinished(mission_ack.type, mission_ack.mission_type, mavlinksdk::CMavlinkHelper::getMissionACKResult (mission_ack.type));        
         break;
 
@@ -85,15 +105,21 @@ void CMavlinkWayPointManager::handle_mission_ack (const mavlink_mission_ack_t& m
     }
 
     // check that these responses is due to ANDRUAV request not a telemetry.
-    if (m_state != WAYPOINT_STATE_IDLE)
+    if (ours)
     {   
         m_callback_waypoint->OnMissionACK (mission_ack.type, mission_ack.mission_type, mavlinksdk::CMavlinkHelper::getMissionACKResult (mission_ack.type));
+    }
+    else
+    {
+        // not ours: another GCS changed the FC mission (upload or clear)
+        m_callback_waypoint->OnMissionAckUnsolicited (mission_ack.type, mission_ack.mission_type);
     }
 }
 
 
 void CMavlinkWayPointManager::handle_mission_count (const mavlink_mission_count_t& mission_count)
 {
+    touch();
     
     m_mission_count = mission_count;
 
@@ -168,6 +194,7 @@ void CMavlinkWayPointManager::handle_mission_current (const mavlink_mission_curr
 
 void CMavlinkWayPointManager::handle_mission_item (const mavlink_message_t& mavlink_message) //const mavlink_mission_item_int_t& mission_item_int)
 {
+    touch();
     if (m_state != WAYPOINT_STATE_READ_REQUEST) 
     {
         return ; //ignore
@@ -225,6 +252,7 @@ void CMavlinkWayPointManager::handle_mission_item_reached (const mavlink_mission
 
 void CMavlinkWayPointManager::handle_mission_item_request (const mavlink_mission_request_int_t& mission_request_int)
 {
+    touch();
     #ifdef DEBUG
     std::cout <<__FILE__ << "." << __FUNCTION__ << " line:" << __LINE__ << "  "  << _LOG_CONSOLE_TEXT << "DEBUG: handle_mission_item_request  I AM HERE"  << _NORMAL_CONSOLE_TEXT_ << std::endl;
     #endif
@@ -239,6 +267,7 @@ void CMavlinkWayPointManager::handle_mission_item_request (const mavlink_mission
 
 void CMavlinkWayPointManager::handle_mission_item_request (const mavlink_mission_request_t& mission_request)
 {
+    touch();
     
     #ifdef DEBUG
     std::cout <<__FILE__ << "." << __FUNCTION__ << " line:" << __LINE__ << "  "  << _LOG_CONSOLE_TEXT << "DEBUG: mission_request  "  << std::to_string(mission_request.seq) << _NORMAL_CONSOLE_TEXT_ << std::endl;

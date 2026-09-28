@@ -414,6 +414,32 @@ bool test_load_block_reason ()
 }
 
 
+bool test_total_watch ()
+{
+    std::cout << "Testing: MISSION_CURRENT.total watcher..." << std::endl;
+    NavTotalWatch w;
+    const uint64_t S = 1000000ULL;
+    ASSERT_TRUE(!navTotalWatchStep(w, 23, false, 0));        // first sight learns
+    ASSERT_TRUE(!navTotalWatchStep(w, 23, false, 1 * S));
+    // our own write: relearn, never external
+    ASSERT_TRUE(!navTotalWatchStep(w, 8, true, 2 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, 8, false, 3 * S));
+    // another GCS uploads: the count grows during the upload...
+    ASSERT_TRUE(!navTotalWatchStep(w, 3, false, 10 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, 5, false, 10 * S + S / 2));
+    ASSERT_TRUE(!navTotalWatchStep(w, 7, false, 11 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, 7, false, 12 * S));     // stable 1 s: not yet
+    ASSERT_TRUE(navTotalWatchStep(w, 7, false, 13 * S));      // stable 2 s: external
+    ASSERT_TRUE(!navTotalWatchStep(w, 7, false, 14 * S));     // reported once
+    // a blip back to the known count cancels a pending change
+    ASSERT_TRUE(!navTotalWatchStep(w, 9, false, 20 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, 7, false, 21 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, 7, false, 30 * S));
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 int main()
 {
     int passed = 0;
@@ -435,6 +461,7 @@ int main()
     RUN_TEST(test_orbit_target_lead_and_direction);
     RUN_TEST(test_guided_end_reason);
     RUN_TEST(test_load_block_reason);
+    RUN_TEST(test_total_watch);
 
     std::cout << "\n" << passed << "/" << total << " tests passed" << std::endl;
     return (passed == total) ? 0 : 1;

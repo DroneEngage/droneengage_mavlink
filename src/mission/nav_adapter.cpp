@@ -5,6 +5,7 @@
 
 #include <iostream>
 #include <cmath>
+#include <chrono>
 #include <cstring>
 
 #include <plog/Log.h>
@@ -22,6 +23,7 @@
 #include "../defines.hpp"
 #include "../fcb_main.hpp"
 #include "../fcb_modes.hpp"
+#include "../fcb_facade.hpp"
 
 #include "nav_adapter.hpp"
 #include "mission_manager.hpp"
@@ -997,6 +999,7 @@ std::vector<NavItemNorm> CNavAdapter::navNormsFromWire (
 
 bool CNavAdapter::onMissionSaveFinished (const int& result, const std::string& result_msg)
 {
+    noteOwnMissionWrite();   // our transfer changed the count - rebaseline
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         const bool ours = (m_active.kind == NavActionKind::LOAD) ||
@@ -1174,6 +1177,63 @@ void CNavAdapter::onMissionCurrentChanged (const mavlink_mission_current_t& miss
     }
 }
 
+void CNavAdapter::noteOwnMissionWrite ()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // MISSION_CURRENT streams at a few Hz - 3 s covers the first report
+    // carrying the new count
+    m_total_rebase_until_us = get_time_usec_monotonic() + 3000000ULL;
+}
+
+
+void CNavAdapter::onExternalMissionChange (const char* source)
+{
+    bool was_v2;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        was_v2 = m_v2_active;
+        m_v2_active = false;
+        m_v2_count = 0;
+        if (m_guided.active)
+        {
+            // the resume seq points into a mission that is gone - a guided
+            // end now falls back to RTL instead of jumping into it
+            m_guided.on_end_seq = -1;
+            m_guided.on_end_hold = false;
+        }
+        // re-learn the count from the next report
+        m_total_rebase_until_us = get_time_usec_monotonic() + 3000000ULL;
+    }
+
+    const bool had_v1 = CMissionManager::getInstance().dropDePlanOnExternalChange();
+
+    std::cout << _INFO_CONSOLE_BOLD_TEXT << "NavAdapter: FC mission changed by another GCS ("
+              << source << ")" << (was_v2 ? " - v2 package released" : "")
+              << (had_v1 ? " - v1 DE plan dropped" : "") << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    PLOG(plog::warning) << "NavAdapter: external FC mission change (" << source << ")";
+
+    // de_comm decides for the supervisor (v2) and the v1 module plan
+    sendStatusField({{"e", "fc_mission_changed"}, {"src", source},
+                     {"v2", was_v2}, {"v1", had_v1}});
+
+    if (was_v2 || had_v1)
+    {
+        CFCBFacade::getInstance().sendErrorMessage(
+            std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0, ERROR_3DR,
+            NOTIFICATION_TYPE_WARNING,
+            "FC mission changed by another GCS - DE plan dropped, FC mission kept");
+    }
+
+    // refresh every GCS map with what the FC now holds (the R-WP view) -
+    // done from the tick once no transfer is running, with one retry
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_refresh_wanted = true;
+        m_refresh_retries = 1;
+    }
+}
+
+
 void CNavAdapter::onWaypointReached (const int& seq)
 {
     if (m_v2_active == false) return;
@@ -1234,6 +1294,66 @@ void CNavAdapter::onTick ()
         sendStatusField({{"e", "health"},
                          {"bat", (int) ss.battery_remaining},
                          {"gps", (int) gps.fix_type}});
+    }
+
+    // ---- mission transfer watchdog + pending GCS map refresh. The SDK has
+    //      no timeout of its own: a transfer that stops making progress
+    //      (lost item, interleaved GCS) would block every later load/read.
+    //      Adapter actions own their transfers (their deadlines cancel them).
+    {
+        mavlinksdk::CMavlinkWayPointManager& wm =
+            mavlinksdk::CMavlinkWayPointManager::getInstance();
+        bool adapter_owns, refresh_now = false, stalled = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            adapter_owns = (m_active.kind != NavActionKind::NONE);
+            const int64_t now_ms = (int64_t) std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (!adapter_owns && wm.getState() != WAYPOINT_STATE_IDLE &&
+                now_ms - wm.getLastActivityMs() > 5000)
+            {
+                stalled = true;
+                if (m_refresh_retries > 0)
+                {
+                    --m_refresh_retries;
+                    m_refresh_wanted = true;
+                }
+            }
+            else if (!adapter_owns && m_refresh_wanted &&
+                     wm.getState() == WAYPOINT_STATE_IDLE)
+            {
+                m_refresh_wanted = false;
+                refresh_now = true;
+            }
+        }
+        if (stalled)
+        {
+            wm.cancel();
+            std::cout << _ERROR_CONSOLE_BOLD_TEXT_
+                      << "NavAdapter: mission transfer stalled (no progress 5 s) - cancelled"
+                      << _NORMAL_CONSOLE_TEXT_ << std::endl;
+            PLOG(plog::warning) << "NavAdapter: mission transfer stalled - cancelled";
+        }
+        if (refresh_now) CMissionManager::getInstance().reloadWayPoints();
+    }
+
+    // ---- external mission change: another GCS on its own telemetry link
+    //      is invisible except for MISSION_CURRENT.total (ArduPilot sends
+    //      the upload ACK / "Flight plan received" to the uploading link
+    //      only). A count change we did not cause = foreign mission.
+    {
+        const mavlink_mission_current_t& cur =
+            mavlinksdk::CMavlinkWayPointManager::getInstance().getMissionCurrent();
+        const bool idle = mavlinksdk::CMavlinkWayPointManager::getInstance().getState()
+                          == WAYPOINT_STATE_IDLE;
+        bool external = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            external = navTotalWatchStep(
+                m_total_watch, (int) cur.total,
+                now < m_total_rebase_until_us || !idle, now);
+        }
+        if (external) onExternalMissionChange("count");
     }
 
     // ---- P2-09: the persistent guided behaviour (lease / max / pilot

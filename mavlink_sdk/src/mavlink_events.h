@@ -48,6 +48,7 @@ namespace mavlinksdk
         virtual void OnMissionSaveFinished (const int& result, const int& mission_type, const std::string& result_msg)      {};
         virtual void OnMissionACK (const int& result, const int& mission_type, const std::string& result_msg)               {}; 
         virtual void OnMissionCurrentChanged (const mavlink_mission_current_t& mission_current)                             {};
+        virtual void OnMissionAckUnsolicited (const int& result, const int& mission_type)                                   {};
 
         // CCallBack_Communicator Related
 

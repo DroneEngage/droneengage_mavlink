@@ -1,3 +1,4 @@
+#include <cstdint>
 #ifndef WAYPOINT_MANAGER_H_
 #define WAYPOINT_MANAGER_H_
 #include <map>
@@ -33,6 +34,10 @@ class CCallBack_WayPoint
     virtual void OnWayPointReceived (const mavlink_mission_item_int_t& mission_item_int)                            {};
 
     virtual void OnMissionCurrentChanged (const mavlink_mission_current_t& mission_current)                         {};
+    // a MISSION_ACK arrived while no transfer of ours is in flight: another
+    // GCS (e.g. Mission Planner through the telemetry proxy) wrote/cleared
+    // the FC mission - or our own MISSION_CLEAR_ALL was acknowledged
+    virtual void OnMissionAckUnsolicited (const int& result, const int& mission_type)                               {};
 };
 
 class CMavlinkWayPointManager
@@ -92,6 +97,10 @@ class CMavlinkWayPointManager
             void cancel();
 
             inline int getState () const { return m_state; }
+            /// steady-clock ms of the last mission-protocol step (request
+            /// sent or FC reply handled) - a transfer watchdog uses it to
+            /// cancel a transfer that stopped making progress
+            inline int64_t getLastActivityMs () const { return m_last_activity_ms; }
 
             void handle_mission_ack   (const mavlink_mission_ack_t& mission_ack);
             void handle_mission_count (const mavlink_mission_count_t& mission_count);
@@ -117,6 +126,9 @@ class CMavlinkWayPointManager
         std::map <int, mavlink_mission_item_int_t> m_mavlink_mission;
 
         int m_state = WAYPOINT_STATE_IDLE;
+        bool m_expect_clear_ack = false;   // our MISSION_CLEAR_ALL awaits its ACK
+        int64_t m_last_activity_ms = 0;
+        void touch ();
         
       
 };

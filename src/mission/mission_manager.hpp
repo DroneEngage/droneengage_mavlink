@@ -75,6 +75,13 @@ namespace mission
                 void reloadWayPoints();
                 void saveWayPointsToFCB();
                 void clearWayPoints();
+                /**
+                 * @brief another GCS (e.g. Mission Planner) replaced the FC
+                 *  mission: the v1 DE plan (module/servo items tied to seqs)
+                 *  no longer matches it - drop the plan state, keep the FC
+                 *  mission. true when a DE plan was active.
+                 */
+                bool dropDePlanOnExternalChange();
 
             public:
                 void readWaitingEventFromFCB(const mavlink_servo_output_raw_t &servo_output_raw);

@@ -62,6 +62,11 @@ namespace mavlinksdk
             m_mavlink_events->OnMissionACK(result, mission_type, result_msg);
         }
 
+        inline void OnMissionAckUnsolicited(const int &result, const int &mission_type) override
+        {
+            m_mavlink_events->OnMissionAckUnsolicited(result, mission_type);
+        }
+
         inline void OnMissionSaveFinished(const int &result, const int &mission_type, const std::string &result_msg) override
         {
             std::cout << _INFO_CONSOLE_TEXT << "OnMissionSaveFinished " << std::to_string(result) << " - " << result_msg << _NORMAL_CONSOLE_TEXT_ << std::endl;

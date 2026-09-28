@@ -161,6 +161,18 @@ class CNavAdapter
         void onMissionCurrentChanged (const mavlink_mission_current_t& mission_current);
         void onWaypointReached (const int& seq);
 
+        /// any mission write/clear de_mavlink itself performed: the next
+        /// MISSION_CURRENT.total becomes the new baseline (not external)
+        void noteOwnMissionWrite ();
+        /**
+         * @brief the FC mission was changed by another GCS (Mission Planner
+         *  over telemetry): an unsolicited MISSION_ACK (proxy path) or a
+         *  MISSION_CURRENT.total change (separate telemetry radio). Drops
+         *  v2 ownership and the v1 DE plan, tells de_comm
+         *  {e:"fc_mission_changed"} and refreshes the GCS map.
+         */
+        void onExternalMissionChange (const char* source);
+
     protected:
 
         void executeAction (const Json_de& cmd);
@@ -230,6 +242,11 @@ class CNavAdapter
         int  m_last_armed  = -1;
         int  m_last_flying = -1;
         int  m_last_dp     = -1;   // DE-Pilot active, reported as "dp"
+        // external mission-change watch (MISSION_CURRENT.total baseline)
+        NavTotalWatch m_total_watch;           // MISSION_CURRENT.total baseline
+        bool     m_refresh_wanted = false;     // read the FC mission for the GCS map
+        int      m_refresh_retries = 0;        // one retry after a stalled read
+        uint64_t m_total_rebase_until_us = 0;
 
         // last current/released seq sent on the status stream
         int  m_last_status_seq = -1;

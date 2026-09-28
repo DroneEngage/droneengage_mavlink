@@ -1182,6 +1182,16 @@ void CFCBAndruavMessageParser::parseRemoteExecute(Json_de &andruav_message) {
   case RemoteCommand_RELOAD_WAY_POINTS_FROM_FCB:
     if (m_fcbMain.getAndruavVehicleInfo().is_gcs_blocked)
       break;
+    // one mission transfer at a time: a read now would hijack a v2
+    // load/check read-back or a running upload
+    if (mavlinksdk::CMavlinkWayPointManager::getInstance().getState() !=
+        WAYPOINT_STATE_IDLE) {
+      CFCBFacade::getInstance().sendErrorMessage(
+          std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0, ERROR_3DR,
+          NOTIFICATION_TYPE_WARNING,
+          "mission transfer in progress - read waypoints again in a moment");
+      break;
+    }
     m_mission_manager.reloadWayPoints();
     break;
 

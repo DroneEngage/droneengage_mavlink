@@ -113,9 +113,22 @@ void CMissionManager::uploadMissionIntoSystem(const std::string& plan_text)
  * * But in andruav geo fence is not affected by this command.
  *
  */
+bool CMissionManager::dropDePlanOnExternalChange()
+{
+    const bool had_plan = m_de_plan_active || m_de_plan_pending;
+    if (had_plan)
+    {
+        m_pending_plan_hash.clear();
+        clearMissionItems();
+    }
+    return had_plan;
+}
+
 void CMissionManager::clearWayPoints()
 {
     m_pending_plan_hash.clear();
+    // our own clear changes the FC mission count - not an external change
+    CNavAdapter::getInstance().noteOwnMissionWrite();
     
     clearMissionItems();
     m_andruav_missions.clear();
