@@ -229,6 +229,7 @@ class CNavAdapter
         int  m_last_mode   = -1;
         int  m_last_armed  = -1;
         int  m_last_flying = -1;
+        int  m_last_dp     = -1;   // DE-Pilot active, reported as "dp"
 
         // last current/released seq sent on the status stream
         int  m_last_status_seq = -1;

@@ -359,6 +359,30 @@ inline std::string navActionValidate (const Json_de& cmd)
     return "unknown action '" + a + "'";
 }
 
+/**
+ * @brief may "load" swap the FC mission in this state? "" = allowed,
+ *  otherwise the rejection text.
+ *
+ *  - AUTO: the FC is flying its mission table -> never swap it.
+ *  - DE-Pilot active (any FC mode): DE is flying the drone - DE-Pilot is
+ *    the higher-level mode above the AP mode (a plan's guided behaviour
+ *    runs as DEPILOT_OP_MISSION_GUIDED, operator operations likewise).
+ *  - a guided behaviour still starting (GUIDED requested, DE-Pilot not yet
+ *    engaged) counts as executing too.
+ *  - anything else, including plain GUIDED with no plan: allowed.
+ */
+inline std::string navLoadBlockReason (const bool in_auto,
+                                       const bool guided_behaviour_active,
+                                       const bool depilot_active)
+{
+    if (in_auto) return "switch out of AUTO before loading";
+    if (depilot_active)
+        return "DE-Pilot is flying the drone - disable it before loading";
+    if (guided_behaviour_active)
+        return "a guided plan behaviour is running - end it before loading";
+    return "";
+}
+
 }
 }
 }

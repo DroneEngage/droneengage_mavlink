@@ -36,6 +36,16 @@ public:
 
   void setActive(const bool active);
 
+  /**
+   * @brief TASK-P2-09: a mission-plan guided behaviour takes GUIDED - DE-Pilot
+   *  becomes active with DEPILOT_OP_MISSION_GUIDED. Refused (false + reason)
+   *  when DE-Pilot already runs another operation (the operator owns it) or
+   *  the flight mode is not DE-Pilot compatible.
+   */
+  bool beginMissionGuided(std::string &reason);
+  /// ends DE-Pilot only if it is still in DEPILOT_OP_MISSION_GUIDED
+  void endMissionGuided();
+
 public:
   // Main Functions - These are the functions we call to trigger operations
   void do_ChangeAltitude(double target_altitude, bool enqueue = false);

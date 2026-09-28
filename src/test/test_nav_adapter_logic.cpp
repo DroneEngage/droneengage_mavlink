@@ -398,6 +398,22 @@ bool test_guided_end_reason ()
 }
 
 
+bool test_load_block_reason ()
+{
+    std::cout << "Testing: load allowed per mode / DE-Pilot ownership..." << std::endl;
+    // AUTO: the FC flies the mission table - always refused
+    ASSERT_TRUE(!navLoadBlockReason(true, false, false).empty());
+    // plain GUIDED / any other mode, nothing executing: allowed
+    ASSERT_TRUE(navLoadBlockReason(false, false, false).empty());
+    // DE-Pilot active - DE flies the drone, whatever the AP mode: refused
+    ASSERT_TRUE(!navLoadBlockReason(false, false, true).empty());
+    // a guided plan behaviour still starting: refused
+    ASSERT_TRUE(!navLoadBlockReason(false, true, false).empty());
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 int main()
 {
     int passed = 0;
@@ -418,6 +434,7 @@ int main()
     RUN_TEST(test_orbit_points_on_radius);
     RUN_TEST(test_orbit_target_lead_and_direction);
     RUN_TEST(test_guided_end_reason);
+    RUN_TEST(test_load_block_reason);
 
     std::cout << "\n" << passed << "/" << total << " tests passed" << std::endl;
     return (passed == total) ? 0 : 1;

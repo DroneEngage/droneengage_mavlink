@@ -25,6 +25,7 @@
 
 #include "nav_adapter.hpp"
 #include "mission_manager.hpp"
+#include "../de_pilot/fcb_de_pilot_manager.hpp"
 
 using namespace de::fcb::mission;
 
@@ -207,12 +208,20 @@ void CNavAdapter::doLoad (const Json_de& cmd)
     const ANDRUAV_VEHICLE_INFO& vi =
         CFCBMain::getInstance().getAndruavVehicleInfo();
 
-    // the FC mission may only be swapped outside AUTO/GUIDED
-    if ((vi.flying_mode == VEHICLE_MODE_AUTO) ||
-        (vi.flying_mode == VEHICLE_MODE_GUIDED) ||
-        (vi.flying_mode == VEHICLE_MODE_GUIDED_NO_GPS))
+    // never swap the mission the FC is flying (AUTO) or while DE flies the
+    // drone (DE-Pilot active, any mode); plain GUIDED is fine
+    bool guided_behaviour_active;
     {
-        rejectAction(id, "switch out of AUTO/GUIDED before loading");
+        std::lock_guard<std::mutex> lock(m_mutex);
+        guided_behaviour_active = m_guided.active;
+    }
+    const std::string block = navLoadBlockReason(
+        vi.flying_mode == VEHICLE_MODE_AUTO,
+        guided_behaviour_active,
+        de::fcb::depilot::CDEPilotManager::getInstance().getActive());
+    if (!block.empty())
+    {
+        rejectAction(id, block);
         return;
     }
 
@@ -548,6 +557,18 @@ void CNavAdapter::doGuided (const Json_de& cmd)
         rejectAction(id, "vehicle not flying");
         return;
     }
+    // DE-Pilot is the owner of any DE-driven GUIDED flight: a plan behaviour
+    // runs as DEPILOT_OP_MISSION_GUIDED, never next to an operator operation
+    {
+        de::fcb::depilot::CDEPilotManager& dp =
+            de::fcb::depilot::CDEPilotManager::getInstance();
+        if (dp.getActive() &&
+            dp.getCurrentOperation() != DEPILOT_OP_MISSION_GUIDED)
+        {
+            rejectAction(id, "DE-Pilot is running an operator operation - disable it first");
+            return;
+        }
+    }
     const std::string k = cmd["k"].get<std::string>();
     if ((vi.vehicle_type == VEHICLE_TYPE_ROVER ||
          vi.vehicle_type == VEHICLE_TYPE_BOAT) && k == "orbit")
@@ -605,6 +626,22 @@ void CNavAdapter::doGuided (const Json_de& cmd)
  */
 void CNavAdapter::startGuidedBehaviour ()
 {
+    // DE-Pilot takes ownership first (DEPILOT_OP_MISSION_GUIDED): the GCS,
+    // the load guard and RC override all see "DE flies the drone"
+    {
+        std::string reason;
+        if (!de::fcb::depilot::CDEPilotManager::getInstance()
+                 .beginMissionGuided(reason))
+        {
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_guided = NavGuidedState();
+            }
+            finishAction(false, "DE-Pilot refused: " + reason);
+            return;
+        }
+    }
+
     NavGuidedState g;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -710,7 +747,14 @@ void CNavAdapter::endGuided (const char* why)
         m_guided = NavGuidedState();
     }
 
-    if (strcmp(why, "mode") != 0)
+    // release DE-Pilot ownership - except when DE-Pilot itself was switched
+    // to another operation / disabled (why:"depilot"): the new owner stays
+    if (strcmp(why, "depilot") != 0)
+        de::fcb::depilot::CDEPilotManager::getInstance().endMissionGuided();
+
+    // "mode" (pilot) and "depilot" (operator DE-Pilot change) hand control
+    // over - no on_end
+    if (strcmp(why, "mode") != 0 && strcmp(why, "depilot") != 0)
     {
         const ANDRUAV_VEHICLE_INFO& vi =
             CFCBMain::getInstance().getAndruavVehicleInfo();
@@ -1149,10 +1193,15 @@ void CNavAdapter::sendModeStatus ()
     m_last_mode   = vi.flying_mode;
     m_last_armed  = vi.is_armed ? 1 : 0;
     m_last_flying = vi.is_flying ? 1 : 0;
+    // "dp": DE-Pilot is flying the drone (higher-level owner above the AP
+    // mode) - the supervisor refuses resume while it is set
+    const bool dp = de::fcb::depilot::CDEPilotManager::getInstance().getActive();
+    m_last_dp     = dp ? 1 : 0;
     sendStatusField({{"e", "mode"},
                      {"mode", vi.flying_mode},
                      {"armed", vi.is_armed},
-                     {"flying", vi.is_flying}});
+                     {"flying", vi.is_flying},
+                     {"dp", dp}});
 }
 
 // ---------------------------------------------------------------- tick
@@ -1166,8 +1215,10 @@ void CNavAdapter::onTick ()
         CFCBMain::getInstance().getAndruavVehicleInfo();
     const int armed = vi.is_armed ? 1 : 0;
     const int flying = vi.is_flying ? 1 : 0;
+    const int dp =
+        de::fcb::depilot::CDEPilotManager::getInstance().getActive() ? 1 : 0;
     if (vi.flying_mode != m_last_mode || armed != m_last_armed ||
-        flying != m_last_flying)
+        flying != m_last_flying || dp != m_last_dp)
     {
         sendModeStatus();
     }
@@ -1202,6 +1253,12 @@ void CNavAdapter::onTick ()
                 guided_why = navGuidedEndReason(
                     now, m_guided.lease_deadline_us, m_guided.max_deadline_us,
                     m_guided.mode_seen, in_guided);
+                // DE-Pilot switched to another operation or was disabled
+                // by the operator: the plan behaviour hands over
+                if (guided_why == nullptr &&
+                    de::fcb::depilot::CDEPilotManager::getInstance()
+                        .getCurrentOperation() != DEPILOT_OP_MISSION_GUIDED)
+                    guided_why = "depilot";
                 if (guided_why == nullptr &&
                     m_guided.kind == "orbit" &&
                     vi.vehicle_type != VEHICLE_TYPE_PLANE &&

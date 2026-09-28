@@ -7,6 +7,7 @@
 #include "../fcb_main.hpp"
 #include "../fcb_modes.hpp"
 #include "fcb_de_pilot_yaw_control.hpp"
+#include "fcb_de_pilot_mission_guided.hpp"
 #include "../de_common/de_databus/de_facade_base.hpp"
 #include <iostream>
 #include <mavlink_sdk.h>
@@ -22,6 +23,7 @@ void CDEPilotManager::init() {
   CDEPilotChangeAltitude::getInstance().init();
   CDEPilotTracking::getInstance().init();
   CDEPilotYawControl::getInstance().init();
+  CDEPilotMissionGuided::getInstance().setActive(false);
 
   m_de_pilot_operation = DEPILOT_OP_DISABLED;
   m_allow_RCControl = true;
@@ -73,6 +75,10 @@ bool CDEPilotManager::isCompatibleMode() {
 }
 
 void CDEPilotManager::OnFlightModeChanged() {
+  // nothing to disable - and no "pilot operations disabled" notice on every
+  // AUTO/LOITER switch while DE-Pilot is not flying the drone
+  if (!m_de_pilot_enabled) return;
+
   if (!isCompatibleMode()) {
     setActive(false);
     return;
@@ -139,6 +145,33 @@ void CDEPilotManager::setActive(bool active) {
 
   CFCBFacade::getInstance().API_IC_sendID(
       std::string(ANDRUAV_PROTOCOL_SENDER_ALL));
+}
+
+bool CDEPilotManager::beginMissionGuided(std::string &reason) {
+  if (m_de_pilot_enabled && m_de_pilot_operation != DEPILOT_OP_MISSION_GUIDED) {
+    reason = "DE-Pilot is busy with operation " +
+             std::to_string(static_cast<int>(m_de_pilot_operation));
+    return false;
+  }
+  if (!isCompatibleMode()) {
+    reason = "flight mode not compatible with DE-Pilot";
+    return false;
+  }
+
+  clearOperationQueue();
+  m_de_pilot_enabled = true;
+  m_allow_RCControl = false;   // RC override would fight the plan setpoints
+  setOperation(DEPILOT_OP_MISSION_GUIDED);
+
+  std::cout << _SUCCESS_CONSOLE_TEXT_
+            << "DRONEENGAGE_PILOT: Enabled for a mission guided behaviour"
+            << _NORMAL_CONSOLE_TEXT_ << std::endl;
+  return true;
+}
+
+void CDEPilotManager::endMissionGuided() {
+  if (m_de_pilot_operation != DEPILOT_OP_MISSION_GUIDED) return;
+  setActive(false);
 }
 
 void CDEPilotManager::updateOperations() {
@@ -633,6 +666,7 @@ void CDEPilotManager::deactivateAllOperations() {
   CDEPilotStabilization::getInstance().setActive(false);
   CDEPilotChangeAltitude::getInstance().setActive(false);
   CDEPilotTracking::getInstance().setActive(false);
+  CDEPilotMissionGuided::getInstance().setActive(false);
 }
 
 void CDEPilotManager::emitSubOperationEvent(const CDEPilotTaskBase& task) {
@@ -712,6 +746,8 @@ CDEPilotOperationBase *CDEPilotManager::getOperationInstance(
     return &CDEPilotStabilization::getInstance();
   case DEPILOT_OP_TRACKING:
     return &CDEPilotTracking::getInstance();
+  case DEPILOT_OP_MISSION_GUIDED:
+    return &CDEPilotMissionGuided::getInstance();
   case DEPILOT_OP_IDLE:
     return &CDEPilotIdle::getInstance();;
   case DEPILOT_OP_DISABLED:
