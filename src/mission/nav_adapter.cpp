@@ -100,6 +100,19 @@ void CNavAdapter::handleActionMessage (const Json_de& cmd)
     if (a == "lease")      { doLease(cmd);     return; }
     if (a == "guided_end") { doGuidedEnd(cmd); return; }
 
+    // P2-10: an explicit mode command from the supervisor is an external
+    // mode decision - it ends a running guided behaviour without on_end
+    // (same as a pilot mode change) before being applied itself
+    if (a == "mode")
+    {
+        bool guided_active;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            guided_active = m_guided.active;
+        }
+        if (guided_active) endGuided("mode");
+    }
+
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_guided.active || m_active.kind == NavActionKind::GUIDED)
@@ -138,6 +151,7 @@ void CNavAdapter::executeAction (const Json_de& cmd)
     else if (a == "unload") doUnload(cmd);
     else if (a == "upload_start") doUploadStart(cmd);
     else if (a == "guided")       doGuided(cmd);
+    else if (a == "mode")         doMode(cmd);
 }
 
 
@@ -773,6 +787,44 @@ void CNavAdapter::doGuidedEnd (const Json_de& cmd)
 }
 
 
+/**
+ * @brief P2-10: {a:"mode", id, m:"rtl"|"land"|"loiter"} - an explicit FC
+ *  mode change. The result is sent when the mode is REPORTED by the FC
+ *  (onTick), not on the mode command ack - a set-mode that never took
+ *  effect surfaces as a timeout instead of a false ok. "loiter" maps to
+ *  the vehicle's hold mode (rover/boat HOLD).
+ */
+void CNavAdapter::doMode (const Json_de& cmd)
+{
+    const int id = cmd["id"].get<int>();
+    const std::string m = cmd["m"].get<std::string>();
+    const ANDRUAV_VEHICLE_INFO& vi =
+        CFCBMain::getInstance().getAndruavVehicleInfo();
+
+    int target = E_UNDEFINED_MODE;
+    if (m == "rtl")         target = VEHICLE_MODE_RTL;
+    else if (m == "land")   target = VEHICLE_MODE_LAND;
+    else                    target = navHoldMode();   // "loiter"
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_active.kind = NavActionKind::MODE;
+        m_active.id = id;
+        m_active.expect_mode = target;
+        m_active.deadline_us = get_time_usec_monotonic() +
+                               (uint64_t) navActionDeadlineMs("mode") * 1000ULL;
+    }
+
+    if (vi.flying_mode == target)
+    {
+        finishAction(true, "");
+        return;
+    }
+    if (!sendVehicleMode(target))
+        rejectAction(id, "mode '" + m + "' unsupported on this vehicle");
+}
+
+
 void CNavAdapter::doUnload (const Json_de& cmd)
 {
     const int id = cmd["id"].get<int>();
@@ -1074,6 +1126,19 @@ void CNavAdapter::onTick ()
         sendModeStatus();
     }
 
+    // P2-10: {e:"health", bat, gps} at 1 Hz while a v2 package is loaded
+    if (m_v2_active && now >= m_health_next_us)
+    {
+        m_health_next_us = now + 1000000ULL;
+        const mavlink_sys_status_t& ss =
+            mavlinksdk::CVehicle::getInstance().getMsgSysStatus();
+        const mavlink_gps_raw_int_t& gps =
+            mavlinksdk::CVehicle::getInstance().getMSGGPSRaw();
+        sendStatusField({{"e", "health"},
+                         {"bat", (int) ss.battery_remaining},
+                         {"gps", (int) gps.fix_type}});
+    }
+
     // ---- P2-09: the persistent guided behaviour (lease / max / pilot
     //      mode) plus the copter orbit streamer - runs whether or not an
     //      adapter action is in flight
@@ -1123,10 +1188,12 @@ void CNavAdapter::onTick ()
             timed_out = true;
             upstart_timeout = (m_active.kind == NavActionKind::UPLOAD_START);
         }
-        else if (m_active.kind == NavActionKind::HOLD &&
+        else if ((m_active.kind == NavActionKind::HOLD ||
+                  m_active.kind == NavActionKind::MODE) &&
                  m_active.expect_mode != -1 &&
                  vi.flying_mode == m_active.expect_mode)
         {
+            // P2-10: MODE completes on the same mode-report confirm HOLD uses
             hold_done = true;
         }
         else if (m_active.kind == NavActionKind::GUIDED &&

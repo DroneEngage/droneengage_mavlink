@@ -45,7 +45,8 @@ enum class NavActionKind
     GOTO,
     HOLD,
     UPLOAD_START,                      // P2-08: hold -> upload -> start
-    GUIDED                             // P2-09: waiting GUIDED mode confirm
+    GUIDED,                            // P2-09: waiting GUIDED mode confirm
+    MODE                               // P2-10: explicit mode change
 };
 
 /**
@@ -172,6 +173,7 @@ class CNavAdapter
         void doGuided (const Json_de& cmd);        // P2-09
         void doLease (const Json_de& cmd);         // P2-09 (no queue)
         void doGuidedEnd (const Json_de& cmd);     // P2-09 (no queue)
+        void doMode (const Json_de& cmd);          // P2-10
 
         /// P2-09: GUIDED confirmed - start the goto/orbit behaviour
         void startGuidedBehaviour ();
@@ -226,6 +228,9 @@ class CNavAdapter
         // last current/released seq sent on the status stream
         int  m_last_status_seq = -1;
         int  m_last_status_mm  = -1;
+
+        // P2-10: e:"health" (bat pct + gps fix) at 1 Hz while v2 active
+        uint64_t m_health_next_us = 0;
 };
 
 constexpr int NAV_QUEUE_MAX = 4;

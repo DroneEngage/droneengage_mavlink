@@ -154,6 +154,7 @@ bool test_action_known_and_deadline ()
     ASSERT_EQ(navActionDeadlineMs("hold"),  3000);
     ASSERT_EQ(navActionDeadlineMs("upload_start"), 20000);   // P2-08
     ASSERT_EQ(navActionDeadlineMs("guided"),       5000);    // P2-09
+    ASSERT_EQ(navActionDeadlineMs("mode"),         5000);    // P2-10
 
     std::cout << "passed" << std::endl;
     return true;
@@ -275,6 +276,14 @@ bool test_action_validate ()
     ASSERT_FALSE(navActionValidate(g2).empty());          // seq < 1
     g2 = gu; g2["on_end"] = 5;
     ASSERT_FALSE(navActionValidate(g2).empty());          // not obj|string
+
+    // ---- P2-10 explicit mode ----
+    ASSERT_TRUE(navActionValidate(Json_de{{"a","mode"},{"id",9},{"m","rtl"}}).empty());
+    ASSERT_TRUE(navActionValidate(Json_de{{"a","mode"},{"id",9},{"m","land"}}).empty());
+    ASSERT_TRUE(navActionValidate(Json_de{{"a","mode"},{"id",9},{"m","loiter"}}).empty());
+    ASSERT_FALSE(navActionValidate(Json_de{{"a","mode"},{"id",9}}).empty());        // no m
+    ASSERT_FALSE(navActionValidate(Json_de{{"a","mode"},{"id",9},{"m","auto"}}).empty());
+    ASSERT_FALSE(navActionValidate(Json_de{{"a","mode"},{"id",9},{"m",2}}).empty());
 
     std::cout << "passed" << std::endl;
     return true;

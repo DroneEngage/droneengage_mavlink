@@ -232,7 +232,8 @@ inline bool navActionKnown (const std::string& a)
 {
     return (a == "load") || (a == "check") || (a == "goto")
         || (a == "hold") || (a == "unload") || (a == "upload_start")
-        || (a == "guided") || (a == "lease") || (a == "guided_end");
+        || (a == "guided") || (a == "lease") || (a == "guided_end")
+        || (a == "mode");                        // P2-10
 }
 
 /// deadline budget per action, milliseconds
@@ -241,6 +242,7 @@ inline int navActionDeadlineMs (const std::string& a)
     if (a == "load" || a == "check") return 30000;
     if (a == "upload_start") return 20000;   // P2-08: hold + upload + start
     if (a == "guided")       return 5000;    // P2-09: GUIDED mode entry
+    if (a == "mode")         return 5000;    // P2-10: mode report confirm
     return 3000; // goto / hold and any short action
 }
 
@@ -292,6 +294,17 @@ inline std::string navActionValidate (const Json_de& cmd)
     {
         if (!cmd.contains("seq") || !cmd["seq"].is_number_integer()) return "missing 'seq'";
         if (cmd["seq"].get<int>() < 1) return "'seq' must be >= 1";
+        return "";
+    }
+
+    // P2-10: explicit mode change {a:"mode", id, m:"rtl"|"land"|"loiter"}
+    // ("loiter" maps to the vehicle's hold mode - rover/boat HOLD)
+    if (a == "mode")
+    {
+        if (!cmd.contains("m") || !cmd["m"].is_string()) return "missing 'm'";
+        const std::string m = cmd["m"].get<std::string>();
+        if (m != "rtl" && m != "land" && m != "loiter")
+            return "'m' must be rtl|land|loiter";
         return "";
     }
 
