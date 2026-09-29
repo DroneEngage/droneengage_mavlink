@@ -31,6 +31,7 @@
 #include "./mission/nav_adapter.hpp"
 #include "./tracking/fcb_tracking_manager.hpp"
 #include "./precland/fcb_precland_manager.hpp"
+#include "./geo/fcb_geo_projector.hpp"
 #include "./de_pilot/fcb_de_pilot_manager.hpp"
 
 using Json_de = nlohmann::json;
@@ -600,6 +601,9 @@ void CFCBMain::loopScheduler() {
       // P2-04: nav adapter action deadlines / resend / mode-status diff
       mission::CNavAdapter::getInstance().onTick();
 
+      // P3-07: geo projector housekeeping (state refresh, ~1 Hz inside)
+      geo::CGeoProjector::getInstance().tick();
+
       // Update DRONEENGAGE_PILOT operations
       if (de::fcb::depilot::CDEPilotManager::getInstance().getActive()) {
         updateDEPilotOperations();
@@ -714,6 +718,9 @@ void CFCBMain::loopScheduler() {
  * @param mavlink_message
  */
 void CFCBMain::OnMessageReceived(const mavlink_message_t &mavlink_message, const bool& processed_by_vehicle) {
+
+  // P3-07: feed the geo projector's pose ring buffer
+  geo::CGeoProjector::getInstance().onMavlinkMessage(mavlink_message);
 
   switch (mavlink_message.msgid) {
   case MAVLINK_MSG_ID_HEARTBEAT:

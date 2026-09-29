@@ -158,6 +158,95 @@
         }
     },
     {
+        "name": "Geo Detections",
+        "template": {
+            "Geo Detections": {
+                "fieldName": "geo_projection",
+                "type": "object",
+                "fields": {
+                    "enabled": {
+                        "order": 1,
+                        "type": "checkbox",
+                        "defaultvalue": false,
+                        "desc": "Project AI best-object boxes (1078) to the ground and fire detect.detected. OFF is the safe default."
+                    },
+                    "hfov_deg": {
+                        "order": 2,
+                        "type": "number",
+                        "defaultvalue": 62.2,
+                        "desc": "Camera horizontal field of view (deg)",
+                        "optional": true
+                    },
+                    "vfov_deg": {
+                        "order": 3,
+                        "type": "number",
+                        "defaultvalue": 48.8,
+                        "desc": "Camera vertical field of view (deg)",
+                        "optional": true
+                    },
+                    "mount_pitch_deg": {
+                        "order": 4,
+                        "type": "number",
+                        "defaultvalue": -90,
+                        "desc": "Camera mount pitch vs body (deg). -90 = straight down",
+                        "optional": true
+                    },
+                    "mount_yaw_deg": {
+                        "order": 5,
+                        "type": "number",
+                        "defaultvalue": 0,
+                        "desc": "Camera mount yaw vs body (deg)",
+                        "optional": true
+                    },
+                    "mount_roll_deg": {
+                        "order": 6,
+                        "type": "number",
+                        "defaultvalue": 0,
+                        "desc": "Camera mount roll vs body (deg)",
+                        "optional": true
+                    },
+                    "latency_ms": {
+                        "order": 7,
+                        "type": "number",
+                        "defaultvalue": 150,
+                        "desc": "Video-to-bus latency used to pick the matching attitude/position sample (ms)",
+                        "optional": true
+                    },
+                    "min_conf": {
+                        "order": 8,
+                        "type": "number",
+                        "defaultvalue": 0.6,
+                        "desc": "Minimum detection confidence (0..1)",
+                        "optional": true
+                    },
+                    "rate_hz": {
+                        "order": 9,
+                        "type": "number",
+                        "defaultvalue": 1,
+                        "desc": "Max detect.detected events per class per second",
+                        "optional": true
+                    },
+                    "sigma_att_deg": {
+                        "order": 10,
+                        "type": "number",
+                        "defaultvalue": 2.0,
+                        "desc": "1-sigma attitude error (deg) used for unc_m",
+                        "optional": true
+                    },
+                    "sigma_alt_m": {
+                        "order": 11,
+                        "type": "number",
+                        "defaultvalue": 2.0,
+                        "desc": "1-sigma altitude error (m) used for unc_m",
+                        "optional": true
+                    }
+                },
+                "optional": true,
+                "desc": "Geo-referenced AI detections: projects 1078 best-object boxes to the ground and fires detect.detected events (capability ns 'detect')."
+            }
+        }
+    },
+    {
         "name": "Telemetry Optimization",
         "template": {
             "optimization level": {

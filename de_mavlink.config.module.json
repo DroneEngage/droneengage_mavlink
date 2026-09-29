@@ -921,6 +921,19 @@
         "min_tags": 1,
         "frame": 12                     // MAV_FRAME_BODY_FRD - the only frame ArduPilot accepts for this vector; other values are ignored
     },
+    "geo_projection": {
+        "enabled": false,               // project AI best-object boxes (1078) to the ground; fire detect.detected
+        "hfov_deg": 62.2,
+        "vfov_deg": 48.8,
+        "mount_pitch_deg": -90,         // -90 = camera looking straight down
+        "mount_yaw_deg": 0,
+        "mount_roll_deg": 0,
+        "latency_ms": 150,              // pose lag between video frame and this bus
+        "min_conf": 0.6,
+        "rate_hz": 1,                   // max detect.detected events per class per second
+        "sigma_att_deg": 2.0,           // 1-sigma attitude error used for unc_m
+        "sigma_alt_m": 2.0              // 1-sigma altitude error used for unc_m
+    },
     "s2s_udp_listening_ip": "127.0.0.1",
     "s2s_udp_listening_port": "61003",
     "s2s_udp_packet_size": "8192",

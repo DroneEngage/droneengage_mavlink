@@ -11,6 +11,7 @@
 #include "./geofence/fcb_geo_fence_manager.hpp"
 #include "./mission/saved_mission_guard.hpp"
 #include "./mission/nav_adapter.hpp"
+#include "./geo/fcb_geo_projector.hpp"
 #include "defines.hpp"
 #include "fcb_modes.hpp"
 #include "plog/Initializers/RollingFileInitializer.h"
@@ -434,6 +435,20 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       break;
 
     mission::CNavAdapter::getInstance().handleActionMessage(cmd);
+  } break;
+
+  // P3-07: the AI/tracker traffic feeds the geo projector (class list,
+  // selected class, best-object box)
+  case TYPE_AndruavMessage_AI_Recognition_ACTION: {
+    geo::CGeoProjector::getInstance().onAIAction(cmd);
+  } break;
+
+  case TYPE_AndruavMessage_AI_Recognition_STATUS: {
+    geo::CGeoProjector::getInstance().onAIStatus(cmd);
+  } break;
+
+  case TYPE_AndruavMessage_AI_Recognition_TargetLocation: {
+    geo::CGeoProjector::getInstance().onAITargetLocation(cmd);
   } break;
 
   case TYPE_AndruavMessage_GeoFence: {

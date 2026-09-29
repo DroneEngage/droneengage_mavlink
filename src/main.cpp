@@ -25,6 +25,7 @@
 #include "fcb_traffic_optimizer.hpp"
 #include "tracking/fcb_tracking_manager.hpp"
 #include "precland/fcb_precland_manager.hpp"
+#include "geo/fcb_geo_projector.hpp"
 #include "version.h"
 
 using namespace de;
@@ -59,6 +60,9 @@ using namespace de;
         TYPE_AndruavMessage_PRECLAND_TARGET,                                   \
         TYPE_AndruavMessage_PRECLAND_STATUS,                                   \
         TYPE_AndruavMessage_NAV_ADAPTER_ACTION,                              \
+        TYPE_AndruavMessage_AI_Recognition_ACTION,                           \
+        TYPE_AndruavMessage_AI_Recognition_STATUS,                           \
+        TYPE_AndruavMessage_AI_Recognition_TargetLocation,                   \
         TYPE_AndruavMessage_CONFIG_ACTION, TYPE_AndruavMessage_DUMMY           \
   }
 
@@ -85,6 +89,8 @@ de::fcb::tracking::CTrackingManager &cTracking_manager =
     de::fcb::tracking::CTrackingManager::getInstance();
 de::fcb::precland::CPreclandManager &cPrecland_manager =
     de::fcb::precland::CPreclandManager::getInstance();
+de::fcb::geo::CGeoProjector &cGeoProjector =
+    de::fcb::geo::CGeoProjector::getInstance();
 de::CConfigFile &cConfigFile = CConfigFile::getInstance();
 de::CLocalConfigFile &cLocalConfigFile = de::CLocalConfigFile::getInstance();
 
@@ -363,6 +369,15 @@ void initDEModule(int argc, char *argv[]) {
 
   cTracking_manager.init();
   cPrecland_manager.init();
+
+  // P3-07: geo-referenced AI detections (config "geo_projection")
+  {
+    const Json_de geo_cfg =
+        jsonConfig.contains("geo_projection") ? jsonConfig["geo_projection"]
+                                              : Json_de::object();
+    cGeoProjector.init(geo_cfg);
+    cGeoProjector.setupCapabilities();
+  }
 
   // UDP Server
   cModule.init(
