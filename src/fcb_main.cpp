@@ -366,15 +366,20 @@ bool CFCBMain::uninit() {
 
   m_scheduler_thread.join();
 
+  // Stop the GCS UDP proxy before the MAVLink SDK: its receiver thread
+  // forwards QGC/MP packets to the FCB via sendMavlinkMessage.
+  m_udp_proxy.udp_client.stop();
+
+  // Stop the MAVLink read thread (must be after the scheduler join and the
+  // proxy stop so nothing calls sendMavlinkMessage on the reset communicator).
+  m_mavlink_sdk.stop();
+
 #ifdef DEBUG
   std::cout << __FILE__ << "." << __FUNCTION__ << " line:" << __LINE__ << "  "
             << _LOG_CONSOLE_TEXT << "DEBUG: ~CFCBMain  Scheduler Thread Off"
             << _NORMAL_CONSOLE_TEXT_ << std::endl;
 #endif
 
-  
-// Uninitialize DE Pilot Manager
-  de::fcb::depilot::CDEPilotManager::getInstance().init();
   return true;
 }
 

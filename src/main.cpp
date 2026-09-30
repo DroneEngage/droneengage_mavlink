@@ -11,6 +11,7 @@
 #include "./de_common/de_databus/messages.hpp"
 #include "./de_common/de_databus/udpClient.hpp"
 #include "./de_common/helpers/colors.hpp"
+#include "./de_common/helpers/shutdown_signal.hpp"
 #include "./de_common/helpers/getopt_cpp.hpp"
 #include "./de_common/helpers/helpers.hpp"
 #include "./de_common/helpers/util_rpi.hpp"
@@ -71,7 +72,6 @@ using namespace de;
 // communicator module knows module has restarted.
 std::time_t instance_time_stamp;
 
-bool exit_me = false;
 
 // DroneEngage Current PartyID read from communicator
 std::string PartyID;
@@ -110,7 +110,6 @@ static std::string hardware_serial;
 static std::string configName = "de_mavlink.config.module.json";
 static std::string localConfigName = "de_mavlink.local";
 
-void quit_handler(int sig);
 void onReceive(const char *message, int len);
 void uninit();
 
@@ -444,7 +443,7 @@ void init(int argc, char *argv[]) {
 
   initArguments(argc, argv);
 
-  signal(SIGINT, quit_handler);
+  de::shutdown::installHandlers();
 
   // Reading Configuration
   std::cout << std::endl
@@ -504,7 +503,11 @@ void uninit() {
             << std::endl;
 #endif
 
-  cFCBMain.uninit();
+  // Stop the databus first: senders blocked in sendMSG (e.g. the scheduler
+  // thread holding locks, or the sender-ID thread in its ENOENT backoff)
+  // return immediately once the client is stopped. Doing this before the
+  // scheduler join avoids a long shutdown convoy.
+  cModule.uninit();
 
 #ifdef DEBUG
   std::cout << __FILE__ << "." << __FUNCTION__ << " line:" << __LINE__ << "  "
@@ -512,7 +515,7 @@ void uninit() {
             << std::endl;
 #endif
 
-  cModule.uninit();
+  cFCBMain.uninit();
 
 #ifdef DEBUG
   std::cout << __FILE__ << "." << __FUNCTION__ << " line:" << __LINE__ << "  "
@@ -524,21 +527,6 @@ void uninit() {
   exit(0);
 }
 
-// ------------------------------------------------------------------------------
-//   Quit Signal Handler
-// ------------------------------------------------------------------------------
-// this function is called when you press Ctrl-C
-void quit_handler(int sig) {
-  std::cout << _INFO_CONSOLE_TEXT << std::endl
-            << "TERMINATING AT USER REQUEST" << _NORMAL_CONSOLE_TEXT_
-            << std::endl;
-
-  try {
-    exit_me = true;
-    uninit();
-  } catch (int error) {
-  }
-}
 
 int main(int argc, char *argv[]) {
 #ifdef DDEBUG
@@ -550,7 +538,7 @@ int main(int argc, char *argv[]) {
 
   init(argc, argv);
 
-  while (!exit_me) {
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-  }
+  de::shutdown::waitForRequest();
+
+  uninit();
 }

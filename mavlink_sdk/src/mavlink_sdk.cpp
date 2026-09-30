@@ -103,5 +103,7 @@ void CMavlinkSDK::OnConnected(const bool &connected)
 
 void CMavlinkSDK::sendMavlinkMessage(const mavlink_message_t &mavlink_message)
 {
+    // communicator is reset by stop(); drop late sends during shutdown.
+    if (this->m_communicator.get() == nullptr) return;
     this->m_communicator.get()->send_message(mavlink_message);
 }
