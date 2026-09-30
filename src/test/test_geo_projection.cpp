@@ -8,9 +8,10 @@
  */
 #include <cmath>
 #include <iostream>
-#include "../geo/geo_projection.hpp"
+// shared pure projector (SU-04: moved into de_common)
+#include "../de_common/helpers/geo_projection.hpp"
 
-using namespace de::fcb::geo;
+using namespace de::geo;
 
 #define ASSERT_TRUE(condition) \
     do { \

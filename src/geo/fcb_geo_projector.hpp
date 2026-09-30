@@ -27,7 +27,8 @@
 #include "../de_common/helpers/json_nlohmann.hpp"
 using Json_de = nlohmann::json;
 
-#include "geo_projection.hpp"
+// shared pure projector (SU-04: moved into de_common)
+#include "../de_common/helpers/geo_projection.hpp"
 
 namespace de
 {
@@ -40,8 +41,8 @@ namespace geo
     struct GeoPoseSample
     {
         uint64_t t_mono_us = 0;
-        GeoAttitude att;
-        GeoPose     pose;
+        de::geo::GeoAttitude att;
+        de::geo::GeoPose     pose;
     };
 
     class CGeoProjector

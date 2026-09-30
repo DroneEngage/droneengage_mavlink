@@ -11,6 +11,7 @@
 #include "fcb_geo_projector.hpp"
 
 using namespace de::fcb::geo;
+using namespace de::geo;
 
 /// pose ring buffer depth (us) - covers latency_ms with margin
 static constexpr uint64_t POSE_WINDOW_US   = 2000000;
