@@ -921,6 +921,14 @@
         "min_tags": 1,
         "frame": 12                     // MAV_FRAME_BODY_FRD - the only frame ArduPilot accepts for this vector; other values are ignored
     },
+    // P3-05: "payload.release" through the FC gripper (MAV_CMD_DO_GRIPPER).
+    // Off unless set. ArduPilot needs GRIP_ENABLE=1 and GRIP_TYPE (1 servo,
+    // 2 EPM); the release result is ok only on MAV_RESULT_ACCEPTED (3 s ack).
+    // droneengage_rpi_gpio can provide "payload" from a pin pulse instead
+    // ("payload_release") - configure only one: when both advertise, the
+    // communicator keeps the first and warns.
+    // "payload_provider": "fc_gripper",
+    // "gripper_instance": 1,
     "geo_projection": {
         "enabled": false,               // project AI best-object boxes (1078) to the ground; fire detect.detected
         "hfov_deg": 62.2,

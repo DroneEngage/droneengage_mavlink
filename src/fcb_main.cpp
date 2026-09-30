@@ -32,6 +32,7 @@
 #include "./tracking/fcb_tracking_manager.hpp"
 #include "./precland/fcb_precland_manager.hpp"
 #include "./geo/fcb_geo_projector.hpp"
+#include "./payload/fcb_gripper.hpp"
 #include "./de_pilot/fcb_de_pilot_manager.hpp"
 
 using Json_de = nlohmann::json;
@@ -1189,6 +1190,9 @@ void CFCBMain::OnMissionCurrentChanged(
 
 void CFCBMain::OnACK(const int &acknowledged_cmd, const int &result,
                      const std::string &result_msg) {
+  // P3-05: payload.release waits for the DO_GRIPPER ack
+  payload::CGripperProvider::getInstance().onAck(acknowledged_cmd, result);
+
   int sevirity;
 
   switch (result) {

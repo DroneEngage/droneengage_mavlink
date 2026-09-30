@@ -68,8 +68,19 @@ namespace geo
             /// read the "geo_projection" config block; call once at init
             void init (const Json_de& config);
 
-            /// advertise "detect" + register the invoke handler
-            void setupCapabilities ();
+            /// ns "detect" advert; main.cpp registers it with the other
+            /// de_mavlink adverts (one setCapabilities call per module)
+            Json_de buildAdvert () const;
+
+            /// call once the advert is registered (enables state publishing)
+            inline void onAdvertised () { m_caps_advertised = true; }
+
+            /// CAPABILITY_INVOKE for ns "detect" (invoke worker thread)
+            Json_de onCapabilityInvoke (const std::string& id,
+                                        const std::string& ns,
+                                        const std::string& act,
+                                        const Json_de& params,
+                                        std::string& err);
 
             /// feed the pose ring buffer; call from CFCBMain::OnMessageReceived
             void onMavlinkMessage (const mavlink_message_t& mavlink_message);
@@ -91,11 +102,6 @@ namespace geo
                                 const double bw, const double bh,
                                 const double conf, const uint64_t t_frame_us,
                                 const bool has_tm);
-            Json_de onCapabilityInvoke (const std::string& id,
-                                        const std::string& ns,
-                                        const std::string& act,
-                                        const Json_de& params,
-                                        std::string& err);
             void setEnabled (const bool enabled);
             std::string selectedClassName () const;
             static const char* aiStateName (const int status);

@@ -38,10 +38,8 @@ void CGeoProjector::init (const Json_de& config)
 }
 
 
-void CGeoProjector::setupCapabilities ()
+Json_de CGeoProjector::buildAdvert () const
 {
-    CFCBFacade& facade = CFCBFacade::getInstance();
-
     const Json_de actions =
     {
         {"enable",  {{"desc", "Turn the AI-detection ground projector on"}}},
@@ -75,7 +73,7 @@ void CGeoProjector::setupCapabilities ()
                             {"desc", "seconds since the last projected detection"}}}
     };
 
-    const Json_de advert =
+    return
     {
         {"schema",  "de.cap/1"},
         {"ns",      "detect"},
@@ -85,21 +83,6 @@ void CGeoProjector::setupCapabilities ()
         {"events",  events},
         {"state",   state}
     };
-
-    if (!facade.setCapabilities({advert.dump()}))
-    {
-        std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "capability advert rejected for ns detect" << _NORMAL_CONSOLE_TEXT_ << std::endl;
-        return;
-    }
-
-    facade.onInvoke([this](const std::string& id, const std::string& ns,
-                           const std::string& act, const Json_de& params,
-                           std::string& err) -> Json_de
-    {
-        return onCapabilityInvoke(id, ns, act, params, err);
-    });
-
-    m_caps_advertised = true;
 }
 
 

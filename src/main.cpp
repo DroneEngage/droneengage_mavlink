@@ -26,6 +26,7 @@
 #include "tracking/fcb_tracking_manager.hpp"
 #include "precland/fcb_precland_manager.hpp"
 #include "geo/fcb_geo_projector.hpp"
+#include "payload/fcb_gripper.hpp"
 #include "version.h"
 
 using namespace de;
@@ -91,6 +92,8 @@ de::fcb::precland::CPreclandManager &cPrecland_manager =
     de::fcb::precland::CPreclandManager::getInstance();
 de::fcb::geo::CGeoProjector &cGeoProjector =
     de::fcb::geo::CGeoProjector::getInstance();
+
+void setupCapabilities();
 de::CConfigFile &cConfigFile = CConfigFile::getInstance();
 de::CLocalConfigFile &cLocalConfigFile = de::CLocalConfigFile::getInstance();
 
@@ -376,8 +379,12 @@ void initDEModule(int argc, char *argv[]) {
         jsonConfig.contains("geo_projection") ? jsonConfig["geo_projection"]
                                               : Json_de::object();
     cGeoProjector.init(geo_cfg);
-    cGeoProjector.setupCapabilities();
   }
+
+  // P3-05: "payload" via the FC gripper (config "payload_provider")
+  de::fcb::payload::CGripperProvider::getInstance().init(jsonConfig);
+
+  setupCapabilities();
 
   // UDP Server
   cModule.init(
@@ -388,6 +395,42 @@ void initDEModule(int argc, char *argv[]) {
           jsonConfig["s2s_udp_listening_port"].get<std::string>().c_str()),
       udp_chunk_size,
       use_unix_socket);
+}
+
+/**
+ * Phase-3 adverts. setCapabilities() replaces the module's whole advert list
+ * and onInvoke() its single handler, so every de_mavlink namespace is
+ * registered here in one call and invokes are routed by ns.
+ */
+void setupCapabilities() {
+  de::fcb::payload::CGripperProvider &gripper =
+      de::fcb::payload::CGripperProvider::getInstance();
+
+  std::vector<std::string> adverts = {cGeoProjector.buildAdvert().dump()};
+  if (gripper.isEnabled()) {
+    adverts.push_back(gripper.buildAdvert(std::string(version_string)).dump());
+  }
+
+  de::fcb::CFCBFacade &facade = de::fcb::CFCBFacade::getInstance();
+  if (!facade.setCapabilities(adverts)) {
+    std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "capability adverts rejected"
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    return;
+  }
+
+  facade.onInvoke([&gripper](const std::string &id, const std::string &ns,
+                             const std::string &act, const Json_de &params,
+                             std::string &err) -> Json_de {
+    if (ns == "detect")
+      return cGeoProjector.onCapabilityInvoke(id, ns, act, params, err);
+    if (ns == "payload" && gripper.isEnabled())
+      return gripper.onCapabilityInvoke(act, err);
+    err = "unknown namespace " + ns;
+    return Json_de::object();
+  });
+
+  cGeoProjector.onAdvertised();
+  if (gripper.isEnabled()) gripper.onAdvertised();
 }
 
 /**
