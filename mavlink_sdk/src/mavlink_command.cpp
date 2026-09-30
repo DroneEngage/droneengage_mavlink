@@ -350,7 +350,7 @@ void CMavlinkCommand::sendMissionAck(const uint8_t target_system,
   mission_ack.target_component = target_component;
   // Encode
   mavlink_message_t mavlink_message;
-  mavlink_msg_mission_ack_encode(255, 190, &mavlink_message, &mission_ack);
+  mavlink_msg_mission_ack_encode(DE_MISSION_SRC_SYSID, DE_MISSION_SRC_COMPID, &mavlink_message, &mission_ack);
 
   m_mavlink_sdk.sendMavlinkMessage(mavlink_message);
 
@@ -380,7 +380,7 @@ void CMavlinkCommand::getWayPointByNumber(const int &mission_number) const {
 
   // Encode
   mavlink_message_t mavlink_message;
-  mavlink_msg_mission_request_int_encode(255, 190, &mavlink_message,
+  mavlink_msg_mission_request_int_encode(DE_MISSION_SRC_SYSID, DE_MISSION_SRC_COMPID, &mavlink_message,
                                          &mission_request);
 
   m_mavlink_sdk.sendMavlinkMessage(mavlink_message);
@@ -400,7 +400,7 @@ void CMavlinkCommand::clearWayPoints() const {
 
   // Encode
   mavlink_message_t mavlink_message;
-  mavlink_msg_mission_clear_all_encode(GCS_SYSID, 190, &mavlink_message,
+  mavlink_msg_mission_clear_all_encode(DE_MISSION_SRC_SYSID, DE_MISSION_SRC_COMPID, &mavlink_message,
                                        &mission_clear);
 
   m_mavlink_sdk.sendMavlinkMessage(mavlink_message);
@@ -452,7 +452,7 @@ void CMavlinkCommand::requestMissionList() const {
 
   // Encode
   mavlink_message_t mavlink_message;
-  mavlink_msg_mission_request_list_encode(255, 190, &mavlink_message,
+  mavlink_msg_mission_request_list_encode(DE_MISSION_SRC_SYSID, DE_MISSION_SRC_COMPID, &mavlink_message,
                                           &mission_request_list);
 
   m_mavlink_sdk.sendMavlinkMessage(mavlink_message);
@@ -485,7 +485,7 @@ void CMavlinkCommand::setMissionCount(const int &mission_count,
 
   // Encode
   mavlink_message_t mavlink_message;
-  mavlink_msg_mission_count_encode(255, 190, &mavlink_message,
+  mavlink_msg_mission_count_encode(DE_MISSION_SRC_SYSID, DE_MISSION_SRC_COMPID, &mavlink_message,
                                    &mission_count_msg);
 
   m_mavlink_sdk.sendMavlinkMessage(mavlink_message);
@@ -509,7 +509,7 @@ void CMavlinkCommand::writeMissionItem(
 
   // Encode
   mavlink_message_t mavlink_message;
-  mavlink_msg_mission_item_int_encode(255, 190, &mavlink_message,
+  mavlink_msg_mission_item_int_encode(DE_MISSION_SRC_SYSID, DE_MISSION_SRC_COMPID, &mavlink_message,
                                       &mavlink_mission);
 
   m_mavlink_sdk.sendMavlinkMessage(mavlink_message);
@@ -525,7 +525,7 @@ void CMavlinkCommand::writeMissionItem(
 
   // Encode
   mavlink_message_t mavlink_message;
-  mavlink_msg_mission_item_encode(255, 190, &mavlink_message, &mavlink_mission);
+  mavlink_msg_mission_item_encode(DE_MISSION_SRC_SYSID, DE_MISSION_SRC_COMPID, &mavlink_message, &mavlink_mission);
 
   m_mavlink_sdk.sendMavlinkMessage(mavlink_message);
 
@@ -1039,7 +1039,10 @@ void CMavlinkCommand::gotoGuidedPoint_default(
 
   mavlink_message_t mavlink_message;
 
-  mavlink_msg_mission_item_encode(GCS_SYSID, 190, &mavlink_message, &msg);
+  // DE identity: the FC ACKs this guided request to its sender - with the
+  // GCS identity (255/190) that ACK looked like a foreign mission write
+  mavlink_msg_mission_item_encode(DE_MISSION_SRC_SYSID, DE_MISSION_SRC_COMPID,
+                                  &mavlink_message, &msg);
 
   m_mavlink_sdk.sendMavlinkMessage(mavlink_message);
 

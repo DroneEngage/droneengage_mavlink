@@ -1,5 +1,6 @@
 #ifndef FCB_MAIN_H_
 #define FCB_MAIN_H_
+#include <atomic>
 #include <thread>         // std::thread
 #include <memory>
 #include <vector>
@@ -214,6 +215,7 @@ namespace fcb
             void OnFlying (const bool& isFlying) override;
             void OnStatusText (const std::uint8_t& severity, const std::string& status) override;
             void OnMissionAckUnsolicited (const int& result, const int& mission_type) override;
+            void noteProxyMissionWrite (const mavlink_message_t& mavlink_message, const uint64_t now_us);
             void OnModeChanges(const uint32_t& custom_mode, const int& firmware_type, const MAV_AUTOPILOT& autopilot) override;
             void OnHomePositionUpdated(const mavlink_home_position_t& home_position)  override;
             void OnServoOutputRaw(const mavlink_servo_output_raw_t& servo_output_raw, const bool& changed)  override;
@@ -293,6 +295,11 @@ namespace fcb
             bool m_reload_tasks_on_every_reconnect = false; // defined in config file.
             uint16_t m_udp_telemetry_fixed_port = 0;
             uint64_t m_last_access_telemetry = 0;
+            /// last time the UDP proxy carried a mission write (MISSION_COUNT,
+            /// item or CLEAR_ALL) from the external GCS to the FC - an
+            /// unsolicited MISSION_ACK only means "foreign mission" after one
+            /// (Mission Planner's guided "Fly To Here" is ACKed the same way)
+            std::atomic<uint64_t> m_proxy_mission_write_us {0};
             ANDRUAV_UDP_PROXY m_udp_proxy;
 
 

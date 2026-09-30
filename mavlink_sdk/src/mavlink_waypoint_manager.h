@@ -18,6 +18,26 @@ namespace mavlinksdk
 #define WAYPOINT_STATE_WRITING_WP           4    
 #define WAYPOINT_STATE_WRITING_ACK          5
 
+/**
+ * Source identity of DE's own mission-protocol messages (count, items,
+ * requests, clear, ack). It must differ from a GCS behind the UDP proxy:
+ * Mission Planner / QGC default to 255/190, and the FC addresses its
+ * MISSION_REQUEST/ACK replies to whoever started the transfer. With a
+ * distinct component the FC keeps the two transfers apart (ArduPilot only
+ * accepts items from the sender that sent MISSION_COUNT) and de_mavlink can
+ * tell the replies meant for it from the ones meant for the proxied GCS.
+ */
+#define DE_MISSION_SRC_SYSID                255
+#define DE_MISSION_SRC_COMPID               MAV_COMP_ID_ONBOARD_COMPUTER
+
+/// true when an FC mission-protocol reply is addressed to DE (or broadcast)
+inline bool isMissionMsgForDE (const uint8_t target_system, const uint8_t target_component)
+{
+    if (target_system == 0) return true;
+    if (target_system != DE_MISSION_SRC_SYSID) return false;
+    return (target_component == 0) || (target_component == DE_MISSION_SRC_COMPID);
+}
+
 
 /**
  * @brief This class manages waypoints
@@ -97,6 +117,13 @@ class CMavlinkWayPointManager
             void cancel();
 
             inline int getState () const { return m_state; }
+            /// a DE upload is in flight (MISSION_COUNT sent, final ACK pending)
+            inline bool isWriting () const
+            {
+                return (m_state == WAYPOINT_STATE_WRITING_WP_COUNT)
+                    || (m_state == WAYPOINT_STATE_WRITING_WP)
+                    || (m_state == WAYPOINT_STATE_WRITING_ACK);
+            }
             /// steady-clock ms of the last mission-protocol step (request
             /// sent or FC reply handled) - a transfer watchdog uses it to
             /// cancel a transfer that stopped making progress

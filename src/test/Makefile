@@ -34,6 +34,7 @@ WAIT_GATE_TARGET = test_wait_gate
 SAVED_MISSION_GUARD_TARGET = test_saved_mission_guard
 NAV_ADAPTER_LOGIC_TARGET = test_nav_adapter_logic
 GEO_PROJECTION_TARGET = test_geo_projection
+MISSION_MSG_FILTER_TARGET = test_mission_msg_filter
 
 .PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic
 
@@ -50,6 +51,12 @@ saved-mission-guard: $(SAVED_MISSION_GUARD_TARGET)
 nav-adapter-logic: $(NAV_ADAPTER_LOGIC_TARGET)
 
 geo-projection: $(GEO_PROJECTION_TARGET)
+
+# header-only check of the waypoint manager's reply filter (needs MAVLink headers)
+mission-msg-filter: $(MISSION_MSG_FILTER_TARGET)
+
+$(MISSION_MSG_FILTER_TARGET): test_mission_msg_filter.cpp ../../mavlink_sdk/src/mavlink_waypoint_manager.h
+	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 -o $@ test_mission_msg_filter.cpp
 
 $(TARGET): $(PID_OBJECTS) $(TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^

@@ -62,9 +62,47 @@ void CFCBMain::OnMessageReceived(const de::comm::CUDPProxy *udp_proxy,
     uint8_t msgReceived = mavlink_parse_char(
         MAVLINK_CHANNEL_TELEMETRY, message[i], &mavlink_message, &status);
     if (msgReceived != 0) {
+      noteProxyMissionWrite(mavlink_message, now);
       mavlinksdk::CMavlinkCommand::getInstance().sendNative(mavlink_message);
     }
   }
+}
+
+/**
+ * @brief remember when the proxied GCS writes the FC mission (upload or
+ *  clear), so the FC's ACK to it can be told apart from the ACK of a guided
+ *  "Fly To Here" (a MISSION_ITEM with current=2, ACKed the same way).
+ */
+void CFCBMain::noteProxyMissionWrite(const mavlink_message_t &mavlink_message,
+                                     const uint64_t now_us) {
+  switch (mavlink_message.msgid) {
+  case MAVLINK_MSG_ID_MISSION_COUNT:
+    if (mavlink_msg_mission_count_get_mission_type(&mavlink_message) !=
+        MAV_MISSION_TYPE_MISSION)
+      return;
+    break;
+  case MAVLINK_MSG_ID_MISSION_CLEAR_ALL: {
+    const uint8_t type =
+        mavlink_msg_mission_clear_all_get_mission_type(&mavlink_message);
+    if (type != MAV_MISSION_TYPE_MISSION && type != MAV_MISSION_TYPE_ALL)
+      return;
+  } break;
+  case MAVLINK_MSG_ID_MISSION_ITEM_INT:
+    if (mavlink_msg_mission_item_int_get_current(&mavlink_message) == 2 ||
+        mavlink_msg_mission_item_int_get_mission_type(&mavlink_message) !=
+            MAV_MISSION_TYPE_MISSION)
+      return;
+    break;
+  case MAVLINK_MSG_ID_MISSION_ITEM:
+    if (mavlink_msg_mission_item_get_current(&mavlink_message) == 2 ||
+        mavlink_msg_mission_item_get_mission_type(&mavlink_message) !=
+            MAV_MISSION_TYPE_MISSION)
+      return;
+    break;
+  default:
+    return;
+  }
+  m_proxy_mission_write_us = now_us;
 }
 
 /**
@@ -990,6 +1028,12 @@ void CFCBMain::OnStatusText(const std::uint8_t &severity,
 void CFCBMain::OnMissionAckUnsolicited(const int &result, const int &mission_type) {
   if (mission_type != MAV_MISSION_TYPE_MISSION) return;
   if (result != MAV_MISSION_ACCEPTED) return;
+  // only an ACK closing a mission write the proxy just carried; anything
+  // else (a guided "Fly To Here", a GCS sharing the link) is left to the
+  // MISSION_CURRENT.total watch in the nav adapter
+  const uint64_t last_write = m_proxy_mission_write_us.exchange(0);
+  if (last_write == 0 ||
+      get_time_usec_monotonic() - last_write > 10000000ULL) return;
   mission::CNavAdapter::getInstance().onExternalMissionChange("ack");
 }
 

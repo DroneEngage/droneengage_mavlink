@@ -53,6 +53,7 @@ void CMavlinkWayPointManager::cancel ()
 {
     m_mission_waiting_for_seq = 0;
     m_state = WAYPOINT_STATE_IDLE;
+    m_mavlink_mission.clear();
 }
 
 /**
@@ -82,10 +83,21 @@ void CMavlinkWayPointManager::handle_mission_ack (const mavlink_mission_ack_t& m
 	#ifdef DDEBUG
     std::cout <<__FILE__ << "." << __FUNCTION__ << " line:" << __LINE__ << "  "  << _LOG_CONSOLE_TEXT << "DEBUG: handle_mission_ack "  << _NORMAL_CONSOLE_TEXT_ << std::endl;
     #endif
-    // an ACK is ours while a transfer is in flight, or when it answers our
-    // own MISSION_CLEAR_ALL; anything else was triggered by another GCS
+    // The FC addresses the ACK to whoever wrote/cleared the mission. One
+    // addressed to another GCS (e.g. Mission Planner behind the UDP proxy)
+    // is never ours - even while a DE transfer is in flight - and must not
+    // complete or fail that transfer.
+    if (!isMissionMsgForDE(mission_ack.target_system, mission_ack.target_component))
+    {
+        m_callback_waypoint->OnMissionAckUnsolicited (mission_ack.type, mission_ack.mission_type);
+        return;
+    }
+
+    // addressed to DE: it answers our transfer or our MISSION_CLEAR_ALL; a
+    // late duplicate (IDLE, no clear pending) is a stale reply - ignore it
     const bool ours = (m_state != WAYPOINT_STATE_IDLE) || m_expect_clear_ack;
     m_expect_clear_ack = false;
+    if (!ours) return;
 
     switch (m_state)
     {
@@ -95,8 +107,11 @@ void CMavlinkWayPointManager::handle_mission_ack (const mavlink_mission_ack_t& m
 
         case WAYPOINT_STATE_WRITING_ACK:
             // the write is over - back to IDLE first (the callback may start
-            // a read-back), so a later foreign ACK is not taken for ours
+            // a read-back), so a later foreign ACK is not taken for ours.
+            // Drop the uploaded items: they must never answer a later
+            // MISSION_REQUEST (e.g. one meant for Mission Planner).
             m_state = WAYPOINT_STATE_IDLE;
+            m_mavlink_mission.clear();
             m_callback_waypoint->OnMissionSaveFinished(mission_ack.type, mission_ack.mission_type, mavlinksdk::CMavlinkHelper::getMissionACKResult (mission_ack.type));        
         break;
 
@@ -104,21 +119,16 @@ void CMavlinkWayPointManager::handle_mission_ack (const mavlink_mission_ack_t& m
         break;
     }
 
-    // check that these responses is due to ANDRUAV request not a telemetry.
-    if (ours)
-    {   
-        m_callback_waypoint->OnMissionACK (mission_ack.type, mission_ack.mission_type, mavlinksdk::CMavlinkHelper::getMissionACKResult (mission_ack.type));
-    }
-    else
-    {
-        // not ours: another GCS changed the FC mission (upload or clear)
-        m_callback_waypoint->OnMissionAckUnsolicited (mission_ack.type, mission_ack.mission_type);
-    }
+    m_callback_waypoint->OnMissionACK (mission_ack.type, mission_ack.mission_type, mavlinksdk::CMavlinkHelper::getMissionACKResult (mission_ack.type));
 }
 
 
 void CMavlinkWayPointManager::handle_mission_count (const mavlink_mission_count_t& mission_count)
 {
+    // the FC answering another GCS's download (Mission Planner reading the
+    // mission through the UDP proxy) - not ours
+    if (!isMissionMsgForDE(mission_count.target_system, mission_count.target_component)) return;
+
     touch();
     
     m_mission_count = mission_count;
@@ -204,6 +214,9 @@ void CMavlinkWayPointManager::handle_mission_item (const mavlink_message_t& mavl
     mavlink_mission_item_int_t mission_item_int;
     mavlink_msg_mission_item_int_decode (&mavlink_message, &mission_item_int);
 
+    // an item the FC sends to another GCS during its own download
+    if (!isMissionMsgForDE(mission_item_int.target_system, mission_item_int.target_component)) return;
+
 
     #ifdef DEBUG
     std::cout <<__FILE__ << "." << __FUNCTION__ << " line:" << __LINE__ << "  "  << _LOG_CONSOLE_TEXT << "DEBUG: mission_item_int.seq " << std::to_string(mission_item_int.seq) << _NORMAL_CONSOLE_TEXT_ << std::endl;
@@ -259,7 +272,12 @@ void CMavlinkWayPointManager::handle_mission_item_request (const mavlink_mission
    
 
     if (mission_request_int.mission_type != MAV_MISSION_TYPE_MISSION ) return ;
-    if (m_mavlink_mission.size() <= mission_request_int.seq) return ;
+    // only answer the FC while DE itself is uploading, and only requests
+    // addressed to DE: a request for another GCS's upload (Mission Planner
+    // via the UDP proxy) answered with DE's items would corrupt its mission
+    if (!isWriting()) return;
+    if (!isMissionMsgForDE(mission_request_int.target_system, mission_request_int.target_component)) return;
+    if (m_mavlink_mission.find(mission_request_int.seq) == m_mavlink_mission.end()) return ;
     
     mavlinksdk::CMavlinkCommand::getInstance().writeMissionItem(m_mavlink_mission.at(mission_request_int.seq));
 }
@@ -274,10 +292,12 @@ void CMavlinkWayPointManager::handle_mission_item_request (const mavlink_mission
     #endif
    
     if (mission_request.mission_type != MAV_MISSION_TYPE_MISSION ) return ;
-    if (m_mavlink_mission.size() <= mission_request.seq) return ;
+    // see the MISSION_REQUEST_INT handler: DE's own upload only
+    if (!isWriting()) return;
+    if (!isMissionMsgForDE(mission_request.target_system, mission_request.target_component)) return;
+    if (m_mavlink_mission.find(mission_request.seq) == m_mavlink_mission.end()) return ;
     
     writeMissionItem(m_mavlink_mission.at(mission_request.seq));
-    m_state = WAYPOINT_STATE_WRITING_ACK;
     //mavlinksdk::CMavlinkCommand::getInstance().writeMissionItem(m_mavlink_mission.at(mission_request.seq+1));
 
     // mavlink_mission_item_int_t t1 = m_mavlink_mission.at(mission_request.seq);
