@@ -63,3 +63,5 @@ src/test/test_geo_projection
 src/test/test_payload_gripper
 src/test/test_mission_msg_filter
 src/test/*.o
+src/test/test_advanced_pid_controller_standalone
+src/test/test_integral_increment
