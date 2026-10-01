@@ -1283,7 +1283,20 @@ void CNavAdapter::onTick ()
         sendModeStatus();
     }
 
+    // P4A-07: on the v2 rising edge ask the FC for a 1 Hz SYSTEM_TIME
+    // stream (the health event's tg/tb ride it; 0 when it never comes)
+    if (m_v2_active && !m_sys_time_req)
+    {
+        m_sys_time_req = true;
+        mavlinksdk::CMavlinkCommand::getInstance()
+            .requestMessageEmit(MAVLINK_MSG_ID_SYSTEM_TIME);
+    }
+    else if (!m_v2_active) m_sys_time_req = false;
+
     // P2-10: {e:"health", bat, gps} at 1 Hz while a v2 package is loaded
+    // P4A-07 (CLOCK.md T3): "tg"/"tb" are the FC's SYSTEM_TIME unix/boot
+    // ms - journal comparison only, GPS is never a fleet clock source.
+    // (0 until the FC streams SYSTEM_TIME.)
     if (m_v2_active && now >= m_health_next_us)
     {
         m_health_next_us = now + 1000000ULL;
@@ -1291,9 +1304,13 @@ void CNavAdapter::onTick ()
             mavlinksdk::CVehicle::getInstance().getMsgSysStatus();
         const mavlink_gps_raw_int_t& gps =
             mavlinksdk::CVehicle::getInstance().getMSGGPSRaw();
+        const mavlink_system_time_t& st =
+            mavlinksdk::CVehicle::getInstance().getSystemTime();
         sendStatusField({{"e", "health"},
                          {"bat", (int) ss.battery_remaining},
-                         {"gps", (int) gps.fix_type}});
+                         {"gps", (int) gps.fix_type},
+                         {"tg", (int64_t) (st.time_unix_usec / 1000)},
+                         {"tb", (int64_t) st.time_boot_ms}});
     }
 
     // ---- mission transfer watchdog + pending GCS map refresh. The SDK has

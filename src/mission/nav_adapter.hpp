@@ -254,6 +254,7 @@ class CNavAdapter
 
         // P2-10: e:"health" (bat pct + gps fix) at 1 Hz while v2 active
         uint64_t m_health_next_us = 0;
+        bool     m_sys_time_req = false;  // P4A-07: SYSTEM_TIME requested this v2 session
 };
 
 constexpr int NAV_QUEUE_MAX = 4;

@@ -93,26 +93,13 @@ void CMavlinkCommand::sendNative(
 
 void CMavlinkCommand::requestMessageEmit(const uint32_t message_id) const {
 
-  // std::cout << "requestMessageInterval" << std::endl;
-  //
-  // mavlink_message_interval_t mavlink_message_interval;
-  // mavlink_message_interval.message_id = message_id;
-  // mavlink_message_interval.interval_us = interval_us;
-  // // mavlink_message_interval.target_system    = m_vehicle.getSysId();
-  // // mavlink_message_interval.target_component = m_vehicle.getCompId();
-
-  // mavlink_message_t mavlink_message;
-  // mavlink_msg_message_interval_encode(m_vehicle.getSysId(),mavlink_sdk.getCompId(),
-  // &mavlink_message, &mavlink_message_interval);
-
-  // mavlink_sdk.sendMavlinkMessage(mavlink_message);
-
-  sendLongCommand(MAV_CMD_REQUEST_MESSAGE, false,
-                  MAVLINK_MSG_ID_WIND, // use specified location . if 1 then use
-                                       // current location.
-                  0,                   // unused
-                  0,                   // unused
-                  0, 0, 0, 0);
+  // MAV_CMD_SET_MESSAGE_INTERVAL: param1 = message id, param2 =
+  // interval us - ask for a 1 Hz stream (a single REQUEST_MESSAGE
+  // emission would give one sample only).
+  sendLongCommand(MAV_CMD_SET_MESSAGE_INTERVAL, false,
+                  (float) message_id,
+                  1000000.0f,      // 1 Hz
+                  0, 0, 0, 0, 0);
 
   return;
 }
