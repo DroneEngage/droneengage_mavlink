@@ -50,9 +50,58 @@ void CNavAdapter::sendResult (const int id, const bool ok, const std::string& er
     sendStatusField(msg);
 }
 
+/**
+ * @brief P4A-10: the vehicle's default nav speed ("spd", m/s) - what an
+ *  arrive_at gate's leg flies at when the compiler left leg_speed null.
+ *  Copter family: WP_SPD (m/s; WPNAV_SPEED cm/s on old firmwares);
+ *  plane/VTOL: AIRSPEED_CRUISE (TRIM_ARSPD_CM cm/s fallback); rover/boat:
+ *  WP_SPEED (CRUISE_SPEED fallback, both m/s). null while the FC's
+ *  parameter list is not in or the type has no nav speed - the
+ *  supervisor then uses its accel_s fallback.
+ */
+static Json_de navDefaultSpeedJson ()
+{
+    const ANDRUAV_VEHICLE_INFO& vi =
+        de::fcb::CFCBMain::getInstance().getAndruavVehicleInfo();
+    mavlinksdk::CMavlinkParameterManager& pm =
+        mavlinksdk::CMavlinkParameterManager::getInstance();
+    if (!pm.isParametersListAvailable()) return Json_de(nullptr);
+    double spd = 0.0;
+    switch (vi.vehicle_type)
+    {
+        case VEHICLE_TYPE_PLANE:
+        case VEHICLE_TYPE_VTOL:
+            if (pm.isParameterExistsByName("AIRSPEED_CRUISE"))
+                spd = (double) pm.getParameterByName("AIRSPEED_CRUISE").param_value;
+            else if (pm.isParameterExistsByName("TRIM_ARSPD_CM"))
+                spd = (double) pm.getParameterByName("TRIM_ARSPD_CM").param_value / 100.0;
+            break;
+        case VEHICLE_TYPE_ROVER:
+        case VEHICLE_TYPE_BOAT:
+            if (pm.isParameterExistsByName("WP_SPEED"))
+                spd = (double) pm.getParameterByName("WP_SPEED").param_value;
+            else if (pm.isParameterExistsByName("CRUISE_SPEED"))
+                spd = (double) pm.getParameterByName("CRUISE_SPEED").param_value;
+            break;
+        case VEHICLE_TYPE_UNKNOWN:
+        case VEHICLE_TYPE_GCS:
+            break;
+        default:
+            // the copter family (quad/tri/heli + anything else rotary)
+            if (pm.isParameterExistsByName("WP_SPD"))
+                spd = (double) pm.getParameterByName("WP_SPD").param_value;
+            else if (pm.isParameterExistsByName("WPNAV_SPEED"))
+                spd = (double) pm.getParameterByName("WPNAV_SPEED").param_value / 100.0;
+            break;
+    }
+    if (spd <= 0.0) return Json_de(nullptr);
+    return Json_de(spd);
+}
+
+
 void CNavAdapter::sendHello ()
 {
-    sendStatusField({{"e", "hello"}, {"ver", 1}});
+    sendStatusField({{"e", "hello"}, {"ver", 1}, {"spd", navDefaultSpeedJson()}});
 }
 
 
@@ -1309,6 +1358,9 @@ void CNavAdapter::onTick ()
         sendStatusField({{"e", "health"},
                          {"bat", (int) ss.battery_remaining},
                          {"gps", (int) gps.fix_type},
+                         // P4A-10: the default nav speed for arrive_at
+                         // gates (null while params are not in)
+                         {"spd", navDefaultSpeedJson()},
                          {"tg", (int64_t) (st.time_unix_usec / 1000)},
                          {"tb", (int64_t) st.time_boot_ms}});
     }
