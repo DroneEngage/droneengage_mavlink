@@ -19,16 +19,16 @@
     },
     "event_fire_channel": 16,
     "event_wait_channel": 15,
-    "fcb_connection_uri": {
-        "ip": "127.0.0.1",
-        "port": 7660,
-        "type": "tcp"
-    },
     // "fcb_connection_uri": {
     //     "ip": "0.0.0.0",
-    //     "port": 14550,
-    //     "type": "udp"
+    //     "port": 5760,
+    //     "type": "tcp"
     // },
+    "fcb_connection_uri": {
+        "ip": "0.0.0.0",
+        "port": 14550,
+        "type": "udp"
+    },
     "logger_debug": false,
     "logger_enabled": true,
     "tlog_enabled": false,
