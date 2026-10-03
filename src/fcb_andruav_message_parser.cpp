@@ -1226,8 +1226,11 @@ void CFCBAndruavMessageParser::parseRemoteExecute(Json_de &andruav_message) {
   case RemoteCommand_CLEAR_FENCE_DATA: {
     if (m_fcbMain.getAndruavVehicleInfo().is_gcs_blocked)
       break;
-    if ((!m_is_system) && ((permission & PERMISSION_ALLOW_GCS_WP_CONTROL) !=
-                           PERMISSION_ALLOW_GCS_WP_CONTROL)) {
+    // P4A-12: de_comm's mission supervisor erases fences intermodule at
+    // a v2 package load/PREPARE - same bypass as TELEMETRYCTRL
+    if ((!m_is_inter_module) && (!m_is_system) &&
+        ((permission & PERMISSION_ALLOW_GCS_WP_CONTROL) !=
+         PERMISSION_ALLOW_GCS_WP_CONTROL)) {
       std::cout << _INFO_CONSOLE_BOLD_TEXT
                 << "CLEAR_FENCE_DATA: " << _ERROR_CONSOLE_BOLD_TEXT_
                 << "Permission Denied." << _NORMAL_CONSOLE_TEXT_ << std::endl;
