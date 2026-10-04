@@ -171,10 +171,13 @@ void CNavAdapter::handleActionMessage (const Json_de& cmd)
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_guided.active || m_active.kind == NavActionKind::GUIDED)
+        if (a != "preflight" &&
+            (m_guided.active || m_active.kind == NavActionKind::GUIDED))
         {
             // the guided behaviour owns the FC mission + mode; nothing
-            // else may touch it until it ends
+            // else may touch it until it ends. P4B-09: preflight is
+            // read-only - it reports the blocked state instead of being
+            // refused by it
             sendResult(cmd["id"].get<int>(), false,
                        "guided behaviour active");
             return;
@@ -200,7 +203,9 @@ void CNavAdapter::executeAction (const Json_de& cmd)
 {
     const std::string a = cmd["a"].get<std::string>();
 
-    if (a == "load")        doLoad(cmd);
+    // P4B-09: "upload" is the load-only write of the controlled launch -
+    // same path as "load", without the upload_start AUTO step
+    if (a == "load" || a == "upload") doLoad(cmd);
     else if (a == "check")  doCheck(cmd);
     else if (a == "goto")   doGoto(cmd);
     else if (a == "hold")   doHold(cmd);
@@ -208,6 +213,8 @@ void CNavAdapter::executeAction (const Json_de& cmd)
     else if (a == "upload_start") doUploadStart(cmd);
     else if (a == "guided")       doGuided(cmd);
     else if (a == "mode")         doMode(cmd);
+    else if (a == "preflight")    doPreflight(cmd);
+    else if (a == "arm")          doArm(cmd);
 }
 
 
@@ -935,6 +942,122 @@ void CNavAdapter::doMode (const Json_de& cmd)
 }
 
 
+/**
+ * @brief P4B-09: {a:"preflight", id, min_bat?} - the launch preflight over
+ *  the live vehicle snapshot (navPreflightReasons). Read-only and
+ *  synchronous: the result carries ok + the reasons[] array (err is the
+ *  joined reasons on failure). A guided behaviour does not refuse this
+ *  query - it reports "a guided plan behaviour is running" instead.
+ */
+void CNavAdapter::doPreflight (const Json_de& cmd)
+{
+    const int id = cmd["id"].get<int>();
+    const ANDRUAV_VEHICLE_INFO& vi =
+        CFCBMain::getInstance().getAndruavVehicleInfo();
+    mavlinksdk::CVehicle& vehicle = mavlinksdk::CVehicle::getInstance();
+    const mavlink_gps_raw_int_t& gps = vehicle.getMSGGPSRaw();
+    const mavlink_sys_status_t& ss = vehicle.getMsgSysStatus();
+    const mavlink_home_position_t& home = vehicle.getMsgHomePosition();
+    const mavlink_ekf_status_report_t& ekf = vehicle.getEkf_status_report();
+    de::fcb::depilot::CDEPilotManager& dp =
+        de::fcb::depilot::CDEPilotManager::getInstance();
+
+    NavPreflightInput in;
+    in.fcb_link     = vi.use_fcb;
+    in.armed        = vi.is_armed;
+    in.flying       = vi.is_flying;
+    in.ready_to_arm = vi.is_ready_to_arm;
+    in.gps_fix      = (int) gps.fix_type;
+    in.ekf_flags    = ekf.flags;
+    in.bat_pct      = (int) ss.battery_remaining;
+    in.min_bat      = (cmd.contains("min_bat") && cmd["min_bat"].is_number())
+                      ? (int) cmd["min_bat"].get<double>() : 60;
+    in.home_set     = (home.latitude != 0 && home.longitude != 0);
+    in.depilot_operator = dp.getActive() &&
+        (dp.getCurrentOperation() != DEPILOT_OP_MISSION_GUIDED);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        in.guided_behaviour = m_guided.active;
+    }
+    if (dp.getActive() &&
+        dp.getCurrentOperation() == DEPILOT_OP_MISSION_GUIDED)
+        in.guided_behaviour = true;
+    in.mission_transfer =
+        mavlinksdk::CMavlinkWayPointManager::getInstance().getState()
+            != WAYPOINT_STATE_IDLE;
+
+    const std::vector<std::string> reasons = navPreflightReasons(in);
+    std::string joined;
+    for (const std::string& r : reasons)
+    {
+        if (!joined.empty()) joined += "; ";
+        joined += r;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_busy = false;
+    }
+    sendResult(id, reasons.empty(), joined, {{"reasons", reasons}});
+    startQueued();
+}
+
+
+/**
+ * @brief P4B-09: {a:"arm", id} - a plain non-forced arm (the FC keeps the
+ *  final say). Already armed replies ok at once; otherwise the action
+ *  waits for the armed report inside its deadline - a missing report
+ *  means the FC refused.
+ */
+void CNavAdapter::doArm (const Json_de& cmd)
+{
+    const int id = cmd["id"].get<int>();
+    const ANDRUAV_VEHICLE_INFO& vi =
+        CFCBMain::getInstance().getAndruavVehicleInfo();
+
+    if (!vi.use_fcb)
+    {
+        rejectAction(id, "fcb link down");
+        return;
+    }
+
+    if (vi.is_armed)
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_busy = false;
+        }
+        sendResult(id, true, "");
+        startQueued();
+        return;
+    }
+
+    {
+        de::fcb::depilot::CDEPilotManager& dp =
+            de::fcb::depilot::CDEPilotManager::getInstance();
+        if (dp.getActive())
+        {
+            rejectAction(id,
+                dp.getCurrentOperation() == DEPILOT_OP_MISSION_GUIDED
+                    ? "a guided plan behaviour is running"
+                    : "depilot active");
+            return;
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_active.kind = NavActionKind::ARM;
+        m_active.id = id;
+        m_active.deadline_us = get_time_usec_monotonic() +
+                               (uint64_t) navActionDeadlineMs("arm") * 1000ULL;
+    }
+
+    // never force (P4B-09 condition 6)
+    mavlinksdk::CMavlinkCommand::getInstance().doArmDisarm(true, false);
+}
+
+
 void CNavAdapter::doUnload (const Json_de& cmd)
 {
     const int id = cmd["id"].get<int>();
@@ -1464,6 +1587,8 @@ void CNavAdapter::onTick ()
     }
 
     bool timed_out = false;
+    bool arm_timeout = false;            // P4B-09: armed report never arrived
+    bool arm_done = false;               // P4B-09: FC reported armed
     bool auto_missing = false;           // GOTO{auto}: seq reached, AUTO never reported
     bool hold_done = false;
     bool goto_done = false;              // GOTO{auto}: seq seen + AUTO now reported
@@ -1486,6 +1611,7 @@ void CNavAdapter::onTick ()
         {
             timed_out = true;
             upstart_timeout = (m_active.kind == NavActionKind::UPLOAD_START);
+            arm_timeout = (m_active.kind == NavActionKind::ARM);
             auto_missing = goto_wait && m_active.goto_seq_seen;
         }
         else if (goto_wait && m_active.goto_seq_seen &&
@@ -1507,6 +1633,11 @@ void CNavAdapter::onTick ()
         {
             // P2-09: the mode change confirmed - start the behaviour
             guided_confirm = true;
+        }
+        else if (m_active.kind == NavActionKind::ARM && vi.is_armed)
+        {
+            // P4B-09: the FC reported armed - the arm took effect
+            arm_done = true;
         }
         else if (m_active.kind == NavActionKind::UPLOAD_START &&
                  m_active.phase == 0)
@@ -1580,6 +1711,12 @@ void CNavAdapter::onTick ()
         return;
     }
 
+    if (arm_done)
+    {
+        finishAction(true, "");
+        return;
+    }
+
     if (guided_confirm)
     {
         startGuidedBehaviour();
@@ -1601,6 +1738,9 @@ void CNavAdapter::onTick ()
         // return the waypoint manager to IDLE so a stale transfer cannot
         // eat the next action's replies
         mavlinksdk::CMavlinkWayPointManager::getInstance().cancel();
-        finishAction(false, auto_missing ? "AUTO mode not confirmed" : "timeout");
+        finishAction(false,
+                     auto_missing ? "AUTO mode not confirmed"
+                     : arm_timeout ? "arm not confirmed (FC refused)"
+                     : "timeout");
     }
 }

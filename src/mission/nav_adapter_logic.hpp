@@ -233,16 +233,19 @@ inline bool navActionKnown (const std::string& a)
     return (a == "load") || (a == "check") || (a == "goto")
         || (a == "hold") || (a == "unload") || (a == "upload_start")
         || (a == "guided") || (a == "lease") || (a == "guided_end")
-        || (a == "mode");                        // P2-10
+        || (a == "mode")                         // P2-10
+        || (a == "upload") || (a == "preflight") || (a == "arm");  // P4B-09
 }
 
 /// deadline budget per action, milliseconds
 inline int navActionDeadlineMs (const std::string& a)
 {
-    if (a == "load" || a == "check") return 30000;
+    if (a == "load" || a == "check" ||
+        a == "upload")       return 30000;   // P4B-09: upload is load-only
     if (a == "upload_start") return 20000;   // P2-08: hold + upload + start
     if (a == "guided")       return 5000;    // P2-09: GUIDED mode entry
     if (a == "mode")         return 5000;    // P2-10: mode report confirm
+    if (a == "arm")          return 8000;    // P4B-09: FC arm confirm window
     return 3000; // goto / hold and any short action
 }
 
@@ -257,7 +260,7 @@ inline std::string navActionValidate (const Json_de& cmd)
     const std::string a = cmd["a"].get<std::string>();
     if (!cmd.contains("id") || !cmd["id"].is_number_integer()) return "missing 'id'";
 
-    if (a == "load" || a == "check" || a == "upload_start")
+    if (a == "load" || a == "check" || a == "upload_start" || a == "upload")
     {
         if (!cmd.contains("items") || !cmd["items"].is_array()) return "missing 'items'";
         int i = 0;
@@ -272,6 +275,7 @@ inline std::string navActionValidate (const Json_de& cmd)
             for (int k = 0; k < 7; ++k)
                 if (!it["mv"][k].is_number()) return path + " 'mv' must be 7 numbers";
         }
+        // P4B-09: "upload" is load-only - same items, no start/fail fields
         if (a != "upload_start") return "";
 
         // P2-08: seq the new mission starts at (>=1), fail policy on
@@ -353,6 +357,32 @@ inline std::string navActionValidate (const Json_de& cmd)
         return "";
     }
 
+    // P4B-09: launch preflight query {a:"preflight", id, min_bat?}
+    if (a == "preflight")
+    {
+        if (cmd.contains("min_bat") &&
+            (!cmd["min_bat"].is_number() ||
+             cmd["min_bat"].get<double>() < 0.0 ||
+             cmd["min_bat"].get<double>() > 100.0))
+            return "'min_bat' must be 0..100";
+        return "";
+    }
+
+    // P4B-09: arm-only, never forced, never disarms via this action
+    if (a == "arm")
+    {
+        if (cmd.contains("arm") &&
+            (!cmd["arm"].is_boolean() || !cmd["arm"].get<bool>()))
+            return "this action can only arm";
+        if (cmd.contains("disarm") &&
+            (!cmd["disarm"].is_boolean() || cmd["disarm"].get<bool>()))
+            return "this action can only arm";
+        if (cmd.contains("force") &&
+            (!cmd["force"].is_boolean() || cmd["force"].get<bool>()))
+            return "arm is never forced";
+        return "";
+    }
+
     if (a == "hold" || a == "unload" ||
         a == "lease" || a == "guided_end") return "";
 
@@ -381,6 +411,73 @@ inline std::string navLoadBlockReason (const bool in_auto,
     if (guided_behaviour_active)
         return "a guided plan behaviour is running - end it before loading";
     return "";
+}
+
+// =============================================================== P4B-09
+// controlled launch: load-only upload, preflight query, non-forced arm
+
+constexpr int NAV_GPS_FIX_3D = 3;    // GPS_RAW_INT.fix_type >= 3 = 3D fix
+
+// EKF_STATUS_REPORT.flags bits (MAV_ESTIMATOR_*, kept literal - this
+// header stays MAVLink-free)
+constexpr uint32_t NAV_EKF_VELOCITY  = (1u << 1) | (1u << 2);  // VEL_HORIZ|VEL_VERT
+constexpr uint32_t NAV_EKF_POS_HORIZ = (1u << 3) | (1u << 4);  // POS_HORIZ_REL|ABS
+constexpr uint32_t NAV_EKF_POS_VERT  = (1u << 5) | (1u << 6);  // POS_VERT_ABS|AGL
+
+/**
+ * @brief inputs for the launch preflight decision (navPreflightReasons).
+ *  The adapter fills it from the live vehicle snapshot; the function is
+ *  pure and returns every failed check's reason, in check order.
+ */
+struct NavPreflightInput
+{
+    bool     fcb_link = false;        // use_fcb - the FC heartbeat link is up
+    bool     armed = false;
+    bool     flying = false;
+    bool     ready_to_arm = false;    // the FC's own prearm checks passed
+    int      gps_fix = 0;             // GPS_RAW_INT.fix_type
+    uint32_t ekf_flags = 0;           // EKF_STATUS_REPORT.flags; 0 = no
+                                      // report yet - not a defect by itself
+    int      bat_pct = -1;            // SYS_STATUS.battery_remaining, -1 unknown
+    int      min_bat = 60;            // op launch_min_bat, percent
+    bool     home_set = false;
+    bool     depilot_operator = false;   // DE-Pilot runs an operator operation
+    bool     guided_behaviour = false;   // a plan guided behaviour owns the FC
+    bool     mission_transfer = false;
+};
+
+/**
+ * @brief launch preflight (P4B-09 condition 5): every reason the vehicle
+ *  may not launch now, in check order. Empty = cleared to arm.
+ */
+inline std::vector<std::string> navPreflightReasons (const NavPreflightInput& in)
+{
+    std::vector<std::string> reasons;
+    if (!in.fcb_link)                 reasons.push_back("fcb link down");
+    if (in.armed)                     reasons.push_back("vehicle already armed");
+    if (in.flying)                    reasons.push_back("vehicle flying");
+    if (!in.ready_to_arm)             reasons.push_back("prearm checks failing");
+    if (in.gps_fix < NAV_GPS_FIX_3D)  reasons.push_back("gps fix < 3D");
+    if (in.ekf_flags != 0)
+    {
+        // an EKF_STATUS_REPORT that never arrived is not a defect by
+        // itself (the prearm check covers a dead estimator)
+        if ((in.ekf_flags & NAV_EKF_VELOCITY) != NAV_EKF_VELOCITY)
+            reasons.push_back("ekf velocity");
+        if ((in.ekf_flags & NAV_EKF_POS_HORIZ) == 0)
+            reasons.push_back("ekf pos horiz");
+        if ((in.ekf_flags & NAV_EKF_POS_VERT) == 0)
+            reasons.push_back("ekf pos vert");
+    }
+    // an unread battery level is a defect: an unknown level cannot be
+    // proven above min_bat
+    if (in.bat_pct < 0)               reasons.push_back("battery level unknown");
+    else if (in.bat_pct < in.min_bat) reasons.push_back("battery below launch_min_bat");
+    if (!in.home_set)                 reasons.push_back("home not set");
+    if (in.depilot_operator)          reasons.push_back("depilot active");
+    if (in.guided_behaviour)          reasons.push_back("a guided plan behaviour is running");
+    if (in.mission_transfer)          reasons.push_back("mission transfer in progress");
+    return reasons;
 }
 
 /**

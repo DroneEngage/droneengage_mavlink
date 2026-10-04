@@ -46,7 +46,8 @@ enum class NavActionKind
     HOLD,
     UPLOAD_START,                      // P2-08: hold -> upload -> start
     GUIDED,                            // P2-09: waiting GUIDED mode confirm
-    MODE                               // P2-10: explicit mode change
+    MODE,                              // P2-10: explicit mode change
+    ARM                                // P4B-09: non-forced arm confirm
 };
 
 /**
@@ -191,6 +192,8 @@ class CNavAdapter
         void doLease (const Json_de& cmd);         // P2-09 (no queue)
         void doGuidedEnd (const Json_de& cmd);     // P2-09 (no queue)
         void doMode (const Json_de& cmd);          // P2-10
+        void doPreflight (const Json_de& cmd);     // P4B-09 (read-only)
+        void doArm (const Json_de& cmd);           // P4B-09 (never forced)
 
         /// P2-09: GUIDED confirmed - start the goto/orbit behaviour
         void startGuidedBehaviour ();
