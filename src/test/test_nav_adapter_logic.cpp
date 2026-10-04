@@ -145,6 +145,9 @@ bool test_action_known_and_deadline ()
     ASSERT_TRUE (navActionKnown("guided"));       // P2-09
     ASSERT_TRUE (navActionKnown("lease"));        // P2-09
     ASSERT_TRUE (navActionKnown("guided_end"));   // P2-09
+    ASSERT_TRUE (navActionKnown("upload"));       // P4B-09
+    ASSERT_TRUE (navActionKnown("preflight"));    // P4B-09
+    ASSERT_TRUE (navActionKnown("arm"));          // P4B-09
     ASSERT_FALSE(navActionKnown(""));
     ASSERT_FALSE(navActionKnown("bogus"));
 
@@ -155,6 +158,8 @@ bool test_action_known_and_deadline ()
     ASSERT_EQ(navActionDeadlineMs("upload_start"), 20000);   // P2-08
     ASSERT_EQ(navActionDeadlineMs("guided"),       5000);    // P2-09
     ASSERT_EQ(navActionDeadlineMs("mode"),         5000);    // P2-10
+    ASSERT_EQ(navActionDeadlineMs("upload"),      30000);    // P4B-09
+    ASSERT_EQ(navActionDeadlineMs("arm"),          8000);    // P4B-09
 
     std::cout << "passed" << std::endl;
     return true;
@@ -285,6 +290,45 @@ bool test_action_validate ()
     ASSERT_FALSE(navActionValidate(Json_de{{"a","mode"},{"id",9},{"m","auto"}}).empty());
     ASSERT_FALSE(navActionValidate(Json_de{{"a","mode"},{"id",9},{"m",2}}).empty());
 
+    // ---- P4B-09 upload (load-only) ----
+    Json_de upl = Json_de{{"a", "upload"}, {"id", 25},
+        {"items", Json_de::array({
+            makeItem(16, 3, {0,0,0,0, 30.0, 31.0, 50.0}),
+            makeItem(22, 3, {0,0,0,0, 0.0, 0.0, 20.0})})}};
+    ASSERT_TRUE(navActionValidate(upl).empty());
+    Json_de upl_noitems = upl; upl_noitems.erase("items");
+    ASSERT_FALSE(navActionValidate(upl_noitems).empty());         // no items
+    Json_de upl_bad = upl; upl_bad["items"][0]["mv"] = Json_de::array({1,2});
+    ASSERT_FALSE(navActionValidate(upl_bad).empty());             // bad item
+
+    // ---- P4B-09 preflight ----
+    ASSERT_TRUE(navActionValidate(Json_de{{"a","preflight"},{"id",26}}).empty());
+    ASSERT_TRUE(navActionValidate(Json_de{{"a","preflight"},{"id",26},
+                                          {"min_bat",75}}).empty());
+    ASSERT_TRUE(navActionValidate(Json_de{{"a","preflight"},{"id",26},
+                                          {"min_bat",0}}).empty());   // boundary
+    ASSERT_FALSE(navActionValidate(Json_de{{"a","preflight"},{"id",26},
+                                           {"min_bat",101}}).empty());
+    ASSERT_FALSE(navActionValidate(Json_de{{"a","preflight"},{"id",26},
+                                           {"min_bat",-5}}).empty());
+    ASSERT_FALSE(navActionValidate(Json_de{{"a","preflight"},{"id",26},
+                                           {"min_bat","x"}}).empty());
+
+    // ---- P4B-09 arm (arm-only, never forced) ----
+    ASSERT_TRUE(navActionValidate(Json_de{{"a","arm"},{"id",27}}).empty());
+    ASSERT_TRUE(navActionValidate(Json_de{{"a","arm"},{"id",27},
+                                          {"arm",true}}).empty());
+    ASSERT_TRUE(navActionValidate(Json_de{{"a","arm"},{"id",27},
+                                          {"force",false}}).empty()); // tolerated
+    ASSERT_FALSE(navActionValidate(Json_de{{"a","arm"},{"id",27},
+                                           {"force",true}}).empty()); // never force
+    ASSERT_FALSE(navActionValidate(Json_de{{"a","arm"},{"id",27},
+                                           {"arm",false}}).empty());  // no disarm
+    ASSERT_FALSE(navActionValidate(Json_de{{"a","arm"},{"id",27},
+                                           {"disarm",true}}).empty());
+    ASSERT_FALSE(navActionValidate(Json_de{{"a","arm"},{"id",27},
+                                           {"force","yes"}}).empty());// bad type
+
     std::cout << "passed" << std::endl;
     return true;
 }
@@ -414,6 +458,110 @@ bool test_load_block_reason ()
 }
 
 
+// ---- P4B-09: the launch preflight decision ---------------------------
+
+static NavPreflightInput goodPreflight ()
+{
+    NavPreflightInput in;
+    in.fcb_link     = true;
+    in.ready_to_arm = true;
+    in.gps_fix      = 5;             // 3D + dgps
+    in.ekf_flags    = NAV_EKF_VELOCITY | NAV_EKF_POS_HORIZ | NAV_EKF_POS_VERT;
+    in.bat_pct      = 80;
+    in.min_bat      = 60;
+    in.home_set     = true;
+    return in;
+}
+
+static bool hasReason (const std::vector<std::string>& reasons,
+                       const std::string& r)
+{
+    for (const std::string& s : reasons)
+        if (s == r) return true;
+    return false;
+}
+
+bool test_preflight_reasons ()
+{
+    std::cout << "Testing: navPreflightReasons (all pass / each reason)..." << std::endl;
+
+    // all pass -> cleared to arm
+    ASSERT_TRUE(navPreflightReasons(goodPreflight()).empty());
+
+    // each single failure -> exactly its reason
+    NavPreflightInput in;
+    in = goodPreflight(); in.fcb_link = false;
+    ASSERT_EQ(navPreflightReasons(in).size(), (size_t) 1);
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "fcb link down"));
+
+    in = goodPreflight(); in.armed = true;
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "vehicle already armed"));
+    in = goodPreflight(); in.flying = true;
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "vehicle flying"));
+    in = goodPreflight(); in.ready_to_arm = false;
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "prearm checks failing"));
+    in = goodPreflight(); in.gps_fix = 2;
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "gps fix < 3D"));
+
+    // EKF: each group reports its own reason
+    in = goodPreflight(); in.ekf_flags &= ~NAV_EKF_VELOCITY;
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "ekf velocity"));
+    in = goodPreflight(); in.ekf_flags &= ~NAV_EKF_POS_HORIZ;
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "ekf pos horiz"));
+    in = goodPreflight(); in.ekf_flags &= ~NAV_EKF_POS_VERT;
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "ekf pos vert"));
+    // a report that never arrived (flags still 0) is not a defect
+    in = goodPreflight(); in.ekf_flags = 0;
+    ASSERT_TRUE(navPreflightReasons(in).empty());
+    // a report with only attitude set fails all three groups
+    in = goodPreflight(); in.ekf_flags = 1u;   // MAV_ESTIMATOR_ATTITUDE
+    const std::vector<std::string> ekf_r = navPreflightReasons(in);
+    ASSERT_TRUE(hasReason(ekf_r, "ekf velocity"));
+    ASSERT_TRUE(hasReason(ekf_r, "ekf pos horiz"));
+    ASSERT_TRUE(hasReason(ekf_r, "ekf pos vert"));
+
+    in = goodPreflight(); in.bat_pct = -1;
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "battery level unknown"));
+    in = goodPreflight(); in.bat_pct = 59;
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "battery below launch_min_bat"));
+    in = goodPreflight(); in.bat_pct = 60;   // boundary: bat == min_bat passes
+    ASSERT_TRUE(navPreflightReasons(in).empty());
+    in = goodPreflight(); in.min_bat = 90;   // the op raised the threshold
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "battery below launch_min_bat"));
+
+    in = goodPreflight(); in.home_set = false;
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "home not set"));
+    in = goodPreflight(); in.depilot_operator = true;
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "depilot active"));
+    in = goodPreflight(); in.guided_behaviour = true;
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "a guided plan behaviour is running"));
+    in = goodPreflight(); in.mission_transfer = true;
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "mission transfer in progress"));
+
+    // multiple failures: all reasons, in check order
+    const std::vector<std::string> all = navPreflightReasons(NavPreflightInput());
+    ASSERT_EQ(all.size(), (size_t) 5);
+    ASSERT_EQ(all[0], "fcb link down");
+    ASSERT_EQ(all[1], "prearm checks failing");
+    ASSERT_EQ(all[2], "gps fix < 3D");
+    ASSERT_EQ(all[3], "battery level unknown");
+    ASSERT_EQ(all[4], "home not set");
+    // armed/flying are the only defaults that pass
+    in = NavPreflightInput(); in.armed = true; in.flying = true;
+    in.depilot_operator = true; in.guided_behaviour = true;
+    in.mission_transfer = true;
+    const std::vector<std::string> multi = navPreflightReasons(in);
+    ASSERT_TRUE(hasReason(multi, "vehicle already armed"));
+    ASSERT_TRUE(hasReason(multi, "vehicle flying"));
+    ASSERT_TRUE(hasReason(multi, "depilot active"));
+    ASSERT_TRUE(hasReason(multi, "a guided plan behaviour is running"));
+    ASSERT_TRUE(hasReason(multi, "mission transfer in progress"));
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 bool test_total_watch ()
 {
     std::cout << "Testing: MISSION_CURRENT.total watcher..." << std::endl;
@@ -461,6 +609,7 @@ int main()
     RUN_TEST(test_orbit_target_lead_and_direction);
     RUN_TEST(test_guided_end_reason);
     RUN_TEST(test_load_block_reason);
+    RUN_TEST(test_preflight_reasons);
     RUN_TEST(test_total_watch);
 
     std::cout << "\n" << passed << "/" << total << " tests passed" << std::endl;
