@@ -159,6 +159,11 @@ bool test_action_known_and_deadline ()
     ASSERT_EQ(navActionDeadlineMs("guided"),       5000);    // P2-09
     ASSERT_EQ(navActionDeadlineMs("mode"),         5000);    // P2-10
     ASSERT_EQ(navActionDeadlineMs("upload"),      30000);    // P4B-09
+    // P4B-10: transfers scale with the item count past the base 20
+    ASSERT_EQ(navActionDeadlineMs("upload_start", 10), 20000);
+    ASSERT_EQ(navActionDeadlineMs("upload_start", 54), 37000);
+    ASSERT_EQ(navActionDeadlineMs("load", 21),         30500);
+    ASSERT_EQ(navActionDeadlineMs("goto", 100),         3000);
     ASSERT_EQ(navActionDeadlineMs("arm"),          8000);    // P4B-09
 
     std::cout << "passed" << std::endl;

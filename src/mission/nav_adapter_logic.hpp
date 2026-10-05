@@ -249,6 +249,22 @@ inline int navActionDeadlineMs (const std::string& a)
     return 3000; // goto / hold and any short action
 }
 
+/// per-item transfer allowance on top of the base budget: the base
+/// covers ~20 items; a longer mission gets this much more per item
+/// (a 54-item survey re-upload took ~22 s on a loaded SITL host)
+constexpr int NAV_ITEM_ALLOWANCE_MS = 500;
+constexpr int NAV_ITEMS_IN_BASE     = 20;
+
+/// deadline budget for a transfer action carrying n_items mission items
+inline int navActionDeadlineMs (const std::string& a, const size_t n_items)
+{
+    const int base = navActionDeadlineMs(a);
+    if (!(a == "load" || a == "check" || a == "upload" || a == "upload_start"))
+        return base;
+    const int extra = (int) n_items - NAV_ITEMS_IN_BASE;
+    return base + (extra > 0 ? extra * NAV_ITEM_ALLOWANCE_MS : 0);
+}
+
 /**
  * @brief validate a NAV_ADAPTER_ACTION "ms" payload.
  * @return "" when valid; a short reason string otherwise.

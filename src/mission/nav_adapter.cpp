@@ -311,7 +311,7 @@ void CNavAdapter::doLoad (const Json_de& cmd)
         m_active.expected = navNormsFromWire(cmd["items"]);
         m_active.readback.clear();
         m_active.deadline_us = get_time_usec_monotonic() +
-                               (uint64_t) navActionDeadlineMs("load") * 1000ULL;
+                               (uint64_t) navActionDeadlineMs("load", cmd["items"].size()) * 1000ULL;
     }
 
     // clear the v1 state; the v2 package owns the FC mission now
@@ -345,7 +345,7 @@ void CNavAdapter::doCheck (const Json_de& cmd)
         m_active.expected = navNormsFromWire(cmd["items"]);
         m_active.readback.clear();
         m_active.deadline_us = get_time_usec_monotonic() +
-                               (uint64_t) navActionDeadlineMs("check") * 1000ULL;
+                               (uint64_t) navActionDeadlineMs("check", cmd["items"].size()) * 1000ULL;
     }
 
     // read only - never writes
@@ -479,7 +479,7 @@ void CNavAdapter::doUploadStart (const Json_de& cmd)
         m_active.fail_rtl = fail_rtl;
         m_active.expect_mode = hold_mode;
         m_active.deadline_us = now +
-                               (uint64_t) navActionDeadlineMs("upload_start") * 1000ULL;
+                               (uint64_t) navActionDeadlineMs("upload_start", cmd["items"].size()) * 1000ULL;
         m_active.t_hold_us = now;
     }
 
