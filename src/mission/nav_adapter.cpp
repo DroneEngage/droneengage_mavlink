@@ -1095,14 +1095,25 @@ bool CNavAdapter::startReadback ()
 
 int CNavAdapter::navHoldMode () const
 {
-    // copter & plane: LOITER; rover/boat: HOLD (VEHICLE_MODE_BRAKE maps
-    // ROVER_MODE_HOLD for rovers)
+    // copter: BRAKE; rover/boat: HOLD (VEHICLE_MODE_BRAKE maps
+    // ROVER_MODE_HOLD for rovers); plane and anything else: LOITER.
+    // P4B-10: copter LOITER follows the throttle stick - with no RC
+    // input (autonomous / SITL, throttle at min) it SINKS for the whole
+    // upload (82 m -> 75 m in a 2.6 s orbit upload, onto the layer
+    // below). BRAKE holds position and altitude stick-free.
     const ANDRUAV_VEHICLE_INFO& vi =
         CFCBMain::getInstance().getAndruavVehicleInfo();
-    return (vi.vehicle_type == VEHICLE_TYPE_ROVER ||
-            vi.vehicle_type == VEHICLE_TYPE_BOAT)
-               ? VEHICLE_MODE_BRAKE
-               : VEHICLE_MODE_LOITER;
+    switch (vi.vehicle_type)
+    {
+        case VEHICLE_TYPE_TRI:
+        case VEHICLE_TYPE_QUAD:
+        case VEHICLE_TYPE_HELI:
+        case VEHICLE_TYPE_ROVER:
+        case VEHICLE_TYPE_BOAT:
+            return VEHICLE_MODE_BRAKE;
+        default:
+            return VEHICLE_MODE_LOITER;
+    }
 }
 
 bool CNavAdapter::sendVehicleMode (const int andruav_mode)
