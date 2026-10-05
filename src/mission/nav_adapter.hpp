@@ -223,6 +223,7 @@ class CNavAdapter
         void startSegmentUpload (const Json_de& items);
         /// shared hold mode for this vehicle type (copter/plane: LOITER)
         int navHoldMode () const;
+        int navUploadHoldMode () const;
         /// send an andruav mode (VEHICLE_MODE_*) to the FC
         bool sendVehicleMode (const int andruav_mode);
         NavItemNorm navNormFromMavlink (const mavlink_mission_item_int_t& item) const;

@@ -465,7 +465,7 @@ void CNavAdapter::doUploadStart (const Json_de& cmd)
         return;
     }
 
-    const int hold_mode = navHoldMode();
+    const int hold_mode = navUploadHoldMode();
     const uint64_t now = get_time_usec_monotonic();
 
     {
@@ -1095,12 +1095,24 @@ bool CNavAdapter::startReadback ()
 
 int CNavAdapter::navHoldMode () const
 {
-    // copter: BRAKE; rover/boat: HOLD (VEHICLE_MODE_BRAKE maps
-    // ROVER_MODE_HOLD for rovers); plane and anything else: LOITER.
-    // P4B-10: copter LOITER follows the throttle stick - with no RC
-    // input (autonomous / SITL, throttle at min) it SINKS for the whole
-    // upload (82 m -> 75 m in a 2.6 s orbit upload, onto the layer
-    // below). BRAKE holds position and altitude stick-free.
+    // copter & plane: LOITER; rover/boat: HOLD (VEHICLE_MODE_BRAKE maps
+    // ROVER_MODE_HOLD for rovers)
+    const ANDRUAV_VEHICLE_INFO& vi =
+        CFCBMain::getInstance().getAndruavVehicleInfo();
+    return (vi.vehicle_type == VEHICLE_TYPE_ROVER ||
+            vi.vehicle_type == VEHICLE_TYPE_BOAT)
+               ? VEHICLE_MODE_BRAKE
+               : VEHICLE_MODE_LOITER;
+}
+
+int CNavAdapter::navUploadHoldMode () const
+{
+    // P4B-10: the vehicle hovers in this mode while upload_start swaps
+    // the mission. Copter LOITER follows the throttle stick and SINKS
+    // with no RC input (autonomous / SITL: 82 m -> 75 m in a 2.6 s orbit
+    // upload, onto the layer below); BRAKE is a hard stop the supervisor
+    // classes as a failsafe. GUIDED with no target holds position and
+    // altitude stick-free at normal deceleration. Others: navHoldMode.
     const ANDRUAV_VEHICLE_INFO& vi =
         CFCBMain::getInstance().getAndruavVehicleInfo();
     switch (vi.vehicle_type)
@@ -1108,11 +1120,9 @@ int CNavAdapter::navHoldMode () const
         case VEHICLE_TYPE_TRI:
         case VEHICLE_TYPE_QUAD:
         case VEHICLE_TYPE_HELI:
-        case VEHICLE_TYPE_ROVER:
-        case VEHICLE_TYPE_BOAT:
-            return VEHICLE_MODE_BRAKE;
+            return VEHICLE_MODE_GUIDED;
         default:
-            return VEHICLE_MODE_LOITER;
+            return navHoldMode();
     }
 }
 
