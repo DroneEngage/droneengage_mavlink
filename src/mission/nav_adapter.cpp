@@ -293,6 +293,16 @@ void CNavAdapter::doLoad (const Json_de& cmd)
     std::map<int, mavlink_mission_item_int_t> mission_map =
         navMissionMapFromWire(cmd["items"]);
 
+    // an empty wire list means "the FC holds no mission": navMissionMapFromWire
+    // still inserts the synthesized seq-0 home, and a count=1 upload on an
+    // empty FC has AP APPEND it at index 1 (seq 0 can only ever be home),
+    // leaving a phantom item that fails the read-back compare. A zero-count
+    // transfer instead clears the mission outright and ACKs immediately.
+    if (mission_map.size() == 1)
+    {
+        mission_map.clear();
+    }
+
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_active.kind = NavActionKind::LOAD;

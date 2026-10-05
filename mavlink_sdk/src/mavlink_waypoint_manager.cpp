@@ -143,7 +143,14 @@ void CMavlinkWayPointManager::handle_mission_count (const mavlink_mission_count_
         {
             if (m_mission_count.count == 0)
             {
-                //mavlinksdk::CMavlinkCommand::getInstance().sendMissionAck();
+                // an empty mission is a complete download too - the nav
+                // adapter's read-back compare (P2-04) still needs its
+                // completion callback or the action would time out
+                if (m_state == WAYPOINT_STATE_READ_REQUEST)
+                {
+                    m_state = WAYPOINT_STATE_IDLE;
+                    m_callback_waypoint->OnWayPointsLoadingCompleted();
+                }
                 return ;
             }
             
