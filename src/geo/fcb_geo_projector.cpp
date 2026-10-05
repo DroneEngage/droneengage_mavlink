@@ -28,6 +28,8 @@ void CGeoProjector::init (const Json_de& config)
     m_config.enabled         = config.value("enabled",         m_config.enabled);
     m_config.hfov_deg        = config.value("hfov_deg",        m_config.hfov_deg);
     m_config.vfov_deg        = config.value("vfov_deg",        m_config.vfov_deg);
+    m_config.k1              = config.value("k1",              m_config.k1);
+    m_config.k2              = config.value("k2",              m_config.k2);
     m_config.mount_pitch_deg = config.value("mount_pitch_deg", m_config.mount_pitch_deg);
     m_config.mount_yaw_deg   = config.value("mount_yaw_deg",   m_config.mount_yaw_deg);
     m_config.mount_roll_deg  = config.value("mount_roll_deg",  m_config.mount_roll_deg);
@@ -330,7 +332,8 @@ void CGeoProjector::emitDetection (const double u, const double v,
         }
     }
 
-    const GeoCameraParams cam  = {m_config.hfov_deg, m_config.vfov_deg};
+    const GeoCameraParams cam  = {m_config.hfov_deg, m_config.vfov_deg,
+                                  m_config.k1, m_config.k2};
     const GeoMountParams mount = {m_config.mount_pitch_deg,
                                   m_config.mount_yaw_deg,
                                   m_config.mount_roll_deg};

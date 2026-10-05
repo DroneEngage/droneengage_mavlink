@@ -114,6 +114,8 @@ namespace geo
                 bool   enabled        = false;
                 double hfov_deg       = 62.2;
                 double vfov_deg       = 48.8;
+                double k1             = 0.0;
+                double k2             = 0.0;
                 double mount_pitch_deg = -90.0;
                 double mount_yaw_deg  = 0.0;
                 double mount_roll_deg = 0.0;

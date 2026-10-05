@@ -111,15 +111,16 @@ bool test_above_horizon_fails ()
     ASSERT_FALSE(geoProjectToGround(0.0, 0.0, 0.1, 0.1, CAM, horizon,
                                     level, pose, 2.0, 2.0).ok);
 
-    // mount -15 deg: the upper half of the image climbs toward the horizon.
-    // v = -0.1 -> net depression 15 - 4.9 = 10.1 deg -> ok
+    // mount -15 deg: the upper half of the image climbs toward the
+    // horizon. Rectilinear v-angles (atan(2v tan(vfov/2))): v = -0.1 ->
+    // net depression 15 - 5.2 = 9.8 deg -> ok
     GeoMountParams tilt = {-15.0, 0.0, 0.0};
     ASSERT_TRUE(geoProjectToGround(0.0, -0.1, 0.1, 0.1, CAM, tilt,
                                    level, pose, 2.0, 2.0).ok);
-    // v = -0.25 -> net depression 15 - 12.2 = 2.8 deg -> below the 5 deg gate
+    // v = -0.25 -> net depression 15 - 12.8 = 2.2 deg -> below the 5 deg gate
     ASSERT_FALSE(geoProjectToGround(0.0, -0.25, 0.1, 0.1, CAM, tilt,
                                     level, pose, 2.0, 2.0).ok);
-    // v = -0.35 -> net depression 15 - 17.1 = -2.1 deg -> above the horizon
+    // v = -0.35 -> net depression 15 - 17.6 = -2.6 deg -> above the horizon
     ASSERT_FALSE(geoProjectToGround(0.0, -0.35, 0.1, 0.1, CAM, tilt,
                                     level, pose, 2.0, 2.0).ok);
 
@@ -168,7 +169,9 @@ bool test_image_offset_from_center ()
                                                     CAM, nadir(), level, pose,
                                                     2.0, 2.0);
     ASSERT_TRUE(ru.ok);
-    const double expected_u = std::tan(0.3 * geoDeg2Rad(CAM.hfov_deg)) * 60.0;
+    // rectilinear (P5-18): the ray's ground offset is alt * 2u tan(hfov/2)
+    const double expected_u = 2.0 * 0.3
+        * std::tan(0.5 * geoDeg2Rad(CAM.hfov_deg)) * 60.0;
     ASSERT_NEAR(ru.ground_range_m, expected_u, 1.0);
     ASSERT_TRUE(ru.lng > LNG);
     ASSERT_NEAR(ru.lat, LAT, 1e-5);
@@ -177,7 +180,8 @@ bool test_image_offset_from_center ()
                                                     CAM, nadir(), level, pose,
                                                     2.0, 2.0);
     ASSERT_TRUE(rv.ok);
-    const double expected_v = std::tan(0.3 * geoDeg2Rad(CAM.vfov_deg)) * 60.0;
+    const double expected_v = 2.0 * 0.3
+        * std::tan(0.5 * geoDeg2Rad(CAM.vfov_deg)) * 60.0;
     ASSERT_NEAR(rv.ground_range_m, expected_v, 1.0);
     ASSERT_TRUE(rv.lat < LAT);
     ASSERT_NEAR(rv.lng, LNG, 1e-5);
@@ -225,6 +229,94 @@ bool test_rangefinder_overrides_altitude ()
     return true;
 }
 
+bool test_pinhole_reference ()
+{
+    // P5-18: an independent pinhole-K implementation must agree with
+    // geoProjectToGround to < 1 cm across a 9x9 normalized-image grid at
+    // mounts -90/-60/-45. K is the definition of rectilinear: with
+    // fx = W/(2 tan(hfov/2)) a pixel back-projects to
+    // X/Z = u * W/fx = 2u tan(hfov/2). Only the ray derivation is
+    // independent here - the camera->NED plumbing and ground intersect
+    // are shared (they are not what the lens fix changed).
+    std::cout << "Testing: independent pinhole-K reference grid" << std::endl;
+
+    const double IMG_W = 1280.0, IMG_H = 720.0;
+    const GeoAttitude level = {0.0, 0.0, 0.0};
+    const GeoPose pose = {LAT, LNG, 60.0};
+    const double fx = IMG_W
+        / (2.0 * std::tan(0.5 * geoDeg2Rad(CAM.hfov_deg)));
+    const double fy = IMG_H
+        / (2.0 * std::tan(0.5 * geoDeg2Rad(CAM.vfov_deg)));
+    const GeoMountParams mounts[3] = {{-90.0, 0.0, 0.0},
+                                     {-60.0, 0.0, 0.0},
+                                     {-45.0, 0.0, 0.0}};
+    int checked = 0;
+
+    for (const GeoMountParams& m : mounts)
+        for (int iu = 0; iu < 9; ++iu)
+            for (int iv = 0; iv < 9; ++iv)
+            {
+                const double u = -0.4 + 0.1 * iu;
+                const double v = -0.4 + 0.1 * iv;
+                // pixel back-projection through K - the independent
+                // camera ray
+                const double px = (u + 0.5) * IMG_W;
+                const double py = (v + 0.5) * IMG_H;
+                const GeoVec3 ray_cam = {(px - 0.5 * IMG_W) / fx,
+                                         (py - 0.5 * IMG_H) / fy, 1.0};
+                const GeoVec3 ray_ned = geoRayNED(
+                    geoRayBody(ray_cam, m), level);
+                const double len = std::sqrt(ray_ned[0] * ray_ned[0]
+                    + ray_ned[1] * ray_ned[1] + ray_ned[2] * ray_ned[2]);
+                const double rd = ray_ned[2] / len;
+                const GeoProjectionResult r = geoProjectToGround(
+                    u, v, 0.1, 0.1, CAM, m, level, pose, 2.0, 2.0);
+                if (rd < 0.0871557427)   // the 5 deg horizon gate
+                {
+                    ASSERT_FALSE(r.ok);
+                    continue;
+                }
+                ASSERT_TRUE(r.ok);
+                const double slant = pose.rel_alt_m / rd;
+                double exp_lat, exp_lng;
+                geoOffsetToLatLng(pose.lat_deg, pose.lng_deg,
+                                  slant * ray_ned[0] / len,
+                                  slant * ray_ned[1] / len,
+                                  exp_lat, exp_lng);
+                const double err = geoDistanceM(r.lat, r.lng,
+                                                exp_lat, exp_lng);
+                ASSERT_TRUE(err < 0.01);
+                ++checked;
+            }
+    ASSERT_TRUE(checked > 0);
+    std::cout << "  grid points checked=" << checked << std::endl;
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+bool test_k1_k2_distortion ()
+{
+    std::cout << "Testing: optional Brown k1/k2 radial distortion" << std::endl;
+
+    // undistorted reference at an off-axis point
+    const GeoVec3 ideal = geoRayCamera(0.3, 0.2, CAM);
+    GeoCameraParams cam_k1 = CAM;  cam_k1.k1 = 0.1;
+    GeoCameraParams cam_k2 = CAM;  cam_k2.k2 = 0.1;
+    const GeoVec3 d1 = geoRayCamera(0.3, 0.2, cam_k1);
+    const GeoVec3 d2 = geoRayCamera(0.3, 0.2, cam_k2);
+    // positive coefficients push the ray outward (barrel direction)
+    const double r2 = ideal[0] * ideal[0] + ideal[1] * ideal[1];
+    ASSERT_NEAR(d1[0], ideal[0] * (1.0 + 0.1 * r2), 1e-12);
+    ASSERT_NEAR(d2[0], ideal[0] * (1.0 + 0.1 * r2 * r2), 1e-12);
+    // centre is never distorted
+    const GeoVec3 c = geoRayCamera(0.0, 0.0, cam_k1);
+    ASSERT_NEAR(c[0], 0.0, 1e-12);
+    ASSERT_NEAR(c[1], 0.0, 1e-12);
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
 int main ()
 {
     int failed = 0;
@@ -236,6 +328,8 @@ int main ()
     if (!test_image_offset_from_center())       failed++;
     if (!test_box_normalization())              failed++;
     if (!test_rangefinder_overrides_altitude()) failed++;
+    if (!test_pinhole_reference())              failed++;
+    if (!test_k1_k2_distortion())               failed++;
 
     if (failed == 0) {
         std::cout << "All geo-projection tests PASSED!" << std::endl;
