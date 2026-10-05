@@ -432,18 +432,19 @@ void CNavAdapter::doHold (const Json_de& cmd)
 
     if (vi.flying_mode == hold_mode)
     {
+        enterHold(hold_mode);           // GUIDED: pin the target here
         finishAction(true, "");
         return;
     }
 
-    if (!sendVehicleMode(hold_mode))
+    if (!enterHold(hold_mode))
         rejectAction(id, "no hold mode for this vehicle type");
 }
 
 
 /**
  * @brief P2-08 upload-on-activate: while the vehicle is flying in AUTO or
- *  GUIDED, first drop into the hold mode (copter/plane LOITER, rover/boat
+ *  GUIDED, first drop into the hold mode (copter GUIDED, plane LOITER, rover/boat
  *  HOLD), then upload only the target mission's segment, verify it and
  *  start it in AUTO. One 20 s deadline covers the whole action; on any
  *  failure the "fail" policy applies ("rtl" default, "hold" keeps the
@@ -465,7 +466,7 @@ void CNavAdapter::doUploadStart (const Json_de& cmd)
         return;
     }
 
-    const int hold_mode = navUploadHoldMode();
+    const int hold_mode = navHoldMode();
     const uint64_t now = get_time_usec_monotonic();
 
     {
@@ -496,7 +497,7 @@ void CNavAdapter::doUploadStart (const Json_de& cmd)
             m_active.phase = 0;
             m_active.sub_deadline_us = now + 3000000ULL;
         }
-        if (!sendVehicleMode(hold_mode))
+        if (!enterHold(hold_mode))
             rejectAction(id, "no hold mode for this vehicle type");
         return;
     }
@@ -802,7 +803,7 @@ void CNavAdapter::streamOrbitTarget ()
 
 /**
  * @brief end the guided behaviour. on_end applies: {seq} -> AUTO +
- *  setCurrentMission, "rtl" -> RTL, "hold" -> LOITER/HOLD. why:"mode"
+ *  setCurrentMission, "rtl" -> RTL, "hold" -> navHoldMode. why:"mode"
  *  applies NO on_end - the pilot is in control.
  */
 void CNavAdapter::endGuided (const char* why)
@@ -844,7 +845,7 @@ void CNavAdapter::endGuided (const char* why)
         }
         else if (g.on_end_hold)
         {
-            sendVehicleMode(navHoldMode());
+            enterHold(navHoldMode());
         }
         else
         {
@@ -942,12 +943,14 @@ void CNavAdapter::doMode (const Json_de& cmd)
                                (uint64_t) navActionDeadlineMs("mode") * 1000ULL;
     }
 
+    const bool is_hold = (m != "rtl" && m != "land");
     if (vi.flying_mode == target)
     {
+        if (is_hold) enterHold(target);     // GUIDED: pin the target here
         finishAction(true, "");
         return;
     }
-    if (!sendVehicleMode(target))
+    if (!(is_hold ? enterHold(target) : sendVehicleMode(target)))
         rejectAction(id, "mode '" + m + "' unsupported on this vehicle");
 }
 
@@ -1095,24 +1098,13 @@ bool CNavAdapter::startReadback ()
 
 int CNavAdapter::navHoldMode () const
 {
-    // copter & plane: LOITER; rover/boat: HOLD (VEHICLE_MODE_BRAKE maps
-    // ROVER_MODE_HOLD for rovers)
-    const ANDRUAV_VEHICLE_INFO& vi =
-        CFCBMain::getInstance().getAndruavVehicleInfo();
-    return (vi.vehicle_type == VEHICLE_TYPE_ROVER ||
-            vi.vehicle_type == VEHICLE_TYPE_BOAT)
-               ? VEHICLE_MODE_BRAKE
-               : VEHICLE_MODE_LOITER;
-}
-
-int CNavAdapter::navUploadHoldMode () const
-{
-    // P4B-10: the vehicle hovers in this mode while upload_start swaps
-    // the mission. Copter LOITER follows the throttle stick and SINKS
-    // with no RC input (autonomous / SITL: 82 m -> 75 m in a 2.6 s orbit
-    // upload, onto the layer below); BRAKE is a hard stop the supervisor
-    // classes as a failsafe. GUIDED with no target holds position and
-    // altitude stick-free at normal deceleration. Others: navHoldMode.
+    // copter: GUIDED with no target; rover/boat: HOLD (VEHICLE_MODE_BRAKE
+    // maps ROVER_MODE_HOLD for rovers); plane and anything else: LOITER.
+    // P4B-10: copter LOITER follows the throttle stick and SINKS with no
+    // RC input (autonomous / SITL: 82 m -> 75 m in a 2.6 s orbit upload,
+    // onto the layer below); BRAKE stops hard and the supervisor classes
+    // it as a failsafe. GUIDED entered with no target holds position and
+    // altitude at the stopping point, stick-free.
     const ANDRUAV_VEHICLE_INFO& vi =
         CFCBMain::getInstance().getAndruavVehicleInfo();
     switch (vi.vehicle_type)
@@ -1121,9 +1113,32 @@ int CNavAdapter::navUploadHoldMode () const
         case VEHICLE_TYPE_QUAD:
         case VEHICLE_TYPE_HELI:
             return VEHICLE_MODE_GUIDED;
+        case VEHICLE_TYPE_ROVER:
+        case VEHICLE_TYPE_BOAT:
+            return VEHICLE_MODE_BRAKE;
         default:
-            return navHoldMode();
+            return VEHICLE_MODE_LOITER;
     }
+}
+
+bool CNavAdapter::enterHold (const int hold_mode)
+{
+    const ANDRUAV_VEHICLE_INFO& vi =
+        CFCBMain::getInstance().getAndruavVehicleInfo();
+    if (hold_mode == VEHICLE_MODE_GUIDED &&
+        vi.flying_mode == VEHICLE_MODE_GUIDED)
+    {
+        // already in GUIDED: a GUIDED->GUIDED mode set is a no-op on the
+        // FC and the old target (a guided behaviour's) would still be
+        // flown - pin the target to where the vehicle is now
+        const mavlink_global_position_int_t& pos =
+            mavlinksdk::CVehicle::getInstance().getMsgGlobalPositionInt();
+        mavlinksdk::CMavlinkCommand::getInstance().gotoGuidedPoint(
+            (double) pos.lat / 1e7, (double) pos.lon / 1e7,
+            (double) pos.relative_alt / 1000.0);
+        return true;
+    }
+    return sendVehicleMode(hold_mode);
 }
 
 bool CNavAdapter::sendVehicleMode (const int andruav_mode)
