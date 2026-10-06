@@ -77,6 +77,9 @@ inline bool navFrameEqual (const int expected, const int actual)
  *      copter drops it - wire 5.0 reads back 0.0 (SITL quad, P2-04).
  *  MAV_CMD_NAV_LOITER_TIME (19), param3 (loiter radius):
  *      wire 0 reads back 1.0 - AP writes its default turn radius.
+ *  MAV_CMD_NAV_LAND (21), param4 (yaw direction):
+ *      wire 0 reads back 1.0 - mission_item_to_mavlink always emits
+ *      loiter_ccw ? -1 : 1 (SITL copter, PL-09 readback mismatch seq 4).
  */
 inline bool navParamRelaxed (const int command, const int param_index)
 {
@@ -86,6 +89,8 @@ inline bool navParamRelaxed (const int command, const int param_index)
         return param_index == 1;
     case 19: // MAV_CMD_NAV_LOITER_TIME
         return param_index == 2;
+    case 21: // MAV_CMD_NAV_LAND
+        return param_index == 3;
     default:
         return false;
     }
