@@ -60,6 +60,7 @@ src/test/test_wait_gate
 src/test/test_saved_mission_guard
 src/test/test_nav_adapter_logic
 src/test/test_geo_projection
+src/test/test_precland_gate_logic
 src/test/test_payload_gripper
 src/test/test_mission_msg_filter
 src/test/*.o

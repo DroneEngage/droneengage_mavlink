@@ -2,10 +2,12 @@
 #include "../de_common/helpers/helpers.hpp"
 
 #include "fcb_precland_manager.hpp"
+#include "fcb_precland_gate_logic.hpp"
 
 #include "../de_common/de_databus/configFile.hpp"
 #include "../defines.hpp"
 #include "../fcb_main.hpp"
+#include "../mission/mission_manager.hpp"
 #include "../tracking/fcb_tracking_manager.hpp"
 
 #include <chrono>
@@ -13,6 +15,10 @@
 #include <iostream>
 
 #include <mavlink_command.h>
+
+// keep the gate-logic literals synced with the real enums
+static_assert(de::fcb::precland::PRECLAND_GATE_MODE_AUTO        == VEHICLE_MODE_AUTO);
+static_assert(de::fcb::precland::PRECLAND_GATE_MAV_CMD_NAV_LAND == MAV_CMD_NAV_LAND);
 
 using Json_de = nlohmann::json;
 using namespace de::fcb::precland;
@@ -39,6 +45,7 @@ void CPreclandManager::readConfigParameters() {
 
   // defaults
   m_allowed_modes = {VEHICLE_MODE_LAND, VEHICLE_MODE_RTL};
+  m_allow_auto_land = true;
   m_max_target_age_us = 300000;
   m_min_send_interval_us = 100000;
   m_min_tags = 1;
@@ -63,6 +70,10 @@ void CPreclandManager::readConfigParameters() {
     }
     if (m_allowed_modes.empty())
       m_allowed_modes = {VEHICLE_MODE_LAND, VEHICLE_MODE_RTL};
+  }
+
+  if (cfg.contains("allow_auto_land") && cfg["allow_auto_land"].is_boolean()) {
+    m_allow_auto_land = cfg["allow_auto_land"].get<bool>();
   }
 
   if (cfg.contains("max_target_age_ms") &&
@@ -117,49 +128,54 @@ bool CPreclandManager::fn_isGateOpen(const int64_t capture_time_us,
     return false;
   };
 
-  if (!m_enabled)
-    return reject("precland disabled");
-
   const ANDRUAV_VEHICLE_INFO &info =
       de::fcb::CFCBMain::getInstance().getAndruavVehicleInfo();
 
-  if (!info.is_armed)
-    return reject("vehicle disarmed");
-
-  bool mode_allowed = false;
-  for (const int m : m_allowed_modes) {
-    if (info.flying_mode == m) {
-      mode_allowed = true;
-      break;
-    }
-  }
-  if (!mode_allowed)
-    return reject("flight mode not allowed");
-
-  // Mutual exclusion: two controllers must never drive the vehicle at once.
   const int tracking_status =
       de::fcb::tracking::CTrackingManager::getInstance().getTrackingStatus();
-  if (tracking_status == TrackingTarget_STATUS_TRACKING_ENABLED ||
-      tracking_status == TrackingTarget_STATUS_TRACKING_DETECTED)
-    return reject("tracker actively controlling");
 
-  if (!valid)
-    return reject("position_valid false");
-
-  if (n_tags < m_min_tags)
-    return reject("insufficient tags fused");
+  de::fcb::mission::CMissionManager &mission_manager =
+      de::fcb::mission::CMissionManager::getInstance();
 
   const int64_t now = monotonicUsec();
-  if (now - capture_time_us > m_max_target_age_us)
-    return reject("stale target");
 
-  // Rate limiting is a normal throttle, not a failure: de_precland already
-  // publishes at its own send_hz and this is only a backstop. Counting it
-  // would drown the reject counter and latch a misleading gate reason.
-  if (now - m_last_send_time_us < m_min_send_interval_us)
-    return false;
+  const PreclandGateInputs inputs = {
+      m_enabled,
+      info.is_armed,
+      (int)info.flying_mode,
+      m_allowed_modes,
+      m_allow_auto_land,
+      mission_manager.isCurrentItemLand(),
+      (tracking_status == TrackingTarget_STATUS_TRACKING_ENABLED) ||
+          (tracking_status == TrackingTarget_STATUS_TRACKING_DETECTED),
+      valid,
+      n_tags,
+      m_min_tags,
+      now - capture_time_us,
+      m_max_target_age_us,
+      now - m_last_send_time_us,
+      m_min_send_interval_us};
 
-  if (!m_gate_reason.empty()) {
+  const PreclandGateDecision decision = preclandGateDecision(inputs);
+
+  if (!decision.open) {
+    if (decision.counted_reject)
+      return reject(decision.reason);
+    return false; // send-rate backstop: silent, never counted
+  }
+
+  if (decision.auto_land) {
+    // announced once per land seq - it is the only record that
+    // LANDING_TARGET flows because the FC mission sits on a NAV_LAND item
+    const int current_seq = mission_manager.getCurrentMissionSeq();
+    if (m_auto_land_gate_log_seq != current_seq) {
+      m_auto_land_gate_log_seq = current_seq;
+      std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_
+                << "PRECLAND gate open (auto land seq " << current_seq << ")"
+                << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    }
+    m_gate_reason.clear();
+  } else if (!m_gate_reason.empty()) {
     std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "PRECLAND gate open"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
     m_gate_reason.clear();

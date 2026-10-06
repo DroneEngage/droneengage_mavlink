@@ -88,6 +88,22 @@ namespace mission
                 void readFiredEventFromFCB(const mavlink_servo_output_raw_t &servo_output_raw);
                 void handleMissionCurrentCount(const mavlink_mission_current_t &mission_current);
 
+                /**
+                 * @brief PL-06: true when the item the FC reports as current
+                 *  (MISSION_CURRENT.seq, tracked in m_mavlink_mission_item_last_seq)
+                 *  is a MAV_CMD_NAV_LAND in the mission de_mavlink knows
+                 *  (m_andruav_missions.mission_items - v1 upload or FC read-back).
+                 *  false when the seq is unknown there: mission never loaded
+                 *  through DE or out of sync.
+                 */
+                bool isCurrentItemLand () const;
+
+                /// seq of the last MISSION_CURRENT report (FC item being flown)
+                inline int getCurrentMissionSeq () const
+                {
+                    return (int) m_mavlink_mission_item_last_seq;
+                }
+
             public:
 
                 inline void setCurrentWaitingEvent(const std::string event_id)

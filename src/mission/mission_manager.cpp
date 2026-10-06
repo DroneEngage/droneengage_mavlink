@@ -19,10 +19,14 @@ using Json_de = nlohmann::json;
 #include "mission_event_logic.hpp"
 #include "mission_manager.hpp"
 #include "nav_adapter.hpp"
+#include "../precland/fcb_precland_gate_logic.hpp"
 
 // keep the literal command ids in mission_event_logic.hpp synced with mavlink
 static_assert(de::fcb::mission::DE_GATE_MAV_CMD_NAV_DELAY    == MAV_CMD_NAV_DELAY);
 static_assert(de::fcb::mission::DE_GATE_MAV_CMD_DO_SET_SERVO == MAV_CMD_DO_SET_SERVO);
+// PL-06: the precland gate's "current item is a land" helper lives in the
+// pure gate header - keep its literal synced with mavlink
+static_assert(de::fcb::precland::PRECLAND_GATE_MAV_CMD_NAV_LAND == MAV_CMD_NAV_LAND);
 #include "../geofence/fcb_geo_fence_manager.hpp"
 #include "../fcb_facade.hpp"
 #include "../fcb_main.hpp"
@@ -707,6 +711,18 @@ void CMissionManager::collectLegServoValues (const uint16_t nav_seq, int& fire_v
             if (channel == m_event_wait_channel) wait_v = value;
         }
     }
+}
+
+
+bool CMissionManager::isCurrentItemLand () const
+{
+    // m_andruav_missions.mission_items is fed by the v1 upload and by every
+    // FC mission read-back (v2 load/check included) - it is the mission
+    // de_mavlink knows. A missing seq means unknown/out of sync -> not a land.
+    const auto it = m_andruav_missions.mission_items.find(m_mavlink_mission_item_last_seq);
+    if (it == m_andruav_missions.mission_items.end()) return false;
+
+    return de::fcb::precland::preclandMissionItemIsLand(it->second->m_mission_command);
 }
 
 

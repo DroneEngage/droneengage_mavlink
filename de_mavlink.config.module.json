@@ -916,6 +916,7 @@
     "precland": {
         "enabled": false,
         "allowed_modes": [12, 2],       // VEHICLE_MODE_LAND, VEHICLE_MODE_RTL
+        "allow_auto_land": true,        // missions fly nav steps in AUTO(5): also emit while the FC's current mission item is a MAV_CMD_NAV_LAND - waypoint legs never feed the FC
         "max_target_age_ms": 300,
         "max_send_hz": 10,
         "min_tags": 1,

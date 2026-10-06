@@ -123,29 +123,36 @@
                         "desc": "VEHICLE_MODE_* codes allowed to emit (12=LAND, 2=RTL)",
                         "optional": true
                     },
-                    "max_target_age_ms": {
+                    "allow_auto_land": {
                         "order": 3,
+                        "type": "checkbox",
+                        "defaultvalue": true,
+                        "desc": "Also emit in AUTO(5) while the FC's current mission item is MAV_CMD_NAV_LAND (mission nav:land); waypoint legs never feed the FC",
+                        "optional": true
+                    },
+                    "max_target_age_ms": {
+                        "order": 4,
                         "type": "number",
                         "defaultvalue": 300,
                         "desc": "Reject captures older than this (ms)",
                         "optional": true
                     },
                     "max_send_hz": {
-                        "order": 4,
+                        "order": 5,
                         "type": "number",
                         "defaultvalue": 10,
                         "desc": "Max LANDING_TARGET rate to the FC",
                         "optional": true
                     },
                     "min_tags": {
-                        "order": 5,
+                        "order": 6,
                         "type": "number",
                         "defaultvalue": 1,
                         "desc": "Minimum AprilTags fused into a solve",
                         "optional": true
                     },
                     "frame": {
-                        "order": 6,
+                        "order": 7,
                         "type": "number",
                         "defaultvalue": 12,
                         "desc": "MAV_FRAME_BODY_FRD=12. ArduPilot rejects other frames for this vector (Plnd: Frame not supported); de_mavlink ignores any other value.",

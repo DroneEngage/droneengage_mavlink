@@ -15,6 +15,7 @@ WAIT_GATE_TEST_SOURCES = test_wait_gate.cpp
 SAVED_MISSION_GUARD_TEST_SOURCES = test_saved_mission_guard.cpp
 NAV_ADAPTER_LOGIC_TEST_SOURCES = test_nav_adapter_logic.cpp
 GEO_PROJECTION_TEST_SOURCES = test_geo_projection.cpp
+PRECLAND_GATE_TEST_SOURCES = test_precland_gate_logic.cpp
 
 # Object files
 PID_OBJECTS = advanced_pid_controller.o
@@ -25,6 +26,7 @@ WAIT_GATE_TEST_OBJECTS = test_wait_gate.o
 SAVED_MISSION_GUARD_TEST_OBJECTS = test_saved_mission_guard.o
 NAV_ADAPTER_LOGIC_TEST_OBJECTS = test_nav_adapter_logic.o
 GEO_PROJECTION_TEST_OBJECTS = test_geo_projection.o
+PRECLAND_GATE_TEST_OBJECTS = test_precland_gate_logic.o
 
 # Target executables
 TARGET = test_advanced_pid_controller_standalone
@@ -34,10 +36,11 @@ WAIT_GATE_TARGET = test_wait_gate
 SAVED_MISSION_GUARD_TARGET = test_saved_mission_guard
 NAV_ADAPTER_LOGIC_TARGET = test_nav_adapter_logic
 GEO_PROJECTION_TARGET = test_geo_projection
+PRECLAND_GATE_TARGET = test_precland_gate_logic
 PAYLOAD_GRIPPER_TARGET = test_payload_gripper
 MISSION_MSG_FILTER_TARGET = test_mission_msg_filter
 
-.PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic
+.PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic precland-gate
 
 all: $(TARGET)
 
@@ -52,6 +55,9 @@ saved-mission-guard: $(SAVED_MISSION_GUARD_TARGET)
 nav-adapter-logic: $(NAV_ADAPTER_LOGIC_TARGET)
 
 geo-projection: $(GEO_PROJECTION_TARGET)
+
+# pure LANDING_TARGET gate decision (fcb_precland_gate_logic.hpp, PL-06)
+precland-gate: $(PRECLAND_GATE_TARGET)
 
 # FC gripper provider: ack waiter + payload advert (links de_common cap_schema)
 payload-gripper: $(PAYLOAD_GRIPPER_TARGET)
@@ -86,6 +92,9 @@ $(NAV_ADAPTER_LOGIC_TARGET): $(NAV_ADAPTER_LOGIC_TEST_OBJECTS)
 $(GEO_PROJECTION_TARGET): $(GEO_PROJECTION_TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
 
+$(PRECLAND_GATE_TARGET): $(PRECLAND_GATE_TEST_OBJECTS)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
+
 $(PID_OBJECTS): $(PID_SOURCES)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(PID_SOURCES)
 
@@ -110,6 +119,9 @@ $(NAV_ADAPTER_LOGIC_TEST_OBJECTS): $(NAV_ADAPTER_LOGIC_TEST_SOURCES)
 $(GEO_PROJECTION_TEST_OBJECTS): $(GEO_PROJECTION_TEST_SOURCES)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(GEO_PROJECTION_TEST_SOURCES)
 
+$(PRECLAND_GATE_TEST_OBJECTS): $(PRECLAND_GATE_TEST_SOURCES)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(PRECLAND_GATE_TEST_SOURCES)
+
 test: $(TARGET)
 	./$(TARGET)
 
@@ -131,13 +143,16 @@ run-nav-adapter-logic: $(NAV_ADAPTER_LOGIC_TARGET)
 run-geo-projection: $(GEO_PROJECTION_TARGET)
 	./$(GEO_PROJECTION_TARGET)
 
+run-precland-gate: $(PRECLAND_GATE_TARGET)
+	./$(PRECLAND_GATE_TARGET)
+
 run-payload-gripper: $(PAYLOAD_GRIPPER_TARGET)
 	./$(PAYLOAD_GRIPPER_TARGET)
 
 run: test
 
 clean:
-	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PAYLOAD_GRIPPER_TARGET)
+	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET)
 
 # Help target
 help:
@@ -151,6 +166,7 @@ help:
 	@echo "  run-wait-gate - Build and run wait-gate release test"
 	@echo "  run-saved-mission-guard - Build and run saved-mission guard test"
 	@echo "  run-payload-gripper - Build and run FC gripper ack/advert test"
+	@echo "  run-precland-gate - Build and run the precland LANDING_TARGET gate test"
 	@echo "  run          - Same as test"
 	@echo "  clean        - Remove built files"
 	@echo "  help         - Show this help message"
