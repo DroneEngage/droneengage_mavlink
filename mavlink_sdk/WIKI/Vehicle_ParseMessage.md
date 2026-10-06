@@ -8,12 +8,12 @@ It decodes and routes MAVLink protocol messages to appropriate internal handlers
 The `parseMessage` function is a core part of the `mavlinksdk::CVehicle` class, responsible for interpreting raw MAVLink messages received from a drone or ground station. It uses a switch statement on the message ID to dispatch handling logic to specific methods, updating internal state and triggering callbacks.
 
 ```cpp
-167:167:/mnt/8a619ce7-cd3f-4520-af65-7991f16410f7/public_versions/drone_engage/drone_engage_mavlink/mavlink_sdk/src/vehicle.h
+167:167:/mnt/8a619ce7-cd3f-4520-af65-7991f16410f7/public_versions/drone_engage/droneengage_mavlink/mavlink_sdk/src/vehicle.h
 void parseMessage (const mavlink_message_t& mavlink_message);
 ```
 
 ```cpp
-419:813:/mnt/8a619ce7-cd3f-4520-af65-7991f16410f7/public_versions/drone_engage/drone_engage_mavlink/mavlink_sdk/src/vehicle.cpp
+419:813:/mnt/8a619ce7-cd3f-4520-af65-7991f16410f7/public_versions/drone_engage/droneengage_mavlink/mavlink_sdk/src/vehicle.cpp
 void mavlinksdk::CVehicle::parseMessage(const mavlink_message_t& mavlink_message)
 {
     const u_int32_t msgid = mavlink_message.msgid;

@@ -1,4 +1,4 @@
-# AGENTS.md — drone_engage_mavlink
+# AGENTS.md — droneengage_mavlink
 
 DroneEngage MAVLink bridge (`de_mavlink`, binary `de_ardupilot`). The most
 important plugin — bridges ArduPilot/PX4 flight controllers to the
