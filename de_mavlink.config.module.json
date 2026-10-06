@@ -928,8 +928,12 @@
     // droneengage_rpi_gpio can provide "payload" from a pin pulse instead
     // ("payload_release") - configure only one: when both advertise, the
     // communicator keeps the first and warns.
+    // EV-PAY: "payload_bays" names several grippers - each entry adds a
+    // payload.<key> action on its gripper instance; a missing "instance"
+    // inherits gripper_instance. Absent = the single bay "main".
     // "payload_provider": "fc_gripper",
     // "gripper_instance": 1,
+    // "payload_bays": [ { "key": "left", "instance": 1 }, { "key": "right", "instance": 2 } ],
     "geo_projection": {
         "enabled": false,               // project AI best-object boxes (1078) to the ground; fire detect.detected
         "hfov_deg": 62.2,

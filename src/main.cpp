@@ -423,7 +423,7 @@ void setupCapabilities() {
     if (ns == "detect")
       return cGeoProjector.onCapabilityInvoke(id, ns, act, params, err);
     if (ns == "payload" && gripper.isEnabled())
-      return gripper.onCapabilityInvoke(act, err);
+      return gripper.onCapabilityInvoke(act, params, err);
     err = "unknown namespace " + ns;
     return Json_de::object();
   });

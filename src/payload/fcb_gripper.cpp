@@ -29,30 +29,70 @@ void CGripperProvider::init (const Json_de& config)
         m_instance = config["gripper_instance"].get<int>();
     }
 
+    // TASK-EV-PAY: "payload_bays" names the grippers (one MAV_CMD_DO_GRIPPER
+    // instance each); absent -> the single "main" bay on gripper_instance
+    std::vector<std::string> warnings;
+    m_bays = gripperParseBays(config, m_instance, warnings);
+    for (const std::string& warning : warnings)
+    {
+        std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "payload_bays: " << warning
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    }
+
     if (m_enabled)
     {
-        std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "payload provider: FC gripper instance "
-                  << m_instance << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        std::string list;
+        for (const PAYLOAD_BAY& bay : m_bays)
+        {
+            if (!list.empty()) list += ", ";
+            list += bay.key + "=gripper" + std::to_string(bay.instance);
+        }
+        std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "payload provider: FC gripper ("
+                  << list << ")" << _NORMAL_CONSOLE_TEXT_ << std::endl;
     }
 }
 
 
 Json_de CGripperProvider::buildAdvert (const std::string& ver) const
 {
-    return gripperBuildAdvert(ver);
+    return gripperBuildAdvert(ver, m_bays);
 }
 
 
 void CGripperProvider::onAdvertised ()
 {
+    // armed_pin stays the first bay's pin (frozen state key)
     CFCBFacade::getInstance().publishState("payload",
-        {{"armed_pin", "fc_gripper_" + std::to_string(m_instance)}}, true);
+        {{"armed_pin", "fc_gripper_" + std::to_string(m_bays.front().instance)}}, true);
 }
 
 
-Json_de CGripperProvider::onCapabilityInvoke (const std::string& act, std::string& err)
+Json_de CGripperProvider::onCapabilityInvoke (const std::string& act, const Json_de& params,
+                                              std::string& err)
 {
-    if (act == "release") return release(err);
+    if (act == "release")
+    {
+        std::string key;
+        if (params.contains("bay"))
+        {
+            if (!params["bay"].is_string())
+            {
+                err = "payload.release 'bay' must be a string";
+                return Json_de::object();
+            }
+            key = params["bay"].get<std::string>();
+        }
+        const int i = key.empty() ? 0 : gripperBayIndex(m_bays, key);
+        if (i < 0)
+        {
+            err = "unknown bay '" + key + "'";
+            return Json_de::object();
+        }
+        return release(m_bays[i], err);
+    }
+
+    const int i = gripperBayIndex(m_bays, act);
+    if (i >= 0) return release(m_bays[i], err);
 
     err = "unknown action payload." + act;
     return Json_de::object();
@@ -67,11 +107,12 @@ void CGripperProvider::onAck (const int command, const int result)
 
 
 /**
- * @brief DO_GRIPPER release, then wait up to 3 s for its COMMAND_ACK; ok only
- * on MAV_RESULT_ACCEPTED. Blocks the invoke worker thread, never the
- * receive thread.
+ * @brief DO_GRIPPER release of one bay, then wait up to 3 s for its
+ * COMMAND_ACK; ok only on MAV_RESULT_ACCEPTED. Blocks the invoke worker
+ * thread, never the receive thread. A successful release fires both
+ * payload.released {t,bay} and payload.<bay>.released {t,src:"invoke"}.
  */
-Json_de CGripperProvider::release (std::string& err)
+Json_de CGripperProvider::release (const PAYLOAD_BAY& bay, std::string& err)
 {
     mavlinksdk::CVehicle& vehicle = mavlinksdk::CVehicle::getInstance();
     if (!vehicle.isFCBConnected())
@@ -91,7 +132,7 @@ Json_de CGripperProvider::release (std::string& err)
     cmd.target_system    = vehicle.getSysId();
     cmd.target_component = vehicle.getCompId();
     cmd.command          = MAV_CMD_DO_GRIPPER;
-    cmd.param1           = (float) m_instance;
+    cmd.param1           = (float) bay.instance;
     cmd.param2           = (float) GRIPPER_ACTION_RELEASE;   // GRIPPER_ACTIONS: 0 release
 
     mavlink_message_t mavlink_message;
@@ -117,9 +158,12 @@ Json_de CGripperProvider::release (std::string& err)
     }
 
     const double t = get_time_usec() / 1000000.0;
-    CFCBFacade::getInstance().fireEvent("payload", "released", {{"t", t}});
-    std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "payload.release: FC gripper released"
-              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    CFCBFacade& facade = CFCBFacade::getInstance();
+    facade.fireEvent("payload", "released", {{"t", t}, {"bay", bay.key}});
+    facade.fireEvent("payload", bay.key + ".released",
+                     {{"t", t}, {"src", "invoke"}});
+    std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "payload.release: FC gripper '"
+              << bay.key << "' released" << _NORMAL_CONSOLE_TEXT_ << std::endl;
 
-    return {{"released", true}, {"t", t}};
+    return {{"released", true}, {"t", t}, {"bay", bay.key}};
 }
