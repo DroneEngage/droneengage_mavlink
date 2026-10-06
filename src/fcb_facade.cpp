@@ -1001,12 +1001,11 @@ void CFCBFacade::sendGeoFenceHit(const std::string&target_party_id, const std::s
 
 /**
  * @brief Fire DroneEngage Events.
- * This is message is forwarded to other modules, and to Communication Server as well 
- * because this is a unique ID. User-Planner should make sure that this is a unique ID 
- * or based on business scenario.
- * 
- * @param target_party_id 
- * @param event_sid 
+ * GF-02: Sync_EventFire is unit-local only - always sent intermodule;
+ * events cross units on the 1090 fleet bus, never to the comm server.
+ *
+ * @param target_party_id
+ * @param event_sid
  */
 void CFCBFacade::sendSyncFireEvent(const std::string&target_party_id, const std::string event_sid, const bool internal_only) const
 {
@@ -1014,9 +1013,9 @@ void CFCBFacade::sendSyncFireEvent(const std::string&target_party_id, const std:
     {
         {"d", event_sid}
     };
-                
-    m_module.sendJMSG (target_party_id, message, TYPE_AndruavMessage_Sync_EventFire, internal_only);
-   
+
+    m_module.sendJMSG (target_party_id, message, TYPE_AndruavMessage_Sync_EventFire, true);
+
 }
 
 void CFCBFacade::sendSyncFireEvent(const std::string&target_party_id, const std::string event_sid, const Json_de& json_event_message , const bool internal_only) const
@@ -1026,9 +1025,9 @@ void CFCBFacade::sendSyncFireEvent(const std::string&target_party_id, const std:
         {"d", event_sid},
         {"m", json_event_message}
     };
-                
-    m_module.sendJMSG (target_party_id, message, TYPE_AndruavMessage_Sync_EventFire, internal_only);
-   
+
+    m_module.sendJMSG (target_party_id, message, TYPE_AndruavMessage_Sync_EventFire, true);
+
 }
 
 /**
@@ -1073,9 +1072,9 @@ void CFCBFacade::sendSyncFireEvent(const std::string&target_party_id, const std:
     {
         message["sc"] = scope;
     }
-                
-    m_module.sendJMSG (target_party_id, message, TYPE_AndruavMessage_Sync_EventFire, internal_only);
-   
+
+    m_module.sendJMSG (target_party_id, message, TYPE_AndruavMessage_Sync_EventFire, true);
+
 }
 
 /**
