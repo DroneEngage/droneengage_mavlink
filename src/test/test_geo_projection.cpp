@@ -8,8 +8,11 @@
  */
 #include <cmath>
 #include <iostream>
+#include <vector>
 // shared pure projector (SU-04: moved into de_common)
 #include "../de_common/helpers/geo_projection.hpp"
+// shared 1078 box reader (B4-01)
+#include "../de_common/helpers/ai_box.hpp"
 
 using namespace de::geo;
 
@@ -317,6 +320,42 @@ bool test_k1_k2_distortion ()
     return true;
 }
 
+/**
+ * TASK-B4-01: a generic-shaped box (class_id/class_name/confidence +
+ * pixel keys) parses to the same u/v as the legacy box - the class keys
+ * must not move the projection - and resolves its own class name while
+ * a legacy box falls back to the selected class.
+ */
+bool test_classed_box_parse ()
+{
+    std::cout << "Testing: B4-01 classed box parses like the legacy box" << std::endl;
+
+    const Json_de legacy = Json_de::parse(
+        R"({"x":0.4,"y":0.5,"w":0.2,"h":0.1,"conf":0.8})");
+    const Json_de generic = Json_de::parse(
+        R"({"x":0.4,"y":0.5,"w":0.2,"h":0.1,"confidence":0.8,
+            "class_id":2,"class_name":"car","px":10,"py":20,"tm":123})");
+
+    de::ai::AiBox a, b;
+    ASSERT_TRUE(de::ai::aiBoxParse(legacy, a));
+    ASSERT_TRUE(de::ai::aiBoxParse(generic, b));
+
+    const double ua = geoBoxToCentered(a.x) + a.w / 2.0;
+    const double va = geoBoxToCentered(a.y) + a.h / 2.0;
+    const double ub = geoBoxToCentered(b.x) + b.w / 2.0;
+    const double vb = geoBoxToCentered(b.y) + b.h / 2.0;
+    ASSERT_NEAR(ua, ub, 1e-12);
+    ASSERT_NEAR(va, vb, 1e-12);
+    ASSERT_NEAR(b.confidence, 0.8, 1e-9);
+
+    const std::vector<std::string> names = {"person", "bicycle", "car"};
+    ASSERT_TRUE(de::ai::aiBoxClassName(b, names, "person") == "car");
+    ASSERT_TRUE(de::ai::aiBoxClassName(a, names, "person") == "person");
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
 int main ()
 {
     int failed = 0;
@@ -330,6 +369,7 @@ int main ()
     if (!test_rangefinder_overrides_altitude()) failed++;
     if (!test_pinhole_reference())              failed++;
     if (!test_k1_k2_distortion())               failed++;
+    if (!test_classed_box_parse())              failed++;
 
     if (failed == 0) {
         std::cout << "All geo-projection tests PASSED!" << std::endl;

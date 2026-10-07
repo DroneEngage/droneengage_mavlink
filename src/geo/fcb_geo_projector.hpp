@@ -101,7 +101,8 @@ namespace geo
             const GeoPoseSample* sampleAt (const uint64_t t_mono_us) const;
             void emitDetection (const double u, const double v,
                                 const double bw, const double bh,
-                                const double conf, const uint64_t t_frame_us,
+                                const double conf, const std::string& cls,
+                                const uint64_t t_frame_us,
                                 const bool has_tm);
             void setEnabled (const bool enabled);
             std::string selectedClassName () const;
