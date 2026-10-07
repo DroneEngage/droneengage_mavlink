@@ -46,6 +46,17 @@ public:
   /// ends DE-Pilot only if it is still in DEPILOT_OP_MISSION_GUIDED
   void endMissionGuided();
 
+  /**
+   * @brief TASK-P4B-11: a mission-plan copter hold takes GUIDED - DE-Pilot
+   *  becomes active with DEPILOT_OP_MISSION_HOLD. Refused (false + reason)
+   *  when DE-Pilot already runs an operator operation; the caller then
+   *  holds unowned (today's behaviour) and journals it. A mission guided
+   *  (op 4) -> hold transition switches the op in place.
+   */
+  bool beginMissionHold(std::string &reason);
+  /// ends DE-Pilot only if it is still in DEPILOT_OP_MISSION_HOLD
+  void endMissionHold();
+
 public:
   // Main Functions - These are the functions we call to trigger operations
   void do_ChangeAltitude(double target_altitude, bool enqueue = false);

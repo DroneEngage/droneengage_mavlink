@@ -546,6 +546,92 @@ inline bool navTotalWatchStep (NavTotalWatch& w, const int total,
     return false;
 }
 
+// =============================================================== P4B-11
+// the owned copter hold: GUIDED with a pinned target, owned by DE-Pilot
+// op 5 (DEPILOT_OP_MISSION_HOLD). The op ids are kept literal here -
+// this header stays free of defines.hpp (which pulls in mavlink.h)
+
+/// plan-owned DE-Pilot operations: 4 = mission guided behaviour,
+/// 5 = mission hold
+inline bool navDePilotPlanOwned (const int depilot_op)
+{
+    return (depilot_op == 4 /* DEPILOT_OP_MISSION_GUIDED */) ||
+           (depilot_op == 5 /* DEPILOT_OP_MISSION_HOLD */);
+}
+
+/**
+ * @brief 6541 "dp" flag: DE-Pilot flies the drone. A mission hold (op 5)
+ *  reads plain GUIDED to an old de_comm - dp stays false for it so
+ *  resume, GEN and allocation keep working; the new "do" field carries
+ *  the real op.
+ */
+inline bool navDpFlag (const bool depilot_active, const int depilot_op)
+{
+    return depilot_active &&
+           (depilot_op != 5 /* DEPILOT_OP_MISSION_HOLD */);
+}
+
+/**
+ * @brief why an active copter hold ends; nullptr = keep holding.
+ *  Precedence is mode > depilot > gcs:
+ *  - "mode":    the FC left GUIDED without the adapter commanding it
+ *               (pilot RC switch, GCS mode button, FC failsafe)
+ *  - "depilot": DE-Pilot is no longer in op 5 (operator op, or disabled)
+ *  - "gcs":     a GCS guided point or a joystick engage arrived (the
+ *               parser sets gcs_input before applying the command)
+ *  The adapter's own exits (goto/AUTO, upload_start phase 3, a guided
+ *  behaviour, mode rtl/land) report "cmd" directly - they never reach
+ *  this function.
+ */
+inline const char* navHoldEndReason (const bool in_guided,
+                                     const bool op_is_hold,
+                                     const bool gcs_input)
+{
+    if (!in_guided)  return "mode";
+    if (!op_is_hold) return "depilot";
+    if (gcs_input)   return "gcs";
+    return nullptr;
+}
+
+/**
+ * @brief the altitude a confirmed hold pins at: the altitude where the
+ *  hold was REQUESTED, not where the FC happens to be when GUIDED is
+ *  confirmed. (P4B-10 regression: an upload_start hold requested at
+ *  82 m while the copter still descended pinned 75 m on the old code.)
+ */
+inline double navHoldTargetAlt (const double req_alt_m,
+                                const double /*cur_alt_m*/)
+{
+    return req_alt_m;
+}
+
+/**
+ * @brief re-pin due? The first pin happens at confirm; one re-pin fires
+ *  when the vehicle has come to rest (ground speed < 0.5 m/s) or 3 s
+ *  after confirm, whichever comes first. Bounds the pull-back after an
+ *  AUTO cruise-in without depending on the FC's GUIDED-entry submode.
+ */
+inline bool navHoldRepinDue (const double speed_ms,
+                             const int64_t since_confirm_ms,
+                             const bool repinned)
+{
+    if (repinned) return false;
+    return (speed_ms < 0.5) || (since_confirm_ms >= 3000);
+}
+
+/**
+ * @brief does a hold takeover (why "mode"|"depilot"|"gcs") abort an
+ *  in-flight upload_start? Only phases 0-2: the operator/pilot owns the
+ *  vehicle, so the action fails WITHOUT its "fail" policy and phase 3
+ *  (AUTO engage) is never entered. "cmd" is the adapter's own exit and
+ *  never aborts.
+ */
+inline bool navUploadStartTakeover (const int phase, const std::string& why)
+{
+    if (phase < 0 || phase > 2) return false;
+    return (why == "mode") || (why == "depilot") || (why == "gcs");
+}
+
 }
 }
 }

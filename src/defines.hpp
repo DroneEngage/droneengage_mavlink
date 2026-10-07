@@ -116,6 +116,9 @@ typedef enum DRONEENGAGE_PILOT_OPERATION
     // a mission-plan guided behaviour (P2-09 orbit/goto) owns GUIDED; the
     // nav adapter drives the setpoints, DE-Pilot is the owner of record
     DEPILOT_OP_MISSION_GUIDED   = 4,
+    // P4B-11: a copter plan hold owns GUIDED-with-pinned-target; same
+    // ownership-only pattern as op 4
+    DEPILOT_OP_MISSION_HOLD     = 5,
     DEPILOT_OP_IDLE             = 999
     // Exclusive modes - only one active at a time
 } DRONEENGAGE_PILOT_OPERATION;

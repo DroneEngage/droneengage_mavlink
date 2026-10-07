@@ -8,6 +8,7 @@
 #include "../fcb_modes.hpp"
 #include "fcb_de_pilot_yaw_control.hpp"
 #include "fcb_de_pilot_mission_guided.hpp"
+#include "fcb_de_pilot_mission_hold.hpp"
 #include "../de_common/de_databus/de_facade_base.hpp"
 #include <iostream>
 #include <mavlink_sdk.h>
@@ -24,6 +25,7 @@ void CDEPilotManager::init() {
   CDEPilotTracking::getInstance().init();
   CDEPilotYawControl::getInstance().init();
   CDEPilotMissionGuided::getInstance().setActive(false);
+  CDEPilotMissionHold::getInstance().setActive(false);
 
   m_de_pilot_operation = DEPILOT_OP_DISABLED;
   m_allow_RCControl = true;
@@ -105,7 +107,14 @@ void CDEPilotManager::OnFlightModeChanged() {
 
 void CDEPilotManager::setActive(bool active) {
   if (getActive() == active) {
-    // nothing to do
+    // P4B-11: enabling while a plan operation (mission guided / mission
+    // hold) owns DE-Pilot is an operator takeover - switch to
+    // STABILIZATION instead of silently ignoring the request
+    if (active &&
+        (m_de_pilot_operation == DEPILOT_OP_MISSION_GUIDED ||
+         m_de_pilot_operation == DEPILOT_OP_MISSION_HOLD)) {
+      setOperation(DEPILOT_OP_STABILIZATION);
+    }
     return;
   }
 
@@ -171,6 +180,40 @@ bool CDEPilotManager::beginMissionGuided(std::string &reason) {
 
 void CDEPilotManager::endMissionGuided() {
   if (m_de_pilot_operation != DEPILOT_OP_MISSION_GUIDED) return;
+  setActive(false);
+}
+
+bool CDEPilotManager::beginMissionHold(std::string &reason) {
+  // allowed when DE-Pilot is off or already runs a plan operation; a
+  // mission guided (op 4) -> hold transition switches op in place.
+  // An operator operation keeps its ownership: the caller holds unowned.
+  if (m_de_pilot_enabled &&
+      m_de_pilot_operation != DEPILOT_OP_MISSION_GUIDED &&
+      m_de_pilot_operation != DEPILOT_OP_MISSION_HOLD) {
+    reason = "DE-Pilot is busy with operation " +
+             std::to_string(static_cast<int>(m_de_pilot_operation));
+    return false;
+  }
+  if (!isCompatibleMode()) {
+    reason = "flight mode not compatible with DE-Pilot";
+    return false;
+  }
+
+  if (m_de_pilot_operation != DEPILOT_OP_MISSION_HOLD) {
+    clearOperationQueue();
+    m_de_pilot_enabled = true;
+    m_allow_RCControl = false;   // RC override would fight the pinned target
+    setOperation(DEPILOT_OP_MISSION_HOLD);
+  }
+
+  std::cout << _SUCCESS_CONSOLE_TEXT_
+            << "DRONEENGAGE_PILOT: Enabled for a mission hold"
+            << _NORMAL_CONSOLE_TEXT_ << std::endl;
+  return true;
+}
+
+void CDEPilotManager::endMissionHold() {
+  if (m_de_pilot_operation != DEPILOT_OP_MISSION_HOLD) return;
   setActive(false);
 }
 
@@ -667,6 +710,7 @@ void CDEPilotManager::deactivateAllOperations() {
   CDEPilotChangeAltitude::getInstance().setActive(false);
   CDEPilotTracking::getInstance().setActive(false);
   CDEPilotMissionGuided::getInstance().setActive(false);
+  CDEPilotMissionHold::getInstance().setActive(false);
 }
 
 void CDEPilotManager::emitSubOperationEvent(const CDEPilotTaskBase& task) {
@@ -748,6 +792,8 @@ CDEPilotOperationBase *CDEPilotManager::getOperationInstance(
     return &CDEPilotTracking::getInstance();
   case DEPILOT_OP_MISSION_GUIDED:
     return &CDEPilotMissionGuided::getInstance();
+  case DEPILOT_OP_MISSION_HOLD:
+    return &CDEPilotMissionHold::getInstance();
   case DEPILOT_OP_IDLE:
     return &CDEPilotIdle::getInstance();;
   case DEPILOT_OP_DISABLED:

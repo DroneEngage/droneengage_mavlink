@@ -593,6 +593,125 @@ bool test_total_watch ()
 }
 
 
+// ---- P4B-11: the owned copter hold (DE-Pilot op 5) -------------------
+
+bool test_depilot_plan_owned_and_dp_flag ()
+{
+    std::cout << "Testing: navDePilotPlanOwned / navDpFlag (op 5)..." << std::endl;
+
+    // plan-owned: 4 guided behaviour, 5 mission hold
+    ASSERT_TRUE (navDePilotPlanOwned(4));
+    ASSERT_TRUE (navDePilotPlanOwned(5));
+    ASSERT_FALSE(navDePilotPlanOwned(0));   // disabled
+    ASSERT_FALSE(navDePilotPlanOwned(1));   // operator change altitude
+    ASSERT_FALSE(navDePilotPlanOwned(2));   // operator stabilization
+    ASSERT_FALSE(navDePilotPlanOwned(3));   // operator tracking
+    ASSERT_FALSE(navDePilotPlanOwned(999)); // idle
+
+    // dp excludes only op 5 - an old de_comm reads a hold as plain GUIDED
+    ASSERT_TRUE (navDpFlag(true, 1));
+    ASSERT_TRUE (navDpFlag(true, 4));
+    ASSERT_FALSE(navDpFlag(true, 5));
+    ASSERT_FALSE(navDpFlag(false, 4));      // inactive -> false regardless
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_hold_end_reason ()
+{
+    std::cout << "Testing: navHoldEndReason - mode > depilot > gcs..." << std::endl;
+
+    // holding, nothing happened: keep holding
+    ASSERT_TRUE(navHoldEndReason(true, true, false) == nullptr);
+
+    // a GCS redirect while still in GUIDED under op 5
+    const char* w = navHoldEndReason(true, true, true);
+    ASSERT_TRUE(w != nullptr && std::string(w) == "gcs");
+
+    // the operator took DE-Pilot to another op / disabled it
+    w = navHoldEndReason(true, false, false);
+    ASSERT_TRUE(w != nullptr && std::string(w) == "depilot");
+    // depilot wins over a gcs input seen on the same tick
+    w = navHoldEndReason(true, false, true);
+    ASSERT_TRUE(w != nullptr && std::string(w) == "depilot");
+
+    // the FC left GUIDED (pilot switch, GCS mode button, failsafe):
+    // mode wins over everything - never re-command after it
+    w = navHoldEndReason(false, true, true);
+    ASSERT_TRUE(w != nullptr && std::string(w) == "mode");
+    w = navHoldEndReason(false, false, false);
+    ASSERT_TRUE(w != nullptr && std::string(w) == "mode");
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_hold_target_alt ()
+{
+    std::cout << "Testing: navHoldTargetAlt - pin at the REQUESTED alt..." << std::endl;
+
+    // P4B-10 regression (82 -> 75 m): the hold was requested at 82 m but
+    // GUIDED confirmed only once the copter had sunk to 75 m. The pin
+    // must be 82 - today's enterHold pins relative_alt at call time
+    ASSERT_TRUE(std::fabs(navHoldTargetAlt(82.0, 75.0) - 82.0) < 1e-9);
+    // same altitude: no-op change
+    ASSERT_TRUE(std::fabs(navHoldTargetAlt(30.0, 30.0) - 30.0) < 1e-9);
+    // climbing into the confirm still pins the request
+    ASSERT_TRUE(std::fabs(navHoldTargetAlt(50.0, 55.0) - 50.0) < 1e-9);
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_hold_repin_due ()
+{
+    std::cout << "Testing: navHoldRepinDue - settled or 3 s..." << std::endl;
+
+    // vehicle still moving fast, young confirm: no re-pin
+    ASSERT_FALSE(navHoldRepinDue(5.0,  500, false));
+    // at rest: re-pin now (whatever the age)
+    ASSERT_TRUE (navHoldRepinDue(0.49, 500, false));
+    ASSERT_TRUE (navHoldRepinDue(0.0,    10, false));
+    // 3 s elapsed while still drifting: re-pin anyway
+    ASSERT_TRUE (navHoldRepinDue(5.0, 3000, false));
+    ASSERT_TRUE (navHoldRepinDue(5.0, 4000, false));
+    // only once: a second re-pin never fires
+    ASSERT_FALSE(navHoldRepinDue(0.0, 5000, true));
+    ASSERT_FALSE(navHoldRepinDue(5.0, 5000, true));
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_upload_start_takeover ()
+{
+    std::cout << "Testing: navUploadStartTakeover - phases 0-2 abort..." << std::endl;
+
+    // phases 0 (hold), 1 (writing), 2 (readback): a takeover aborts the
+    // action WITHOUT the fail policy and phase 3 is never entered
+    for (int phase = 0; phase <= 2; ++phase)
+    {
+        ASSERT_TRUE (navUploadStartTakeover(phase, "mode"));
+        ASSERT_TRUE (navUploadStartTakeover(phase, "depilot"));
+        ASSERT_TRUE (navUploadStartTakeover(phase, "gcs"));
+        ASSERT_FALSE(navUploadStartTakeover(phase, "cmd"));     // own exit
+        ASSERT_FALSE(navUploadStartTakeover(phase, "timeout")); // unrelated
+    }
+    // phase 3 (AUTO engage) and beyond: the action is past the hold -
+    // a hold end there is handled elsewhere
+    ASSERT_FALSE(navUploadStartTakeover(3, "gcs"));
+    ASSERT_FALSE(navUploadStartTakeover(-1, "gcs"));
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 int main()
 {
     int passed = 0;
@@ -616,6 +735,12 @@ int main()
     RUN_TEST(test_load_block_reason);
     RUN_TEST(test_preflight_reasons);
     RUN_TEST(test_total_watch);
+    // P4B-11: the owned copter hold
+    RUN_TEST(test_depilot_plan_owned_and_dp_flag);
+    RUN_TEST(test_hold_end_reason);
+    RUN_TEST(test_hold_target_alt);
+    RUN_TEST(test_hold_repin_due);
+    RUN_TEST(test_upload_start_takeover);
 
     std::cout << "\n" << passed << "/" << total << " tests passed" << std::endl;
     return (passed == total) ? 0 : 1;
