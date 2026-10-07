@@ -154,6 +154,11 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
     if (!validateField(cmd, "g", Json_de::value_t::number_float))
       return;
 
+    // P4B-11: a GCS guided point ends a mission hold first - the
+    // supervisor then pauses the run (operator authority wins)
+    if (!m_is_system)
+      mission::CNavAdapter::getInstance().onGcsTakeover();
+
     mavlinksdk::CVehicle &vehicle = mavlinksdk::CVehicle::getInstance();
 
     const double latitude = cmd["a"].get<double>();
@@ -539,6 +544,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       return;
 
     int rc_sub_action = cmd["b"].get<int>();
+
+    // P4B-11: a joystick engage (b != released) from a GCS ends a mission
+    // hold first - the supervisor then pauses the run
+    if ((!m_is_system) && (rc_sub_action != RC_SUB_ACTION_RELEASED))
+      mission::CNavAdapter::getInstance().onGcsTakeover();
+
     m_fcbMain.adjustRemoteJoystickByMode((RC_SUB_ACTION)rc_sub_action);
 
     // update status
@@ -645,6 +656,17 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
                 << "RemoteControl2: " << _ERROR_CONSOLE_BOLD_TEXT_
                 << "Permission Denied." << _NORMAL_CONSOLE_TEXT_ << std::endl;
       break;
+    }
+
+    // P4B-11: channel frames under a mission hold (op 5) are dropped - a
+    // joystick engage arrives via RemoteControlSettings and ends the
+    // hold there first, so by then the op is gone
+    {
+      de::fcb::depilot::CDEPilotManager &dp =
+          de::fcb::depilot::CDEPilotManager::getInstance();
+      if (dp.getActive() &&
+          dp.getCurrentOperation() == DEPILOT_OP_MISSION_HOLD)
+        break;
     }
 
     // value: [0,1000] IMPORTANT: SKIP_RC_CHANNEL (-999) means channel release

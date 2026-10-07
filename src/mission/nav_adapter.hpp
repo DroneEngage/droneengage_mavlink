@@ -79,6 +79,23 @@ struct NavGuidedState
     double      speed_ms = 5.0;
 };
 
+/**
+ * @brief P4B-11: the owned copter hold. A plan hold on a copter stays
+ *  GUIDED with a pinned target, owned by DE-Pilot op 5
+ *  (DEPILOT_OP_MISSION_HOLD) once the FC reports GUIDED. Like
+ *  NavGuidedState it lives outside m_active - the hold outlives the
+ *  action that entered it until a mode change, a takeover or the
+ *  adapter's own exit ends it.
+ */
+struct NavHoldState
+{
+    bool        requested = false;   // enterHold(GUIDED) seen, confirm pending
+    bool        active = false;      // op 5 engaged and the target pinned
+    double      req_alt_m = 0.0;     // relative_alt at REQUEST time
+    uint64_t    t_confirm_us = 0;    // GUIDED-confirm stamp (re-pin base)
+    bool        repinned = false;    // the one settle re-pin has fired
+};
+
 struct NavPendingAction
 {
     NavActionKind kind = NavActionKind::NONE;
@@ -174,6 +191,11 @@ class CNavAdapter
          */
         void onExternalMissionChange (const char* source);
 
+        /// P4B-11: a GCS GuidedPoint or joystick engage from a
+        ///  non-system sender with modes-control permission - ends an
+        ///  active mission hold (why:"gcs") before the command applies
+        void onGcsTakeover ();
+
     protected:
 
         void executeAction (const Json_de& cmd);
@@ -223,9 +245,17 @@ class CNavAdapter
         void startSegmentUpload (const Json_de& items);
         /// shared hold mode for this vehicle type (copter/plane: LOITER)
         int navHoldMode () const;
-        /// enter the hold mode; already in GUIDED -> a target at the
-        /// current position (a GUIDED->GUIDED mode set keeps the old one)
+        /// enter the hold mode; a copter GUIDED hold is requested on
+        ///  m_hold and confirmed (op 5 + pin) once the FC reports GUIDED
         bool enterHold (const int hold_mode);
+        /// P4B-11: GUIDED confirmed - engage op 5 and pin at req_alt_m
+        void confirmHold ();
+        /// P4B-11: pin the hold target: current position at req_alt_m
+        void pinHoldTarget (const double alt_m);
+        /// P4B-11: end the hold - release op 5 (except "depilot") and
+        ///  report {e:"hold", ended, why}; a takeover aborts an in-flight
+        ///  upload_start without its fail policy
+        void endHold (const char* why);
         /// send an andruav mode (VEHICLE_MODE_*) to the FC
         bool sendVehicleMode (const int andruav_mode);
         NavItemNorm navNormFromMavlink (const mavlink_mission_item_int_t& item) const;
@@ -242,12 +272,14 @@ class CNavAdapter
         bool                 m_busy = false;   // a waypoint transfer is ours
 
         NavGuidedState       m_guided;         // P2-09 persistent behaviour
+        NavHoldState         m_hold;           // P4B-11 owned copter hold
 
         // last mode tuple sent on the status stream (diff detection)
         int  m_last_mode   = -1;
         int  m_last_armed  = -1;
         int  m_last_flying = -1;
         int  m_last_dp     = -1;   // DE-Pilot active, reported as "dp"
+        int  m_last_do     = -1;   // P4B-11: DE-Pilot op, reported as "do"
         // external mission-change watch (MISSION_CURRENT.total baseline)
         NavTotalWatch m_total_watch;           // MISSION_CURRENT.total baseline
         bool     m_refresh_wanted = false;     // read the FC mission for the GCS map

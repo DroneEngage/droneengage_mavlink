@@ -114,6 +114,9 @@ void CNavAdapter::setV2Active (const bool active)
     PLOG(plog::info) << "NAV_ADAPTER: v2 " << (active ? "active" : "inactive");
     if (active == false)
     {
+        // P4B-11: an owned hold dies with the package - release op 5 and
+        // report it (the FC keeps flying GUIDED at its pinned target)
+        endHold("cmd");
         m_v2_count = 0;
         // drop in-flight adapter state; the FC keeps its mission untouched
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -121,6 +124,7 @@ void CNavAdapter::setV2Active (const bool active)
         m_queue.clear();
         m_busy = false;
         m_guided = NavGuidedState();   // P2-09: behaviour dies with v2
+        m_hold   = NavHoldState();     // P4B-11: the hold dies with v2
     }
 }
 
@@ -273,10 +277,15 @@ void CNavAdapter::doLoad (const Json_de& cmd)
         std::lock_guard<std::mutex> lock(m_mutex);
         guided_behaviour_active = m_guided.active;
     }
+    // P4B-11: a mission hold (op 5) is plain GUIDED as far as loading
+    // goes - only an operator operation blocks the load
+    de::fcb::depilot::CDEPilotManager& dp_load =
+        de::fcb::depilot::CDEPilotManager::getInstance();
     const std::string block = navLoadBlockReason(
         vi.flying_mode == VEHICLE_MODE_AUTO,
         guided_behaviour_active,
-        de::fcb::depilot::CDEPilotManager::getInstance().getActive());
+        dp_load.getActive() &&
+            dp_load.getCurrentOperation() != DEPILOT_OP_MISSION_HOLD);
     if (!block.empty())
     {
         rejectAction(id, block);
@@ -389,6 +398,9 @@ void CNavAdapter::doGoto (const Json_de& cmd)
         m_active.deadline_us = now + 3000000ULL;
         m_active.goto_resend_at = now + 1500000ULL;
     }
+
+    // P4B-11: a goto is the adapter's own exit from a parked hold
+    endHold("cmd");
 
     if (to_auto && (vi.flying_mode != VEHICLE_MODE_AUTO))
     {
@@ -544,6 +556,8 @@ void CNavAdapter::applyUploadStartFail ()
         hold_mode = m_active.expect_mode;
     }
 
+    // P4B-11: "rtl" leaves the hold; "hold" keeps it parked
+    if (fail_rtl) endHold("cmd");
     sendVehicleMode(fail_rtl ? VEHICLE_MODE_RTL : hold_mode);
     // return the waypoint manager to IDLE so a stale transfer cannot eat
     // the next action's replies
@@ -627,12 +641,15 @@ void CNavAdapter::doGuided (const Json_de& cmd)
         return;
     }
     // DE-Pilot is the owner of any DE-driven GUIDED flight: a plan behaviour
-    // runs as DEPILOT_OP_MISSION_GUIDED, never next to an operator operation
+    // runs as DEPILOT_OP_MISSION_GUIDED, never next to an operator
+    // operation. P4B-11: a mission hold (op 5) is accepted too - the
+    // behaviour ends it and re-owns GUIDED
     {
         de::fcb::depilot::CDEPilotManager& dp =
             de::fcb::depilot::CDEPilotManager::getInstance();
         if (dp.getActive() &&
-            dp.getCurrentOperation() != DEPILOT_OP_MISSION_GUIDED)
+            !navDePilotPlanOwned(
+                static_cast<int>(dp.getCurrentOperation())))
         {
             rejectAction(id, "DE-Pilot is running an operator operation - disable it first");
             return;
@@ -696,9 +713,11 @@ void CNavAdapter::doGuided (const Json_de& cmd)
 void CNavAdapter::startGuidedBehaviour ()
 {
     // DE-Pilot takes ownership first (DEPILOT_OP_MISSION_GUIDED): the GCS,
-    // the load guard and RC override all see "DE flies the drone"
+    // the load guard and RC override all see "DE flies the drone".
+    // P4B-11: a mission hold (op 5) ends first - the behaviour re-owns
     {
         std::string reason;
+        endHold("cmd");
         if (!de::fcb::depilot::CDEPilotManager::getInstance()
                  .beginMissionGuided(reason))
         {
@@ -817,8 +836,13 @@ void CNavAdapter::endGuided (const char* why)
     }
 
     // release DE-Pilot ownership - except when DE-Pilot itself was switched
-    // to another operation / disabled (why:"depilot"): the new owner stays
-    if (strcmp(why, "depilot") != 0)
+    // to another operation / disabled (why:"depilot"): the new owner stays.
+    // P4B-11: a copter on_end "hold" switches op 4 -> 5 in place instead
+    // (beginMissionHold) - no disable in between
+    const bool hand_to_hold =
+        (strcmp(why, "mode") != 0) && (strcmp(why, "depilot") != 0) &&
+        g.on_end_hold && (navHoldMode() == VEHICLE_MODE_GUIDED);
+    if (strcmp(why, "depilot") != 0 && !hand_to_hold)
         de::fcb::depilot::CDEPilotManager::getInstance().endMissionGuided();
 
     // "mode" (pilot) and "depilot" (operator DE-Pilot change) hand control
@@ -845,7 +869,7 @@ void CNavAdapter::endGuided (const char* why)
         }
         else if (g.on_end_hold)
         {
-            enterHold(navHoldMode());
+            enterHold(navHoldMode());   // P4B-11: copter -> owned op-5 hold
         }
         else
         {
@@ -944,6 +968,7 @@ void CNavAdapter::doMode (const Json_de& cmd)
     }
 
     const bool is_hold = (m != "rtl" && m != "land");
+    if (!is_hold) endHold("cmd");      // P4B-11: rtl/land leaves the hold
     if (vi.flying_mode == target)
     {
         if (is_hold) enterHold(target);     // GUIDED: pin the target here
@@ -987,7 +1012,7 @@ void CNavAdapter::doPreflight (const Json_de& cmd)
                       ? (int) cmd["min_bat"].get<double>() : 60;
     in.home_set     = (home.latitude != 0 && home.longitude != 0);
     in.depilot_operator = dp.getActive() &&
-        (dp.getCurrentOperation() != DEPILOT_OP_MISSION_GUIDED);
+        !navDePilotPlanOwned(static_cast<int>(dp.getCurrentOperation()));
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         in.guided_behaviour = m_guided.active;
@@ -1048,7 +1073,10 @@ void CNavAdapter::doArm (const Json_de& cmd)
     {
         de::fcb::depilot::CDEPilotManager& dp =
             de::fcb::depilot::CDEPilotManager::getInstance();
-        if (dp.getActive())
+        // P4B-11: a mission hold (op 5) never gates arm - a flying hold
+        // cannot reach arm anyway; op 4 keeps its own reason text
+        if (dp.getActive() &&
+            dp.getCurrentOperation() != DEPILOT_OP_MISSION_HOLD)
         {
             rejectAction(id,
                 dp.getCurrentOperation() == DEPILOT_OP_MISSION_GUIDED
@@ -1125,20 +1153,159 @@ bool CNavAdapter::enterHold (const int hold_mode)
 {
     const ANDRUAV_VEHICLE_INFO& vi =
         CFCBMain::getInstance().getAndruavVehicleInfo();
-    if (hold_mode == VEHICLE_MODE_GUIDED &&
-        vi.flying_mode == VEHICLE_MODE_GUIDED)
+    if (hold_mode == VEHICLE_MODE_GUIDED)
     {
-        // already in GUIDED: a GUIDED->GUIDED mode set is a no-op on the
-        // FC and the old target (a guided behaviour's) would still be
-        // flown - pin the target to where the vehicle is now
-        const mavlink_global_position_int_t& pos =
-            mavlinksdk::CVehicle::getInstance().getMsgGlobalPositionInt();
-        mavlinksdk::CMavlinkCommand::getInstance().gotoGuidedPoint(
-            (double) pos.lat / 1e7, (double) pos.lon / 1e7,
-            (double) pos.relative_alt / 1000.0);
+        // P4B-11: an owned copter hold. Record the request altitude NOW;
+        // the pin lands at it once GUIDED is confirmed (confirmHold).
+        // A re-request while already holding keeps the earlier req_alt_m.
+        bool hold_active;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (!m_hold.requested && !m_hold.active)
+            {
+                m_hold.req_alt_m =
+                    (double) mavlinksdk::CVehicle::getInstance()
+                        .getMsgGlobalPositionInt().relative_alt / 1000.0;
+            }
+            if (!m_hold.active)
+                m_hold.requested = true;
+            hold_active = m_hold.active;
+        }
+
+        if (hold_active || vi.flying_mode == VEHICLE_MODE_GUIDED)
+        {
+            // already holding: re-pin at the request altitude. Already in
+            // GUIDED but not yet owned: confirm now - a GUIDED->GUIDED
+            // mode set is a no-op on the FC
+            if (hold_active)
+            {
+                double alt;
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    alt = m_hold.req_alt_m;
+                }
+                pinHoldTarget(alt);
+            }
+            else
+            {
+                confirmHold();
+            }
+            return true;
+        }
+        if (!sendVehicleMode(hold_mode))
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_hold = NavHoldState();
+            return false;
+        }
         return true;
     }
     return sendVehicleMode(hold_mode);
+}
+
+/**
+ * @brief P4B-11: the FC is in GUIDED with a hold request pending - engage
+ *  DE-Pilot op 5 (ownership), pin the target at the request altitude on
+ *  the current position, and report {e:"hold", state:"active"}. On a
+ *  beginMissionHold refusal the hold stands but stays unowned (today's
+ *  behaviour) and is journaled as "refused".
+ */
+void CNavAdapter::confirmHold ()
+{
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_hold.requested || m_hold.active) return;
+        m_hold.requested = false;   // claim the confirm (tick vs parser)
+    }
+
+    std::string reason;
+    if (!de::fcb::depilot::CDEPilotManager::getInstance()
+             .beginMissionHold(reason))
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_hold = NavHoldState();
+        }
+        sendStatusField({{"e", "hold"}, {"state", "refused"},
+                         {"note", reason}});
+        return;
+    }
+
+    double alt;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_hold.active    = true;
+        m_hold.requested = false;
+        m_hold.repinned  = false;
+        m_hold.t_confirm_us = get_time_usec_monotonic();
+        const mavlink_global_position_int_t& pos =
+            mavlinksdk::CVehicle::getInstance().getMsgGlobalPositionInt();
+        alt = navHoldTargetAlt(m_hold.req_alt_m,
+                               (double) pos.relative_alt / 1000.0);
+    }
+
+    pinHoldTarget(alt);
+    sendStatusField({{"e", "hold"}, {"state", "active"}, {"alt", alt}});
+}
+
+
+/// P4B-11: pin the hold target - current position at the given altitude
+void CNavAdapter::pinHoldTarget (const double alt_m)
+{
+    const mavlink_global_position_int_t& pos =
+        mavlinksdk::CVehicle::getInstance().getMsgGlobalPositionInt();
+    const double lat = (double) pos.lat / 1e7;
+    const double lng = (double) pos.lon / 1e7;
+    mavlinksdk::CMavlinkCommand::getInstance().gotoGuidedPoint(lat, lng, alt_m);
+    mavlinksdk::CVehicle::getInstance().setGuidedPoint(lat, lng, alt_m * 1000.0);
+}
+
+
+/**
+ * @brief P4B-11: end the copter hold. why "mode"/"depilot"/"gcs" are
+ *  takeovers (no FC action from us); "cmd" is the adapter's own exit
+ *  (goto/AUTO, upload_start phase 3, a guided behaviour, mode rtl/land).
+ *  A takeover during upload_start phases 0-2 aborts the action WITHOUT
+ *  the fail policy - the operator or pilot owns the vehicle now.
+ */
+void CNavAdapter::endHold (const char* why)
+{
+    bool was_active;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_hold.requested && !m_hold.active) return;
+        was_active = m_hold.active;
+        m_hold = NavHoldState();
+    }
+
+    // release DE-Pilot - except on "depilot": the operator's new owner
+    // stays (endMissionHold is a no-op then anyway)
+    if (was_active && strcmp(why, "depilot") != 0)
+        de::fcb::depilot::CDEPilotManager::getInstance().endMissionHold();
+    if (was_active)
+        sendStatusField({{"e", "hold"}, {"state", "ended"}, {"why", why}});
+
+    bool abort_upstart = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        abort_upstart = was_active &&
+            (m_active.kind == NavActionKind::UPLOAD_START) &&
+            navUploadStartTakeover(m_active.phase, std::string(why));
+    }
+    if (abort_upstart)
+        finishAction(false, std::string("hold taken over (") + why + ")");
+}
+
+
+/// P4B-11: a GCS redirect / joystick engage ends an active hold first
+void CNavAdapter::onGcsTakeover ()
+{
+    bool active;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        active = m_hold.active;
+    }
+    if (active) endHold("gcs");
 }
 
 bool CNavAdapter::sendVehicleMode (const int andruav_mode)
@@ -1333,6 +1500,7 @@ bool CNavAdapter::onWayPointsLoadingCompleted ()
 
     const ANDRUAV_VEHICLE_INFO& vi =
         CFCBMain::getInstance().getAndruavVehicleInfo();
+    endHold("cmd");   // P4B-11: phase 3 AUTO engage ends the hold
     if (vi.flying_mode != VEHICLE_MODE_AUTO)
         sendVehicleMode(VEHICLE_MODE_AUTO);
     mavlinksdk::CMavlinkCommand::getInstance().setCurrentMission(start_seq);
@@ -1472,14 +1640,21 @@ void CNavAdapter::sendModeStatus ()
     m_last_armed  = vi.is_armed ? 1 : 0;
     m_last_flying = vi.is_flying ? 1 : 0;
     // "dp": DE-Pilot is flying the drone (higher-level owner above the AP
-    // mode) - the supervisor refuses resume while it is set
-    const bool dp = de::fcb::depilot::CDEPilotManager::getInstance().getActive();
+    // mode) - the supervisor refuses resume while it is set. P4B-11: a
+    // mission hold (op 5) keeps dp false so an old de_comm reads it as
+    // plain GUIDED; the new "do" field carries the real op
+    de::fcb::depilot::CDEPilotManager& dp_mgr =
+        de::fcb::depilot::CDEPilotManager::getInstance();
+    const int dop = (int) dp_mgr.getCurrentOperation();
+    const bool dp = navDpFlag(dp_mgr.getActive(), dop);
     m_last_dp     = dp ? 1 : 0;
+    m_last_do     = dop;
     sendStatusField({{"e", "mode"},
                      {"mode", vi.flying_mode},
                      {"armed", vi.is_armed},
                      {"flying", vi.is_flying},
-                     {"dp", dp}});
+                     {"dp", dp},
+                     {"do", dop}});
 }
 
 // ---------------------------------------------------------------- tick
@@ -1493,10 +1668,12 @@ void CNavAdapter::onTick ()
         CFCBMain::getInstance().getAndruavVehicleInfo();
     const int armed = vi.is_armed ? 1 : 0;
     const int flying = vi.is_flying ? 1 : 0;
-    const int dp =
-        de::fcb::depilot::CDEPilotManager::getInstance().getActive() ? 1 : 0;
+    de::fcb::depilot::CDEPilotManager& dp_mgr =
+        de::fcb::depilot::CDEPilotManager::getInstance();
+    const int dop = (int) dp_mgr.getCurrentOperation();
+    const int dp = navDpFlag(dp_mgr.getActive(), dop) ? 1 : 0;
     if (vi.flying_mode != m_last_mode || armed != m_last_armed ||
-        flying != m_last_flying || dp != m_last_dp)
+        flying != m_last_flying || dp != m_last_dp || dop != m_last_do)
     {
         sendModeStatus();
     }
@@ -1630,6 +1807,60 @@ void CNavAdapter::onTick ()
         }
         if (guided_why != nullptr) endGuided(guided_why);
         else if (stream_now)       streamOrbitTarget();
+    }
+
+    // ---- P4B-11: the owned copter hold - confirm on GUIDED, re-pin once
+    //      when settled (or after 3 s), end on a takeover. A "gcs" end is
+    //      raised synchronously by onGcsTakeover from the parser; only
+    //      "mode" and "depilot" are detected here. Runs before the action
+    //      block so a HOLD/UPLOAD_START completes AFTER the hold is owned
+    {
+        bool hold_confirm = false;
+        bool hold_repin = false;
+        const char* hold_why = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_hold.requested && !m_hold.active &&
+                vi.flying_mode == VEHICLE_MODE_GUIDED)
+            {
+                hold_confirm = true;
+            }
+            else if (m_hold.active)
+            {
+                hold_why = navHoldEndReason(
+                    vi.flying_mode == VEHICLE_MODE_GUIDED,
+                    dp_mgr.getCurrentOperation() == DEPILOT_OP_MISSION_HOLD,
+                    false);
+                if (hold_why == nullptr)
+                {
+                    const mavlink_global_position_int_t& pos =
+                        mavlinksdk::CVehicle::getInstance()
+                            .getMsgGlobalPositionInt();
+                    const double speed_ms =
+                        std::sqrt((double) pos.vx * pos.vx +
+                                  (double) pos.vy * pos.vy) / 100.0;
+                    const int64_t since_confirm_ms =
+                        (int64_t) ((now - m_hold.t_confirm_us) / 1000ULL);
+                    if (navHoldRepinDue(speed_ms, since_confirm_ms,
+                                        m_hold.repinned))
+                    {
+                        m_hold.repinned = true;
+                        hold_repin = true;
+                    }
+                }
+            }
+        }
+        if (hold_confirm) confirmHold();
+        if (hold_repin)
+        {
+            double alt;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                alt = m_hold.req_alt_m;
+            }
+            pinHoldTarget(alt);
+        }
+        if (hold_why != nullptr) endHold(hold_why);
     }
 
     bool timed_out = false;
