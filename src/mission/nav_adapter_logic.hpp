@@ -59,6 +59,19 @@ constexpr double  NAV_ALT_TOLERANCE     = 0.01;
 // mantissa on a ~3.5e8 value); 64 covers two round trips with margin
 constexpr int64_t NAV_XY_TOLERANCE_E7   = 64;
 
+enum class NavActionKind
+{
+    NONE,
+    LOAD,
+    CHECK,
+    GOTO,
+    HOLD,
+    UPLOAD_START,                      // P2-08: hold -> upload -> start
+    GUIDED,                            // P2-09: waiting GUIDED mode confirm
+    MODE,                              // P2-10: explicit mode change
+    ARM                                // P4B-09: non-forced arm confirm
+};
+
 /**
  * @brief frame compare: AP_Mission normalizes MAV_FRAME_MISSION (2) to
  *  MAV_FRAME_GLOBAL (0) when storing an item whose location is unused
@@ -630,6 +643,33 @@ inline bool navUploadStartTakeover (const int phase, const std::string& why)
 {
     if (phase < 0 || phase > 2) return false;
     return (why == "mode") || (why == "depilot") || (why == "gcs");
+}
+
+/**
+ * @brief does the action kind+phase hold an FC mission-transfer window
+ *  open, or sit immediately before one? While busy a guided
+ *  MISSION_ITEM_INT must not be sent: the FC answers it with a
+ *  MISSION_ACK addressed to DE that the waypoint manager cannot tell
+ *  from the transfer's own ACK - it ends the upload early and the real
+ *  transfer starves (BUG-P4B11, 2026-10-08 acceptance finding).
+ *  LOAD/CHECK hold a window in every phase (0 write + 1 read-back).
+ *  UPLOAD_START counts from phase 0: the segment write follows the hold
+ *  confirm immediately, so a pin sent in the hold-wait can still land
+ *  its ACK inside the write window. Phase 3 (AUTO engage) is free.
+ */
+inline bool navMissionTransferBusy (const NavActionKind kind,
+                                    const int phase)
+{
+    switch (kind)
+    {
+        case NavActionKind::LOAD:
+        case NavActionKind::CHECK:
+            return true;
+        case NavActionKind::UPLOAD_START:
+            return phase <= 2;
+        default:
+            return false;
+    }
 }
 
 }

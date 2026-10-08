@@ -712,6 +712,37 @@ bool test_upload_start_takeover ()
 }
 
 
+bool test_mission_transfer_busy ()
+{
+    std::cout << "Testing: navMissionTransferBusy - transfer windows..." << std::endl;
+
+    // BUG-P4B11: a guided MISSION_ITEM_INT sent while a window is open
+    // gets a MISSION_ACK the waypoint manager mistakes for the
+    // transfer's own ACK - the upload starves
+    ASSERT_TRUE (navMissionTransferBusy(NavActionKind::LOAD,  0));
+    ASSERT_TRUE (navMissionTransferBusy(NavActionKind::LOAD,  1));
+    ASSERT_TRUE (navMissionTransferBusy(NavActionKind::CHECK, 0));
+    ASSERT_TRUE (navMissionTransferBusy(NavActionKind::CHECK, 1));
+    // UPLOAD_START: the hold wait (0) precedes the write immediately, so
+    // a pin sent there can still land its ACK inside the write window
+    ASSERT_TRUE (navMissionTransferBusy(NavActionKind::UPLOAD_START, 0));
+    ASSERT_TRUE (navMissionTransferBusy(NavActionKind::UPLOAD_START, 1));
+    ASSERT_TRUE (navMissionTransferBusy(NavActionKind::UPLOAD_START, 2));
+    // phase 3 (AUTO engage): the transfer is over - pins are free again
+    ASSERT_FALSE(navMissionTransferBusy(NavActionKind::UPLOAD_START, 3));
+    // no transfer carried by these actions
+    ASSERT_FALSE(navMissionTransferBusy(NavActionKind::HOLD,   0));
+    ASSERT_FALSE(navMissionTransferBusy(NavActionKind::GOTO,   0));
+    ASSERT_FALSE(navMissionTransferBusy(NavActionKind::GUIDED, 0));
+    ASSERT_FALSE(navMissionTransferBusy(NavActionKind::MODE,   0));
+    ASSERT_FALSE(navMissionTransferBusy(NavActionKind::ARM,    0));
+    ASSERT_FALSE(navMissionTransferBusy(NavActionKind::NONE,   0));
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 int main()
 {
     int passed = 0;
@@ -741,6 +772,8 @@ int main()
     RUN_TEST(test_hold_target_alt);
     RUN_TEST(test_hold_repin_due);
     RUN_TEST(test_upload_start_takeover);
+    // BUG-P4B11: hold pins are deferred while a mission transfer is open
+    RUN_TEST(test_mission_transfer_busy);
 
     std::cout << "\n" << passed << "/" << total << " tests passed" << std::endl;
     return (passed == total) ? 0 : 1;

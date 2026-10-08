@@ -37,19 +37,6 @@ namespace mission
 {
 
 
-enum class NavActionKind
-{
-    NONE,
-    LOAD,
-    CHECK,
-    GOTO,
-    HOLD,
-    UPLOAD_START,                      // P2-08: hold -> upload -> start
-    GUIDED,                            // P2-09: waiting GUIDED mode confirm
-    MODE,                              // P2-10: explicit mode change
-    ARM                                // P4B-09: non-forced arm confirm
-};
-
 /**
  * @brief P2-09: the lease-guarded guided behaviour. Unlike a NavAction it
  *  is persistent (seconds to minutes), so it lives outside m_active -
@@ -94,6 +81,10 @@ struct NavHoldState
     double      req_alt_m = 0.0;     // relative_alt at REQUEST time
     uint64_t    t_confirm_us = 0;    // GUIDED-confirm stamp (re-pin base)
     bool        repinned = false;    // the one settle re-pin has fired
+    bool        pin_pending = false; // pin deferred while a mission
+                                     // transfer window was open
+                                     // (BUG-P4B11) - the tick resends
+                                     // it once the manager is IDLE
 };
 
 struct NavPendingAction

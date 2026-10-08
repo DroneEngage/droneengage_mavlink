@@ -804,6 +804,13 @@ void CNavAdapter::streamOrbitTarget ()
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (!m_guided.active || m_guided.kind != "orbit") return;
+        // BUG-P4B11: a streamed orbit target is a guided MISSION_ITEM_INT
+        // too - skip while a mission transfer window is open (its ACK
+        // would be consumed as the transfer's); the next tick resumes
+        if (navMissionTransferBusy(m_active.kind, m_active.phase) ||
+            mavlinksdk::CMavlinkWayPointManager::getInstance().getState()
+                != WAYPOINT_STATE_IDLE)
+            return;
         g = m_guided;
     }
     const mavlink_global_position_int_t& pos =
@@ -1249,9 +1256,25 @@ void CNavAdapter::confirmHold ()
 }
 
 
-/// P4B-11: pin the hold target - current position at the given altitude
+/// P4B-11: pin the hold target - current position at the given altitude.
+/// BUG-P4B11: while an FC mission transfer window is open (or imminent,
+/// e.g. UPLOAD_START's hold wait) the pin is deferred - the FC answers a
+/// guided MISSION_ITEM_INT with a MISSION_ACK the waypoint manager cannot
+/// tell from the transfer's own ACK, so it would end the upload early and
+/// starve it. The tick resends while m_hold.pin_pending is set.
 void CNavAdapter::pinHoldTarget (const double alt_m)
 {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (navMissionTransferBusy(m_active.kind, m_active.phase) ||
+            mavlinksdk::CMavlinkWayPointManager::getInstance().getState()
+                != WAYPOINT_STATE_IDLE)
+        {
+            m_hold.pin_pending = true;
+            return;
+        }
+        m_hold.pin_pending = false;
+    }
     const mavlink_global_position_int_t& pos =
         mavlinksdk::CVehicle::getInstance().getMsgGlobalPositionInt();
     const double lat = (double) pos.lat / 1e7;
@@ -1833,19 +1856,29 @@ void CNavAdapter::onTick ()
                     false);
                 if (hold_why == nullptr)
                 {
-                    const mavlink_global_position_int_t& pos =
-                        mavlinksdk::CVehicle::getInstance()
-                            .getMsgGlobalPositionInt();
-                    const double speed_ms =
-                        std::sqrt((double) pos.vx * pos.vx +
-                                  (double) pos.vy * pos.vy) / 100.0;
-                    const int64_t since_confirm_ms =
-                        (int64_t) ((now - m_hold.t_confirm_us) / 1000ULL);
-                    if (navHoldRepinDue(speed_ms, since_confirm_ms,
-                                        m_hold.repinned))
+                    if (m_hold.pin_pending)
                     {
-                        m_hold.repinned = true;
+                        // BUG-P4B11: a pin deferred while a mission
+                        // transfer window was open - retry every tick;
+                        // pinHoldTarget re-defers if still busy
                         hold_repin = true;
+                    }
+                    else
+                    {
+                        const mavlink_global_position_int_t& pos =
+                            mavlinksdk::CVehicle::getInstance()
+                                .getMsgGlobalPositionInt();
+                        const double speed_ms =
+                            std::sqrt((double) pos.vx * pos.vx +
+                                      (double) pos.vy * pos.vy) / 100.0;
+                        const int64_t since_confirm_ms =
+                            (int64_t) ((now - m_hold.t_confirm_us) / 1000ULL);
+                        if (navHoldRepinDue(speed_ms, since_confirm_ms,
+                                            m_hold.repinned))
+                        {
+                            m_hold.repinned = true;
+                            hold_repin = true;
+                        }
                     }
                 }
             }
