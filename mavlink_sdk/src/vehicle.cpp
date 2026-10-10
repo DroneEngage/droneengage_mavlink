@@ -12,6 +12,7 @@
 #include "vehicle.h"
 #include "mavlink_command.h"
 #include "mavlink_waypoint_manager.h"
+#include "mavlink_ftp_manager.h"
 #include "mavlink_parameter_manager.h"
 
 
@@ -894,9 +895,15 @@ bool mavlinksdk::CVehicle::parseMessage (const mavlink_message_t& mavlink_messag
 		{
 			mavlink_terrain_report_t terrain_report;
 			mavlink_msg_terrain_report_decode (&mavlink_message, &terrain_report);
-		
+
 		    handle_terrain_data_report (terrain_report);
         }
+		break;
+
+		case MAVLINK_MSG_ID_FILE_TRANSFER_PROTOCOL:
+		{
+			mavlinksdk::CMavlinkFTPManager::getInstance().handleFTPMessage (mavlink_message);
+		}
 		break;
 
 		// MISSION PART END ======================================================================================

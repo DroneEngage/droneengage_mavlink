@@ -1,9 +1,9 @@
 #include <iostream>
 #include <cstring>
-#include <sstream>
+#include <algorithm>
 
 #include "./helpers/colors.h"
-#include "mavlink_command.h"
+#include "./helpers/utils.h"
 #include "mavlink_sdk.h"
 #include "vehicle.h"
 #include "mavlink_ftp_manager.h"
@@ -11,503 +11,400 @@
 namespace mavlinksdk
 {
 
-CMavlinkFTPManager::CMavlinkFTPManager() 
-    : m_seq_number(FTP_SEQ_NUMBER_START), m_session_count(1), m_last_error(FTP_ERROR::None)
+CMavlinkFTPManager::CMavlinkFTPManager ()
+    : m_state (FTPState::IDLE), m_seq_number (FTP_SEQ_NUMBER_START)
 {
 }
 
-CMavlinkFTPManager::~CMavlinkFTPManager()
+CMavlinkFTPManager::~CMavlinkFTPManager ()
 {
-    // Clean up any pending operations
-    m_pending_operations.clear();
 }
 
-uint16_t CMavlinkFTPManager::getNextSeqNumber()
+void CMavlinkFTPManager::sendRequest (MAV_FTP_OPCODE opcode, uint16_t seq, uint8_t session,
+                                      uint32_t offset, uint8_t size, const uint8_t *data)
 {
-    return m_seq_number++;
-}
+    mavlinksdk::CVehicle &vehicle = mavlinksdk::CVehicle::getInstance ();
 
-uint8_t CMavlinkFTPManager::getNextSession()
-{
-    return m_session_count++;
-}
-
-bool CMavlinkFTPManager::sendFTPCommand(const T_PENDING_FTP& ftp_op)
-{
     mavlink_file_transfer_protocol_t mav_ftp;
-    mavlinksdk::CVehicle &vehicle = mavlinksdk::CVehicle::getInstance();
-    
-    mav_ftp.target_system = vehicle.getSysId();
-    mav_ftp.target_component = vehicle.getCompId();
+    memset (&mav_ftp, 0, sizeof (mav_ftp));
     mav_ftp.target_network = 0;
+    mav_ftp.target_system = vehicle.getSysId ();
+    mav_ftp.target_component = vehicle.getCompId ();
 
-    // Build FTP payload
-    uint8_t payload[FTP_PAYLOAD_SIZE] = {0};
-    
-    // FTP Header: seq_number (2 bytes), session (1 byte), opcode (1 byte), size (1 byte), offset (4 bytes), data (239 bytes)
-    payload[0] = ftp_op.seq_number & 0xFF;
-    payload[1] = (ftp_op.seq_number >> 8) & 0xFF;
-    payload[2] = ftp_op.session;
-    payload[3] = static_cast<uint8_t>(ftp_op.opcode);
-    payload[4] = ftp_op.size;
-    
-    // Offset (4 bytes, little endian)
-    payload[5] = ftp_op.offset & 0xFF;
-    payload[6] = (ftp_op.offset >> 8) & 0xFF;
-    payload[7] = (ftp_op.offset >> 16) & 0xFF;
-    payload[8] = (ftp_op.offset >> 24) & 0xFF;
-    
-    // Copy data payload
-    memcpy(&payload[FTP_HEADER_SIZE], ftp_op.data, FTP_DATA_SIZE);
+    FTPPayloadHeader header {};
+    header.seq_number = seq;
+    header.session = session;
+    header.opcode = static_cast<uint8_t> (opcode);
+    header.size = size;
+    header.req_opcode = 0;
+    header.burst_complete = 0;
+    header.offset = offset;
+    header.pack (mav_ftp.payload, data);
 
-    // Copy payload into MAVLink struct
-    memcpy(mav_ftp.payload, payload, FTP_PAYLOAD_SIZE);
-
-    // Encode and send
     mavlink_message_t msg;
-    mavlink_msg_file_transfer_protocol_encode(vehicle.getSysId(), vehicle.getCompId(), &msg, &mav_ftp);
-    
-    // Store pending operation
-    m_pending_operations[ftp_op.seq_number] = ftp_op;
-    
-    mavlinksdk::CMavlinkSDK::getInstance().sendMavlinkMessage(msg);
+    mavlink_msg_file_transfer_protocol_encode (OUR_SYSID, OUR_COMPID, &msg, &mav_ftp);
+    mavlinksdk::CMavlinkSDK::getInstance().sendMavlinkMessage (msg);
+}
+
+void CMavlinkFTPManager::armRequest (MAV_FTP_OPCODE opcode, uint32_t offset, uint8_t size,
+                                     const uint8_t *data, uint8_t session)
+{
+    m_transfer.request_seq = m_seq_number++;
+    m_transfer.retries_left = FTP_MAX_RETRIES;
+    m_transfer.deadline_us = get_time_usec_monotonic () + FTP_REQUEST_TIMEOUT_US;
+    sendRequest (opcode, m_transfer.request_seq, session, offset, size, data);
+}
+
+void CMavlinkFTPManager::startBurst (uint32_t offset)
+{
+    m_state = FTPState::BURST;
+    armRequest (MAV_FTP_OPCODE_BURSTREADFILE, offset, 0, nullptr, m_transfer.session);
+}
+
+void CMavlinkFTPManager::advanceLocked ()
+{
+    if (m_transfer.ranges.complete (m_transfer.file_size))
+    {
+        // housekeeping - the FC also reaps idle sessions, so this is
+        // fire-and-forget rather than a tracked state
+        sendRequest (MAV_FTP_OPCODE_TERMINATESESSION, m_seq_number++,
+                     m_transfer.session, 0, 0, nullptr);
+        finishLocked (FTP_ERROR::None);
+        return;
+    }
+
+    const uint32_t gap_start = m_transfer.ranges.firstGapStart (m_transfer.file_size);
+    const uint32_t gap_length = m_transfer.ranges.firstGapLength (m_transfer.file_size);
+
+    if (gap_length > FTP_GAP_BURST_THRESHOLD)
+    {
+        // a big missing range is cheaper to re-burst than to read piecewise
+        startBurst (gap_start);
+        return;
+    }
+
+    m_state = FTPState::GAP_READ;
+    m_transfer.gap_offset = gap_start;
+    m_transfer.gap_size = (uint8_t) std::min (gap_length, (uint32_t) FTPPayloadHeader::DATA_LEN);
+    armRequest (MAV_FTP_OPCODE_READFILE, m_transfer.gap_offset, m_transfer.gap_size,
+                nullptr, m_transfer.session);
+}
+
+void CMavlinkFTPManager::finishLocked (FTP_ERROR error)
+{
+    (void) error;
+    m_state = FTPState::IDLE;
+}
+
+void CMavlinkFTPManager::failTransfer (FTP_ERROR error)
+{
+    if (m_state != FTPState::IDLE && m_state != FTPState::OPEN)
+    {
+        // a session was opened - close it best-effort before reporting
+        sendRequest (MAV_FTP_OPCODE_TERMINATESESSION, m_seq_number++,
+                     m_transfer.session, 0, 0, nullptr);
+    }
+    finishLocked (error);
+}
+
+void CMavlinkFTPManager::fireProgress ()
+{
+    if (m_transfer.progress_callback)
+    {
+        m_transfer.progress_callback ((uint32_t) m_transfer.ranges.received (),
+                                      m_transfer.file_size);
+    }
+}
+
+bool CMavlinkFTPManager::readFile (const std::string& path,
+                                   FTPProgressCallback progress_callback,
+                                   FTPFileReadCallback done_callback)
+{
+    const size_t path_len = path.length () + 1;   // NUL-terminated per spec
+    if (path_len > FTPPayloadHeader::DATA_LEN)
+    {
+        if (done_callback) done_callback ({}, FTP_ERROR::InvalidDataSize);
+        return false;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock (m_mutex);
+        if (m_state != FTPState::IDLE)
+        {
+            if (done_callback) done_callback ({}, FTP_ERROR::Busy);
+            return false;
+        }
+
+        m_transfer = FTPReadTransfer {};
+        m_transfer.file_path = path;
+        m_transfer.session = 0;   // FC assigns / echoes - see open ACK
+        m_transfer.file_size = 0;
+        m_transfer.progress_callback = progress_callback;
+        m_transfer.done_callback = done_callback;
+        m_state = FTPState::OPEN;
+
+        uint8_t path_bytes[FTPPayloadHeader::DATA_LEN];
+        memset (path_bytes, 0, sizeof (path_bytes));
+        memcpy (path_bytes, path.c_str (), path_len);
+        armRequest (MAV_FTP_OPCODE_OPENFILERO, 0, (uint8_t) path_len, path_bytes, 0);
+    }
     return true;
 }
 
-void CMavlinkFTPManager::requestMavFTPParamList(FTPParamListCallback callback)
+void CMavlinkFTPManager::abortRead ()
 {
-    T_PENDING_FTP ftp_op;
-    ftp_op.seq_number = getNextSeqNumber();
-    ftp_op.session = 0; // New session
-    ftp_op.opcode = FTP_OP::OpenFileRO;
-    ftp_op.req_opcode = FTP_OP::None;
-    ftp_op.offset = 0;
-    ftp_op.size = 0;
-    ftp_op.param_callback = callback;
-    ftp_op.file_path = "@PARAM/param.pck";
-    
-    // Set up file path in data payload
-    std::string path = "@PARAM/param.pck";
-    ftp_op.data[0] = static_cast<uint8_t>(path.length());
-    memcpy(&ftp_op.data[1], path.c_str(), path.length());
-    ftp_op.size = path.length() + 1; // Include length byte
-    
-    if (!sendFTPCommand(ftp_op))
+    FTPFileReadCallback done_callback;
     {
-        m_last_error = FTP_ERROR::Fail;
-        if (callback)
-        {
-            callback({}, FTP_ERROR::Fail);
-        }
+        std::lock_guard<std::mutex> lock (m_mutex);
+        if (m_state == FTPState::IDLE) return;
+        done_callback = m_transfer.done_callback;
+        failTransfer (FTP_ERROR::Aborted);
     }
+    if (done_callback) done_callback ({}, FTP_ERROR::Aborted);
 }
 
-bool CMavlinkFTPManager::readFile(const std::string& path, FTPFileReadCallback callback)
+bool CMavlinkFTPManager::isBusy ()
 {
-    T_PENDING_FTP ftp_op;
-    ftp_op.seq_number = getNextSeqNumber();
-    ftp_op.session = 0; // New session
-    ftp_op.opcode = FTP_OP::OpenFileRO;
-    ftp_op.req_opcode = FTP_OP::None;
-    ftp_op.offset = 0;
-    ftp_op.size = 0;
-    ftp_op.file_read_callback = callback;
-    ftp_op.file_path = path;
-    
-    // Set up file path in data payload
-    ftp_op.data[0] = static_cast<uint8_t>(path.length());
-    memcpy(&ftp_op.data[1], path.c_str(), path.length());
-    ftp_op.size = path.length() + 1; // Include length byte
-    
-    return sendFTPCommand(ftp_op);
+    std::lock_guard<std::mutex> lock (m_mutex);
+    return m_state != FTPState::IDLE;
 }
 
-bool CMavlinkFTPManager::writeFile(const std::string& path, const std::vector<uint8_t>& data, FTPGenericCallback callback)
-{
-    T_PENDING_FTP ftp_op;
-    ftp_op.seq_number = getNextSeqNumber();
-    ftp_op.session = 0; // New session
-    ftp_op.opcode = FTP_OP::CreateFile;
-    ftp_op.req_opcode = FTP_OP::None;
-    ftp_op.offset = 0;
-    ftp_op.size = 0;
-    ftp_op.generic_callback = callback;
-    ftp_op.file_path = path;
-    ftp_op.accumulated_data = data;
-    
-    // Set up file path in data payload
-    ftp_op.data[0] = static_cast<uint8_t>(path.length());
-    memcpy(&ftp_op.data[1], path.c_str(), path.length());
-    ftp_op.size = path.length() + 1; // Include length byte
-    
-    return sendFTPCommand(ftp_op);
-}
-
-bool CMavlinkFTPManager::listDirectory(const std::string& path, std::function<void(const std::vector<std::string>&, FTP_ERROR)> callback)
-{
-    T_PENDING_FTP ftp_op;
-    ftp_op.seq_number = getNextSeqNumber();
-    ftp_op.session = 0; // New session
-    ftp_op.opcode = FTP_OP::ListDirectory;
-    ftp_op.req_opcode = FTP_OP::None;
-    ftp_op.offset = 0;
-    ftp_op.size = 0;
-    ftp_op.file_path = path;
-    
-    // For directory listing, we need to use a different callback type
-    // Convert the generic callback to the expected format
-    ftp_op.param_callback = [callback](const std::vector<std::string>& items, FTP_ERROR error) {
-        if (callback) callback(items, error);
-    };
-    
-    // Set up directory path in data payload
-    ftp_op.data[0] = static_cast<uint8_t>(path.length());
-    memcpy(&ftp_op.data[1], path.c_str(), path.length());
-    ftp_op.size = path.length() + 1; // Include length byte
-    
-    return sendFTPCommand(ftp_op);
-}
-
-bool CMavlinkFTPManager::removeFile(const std::string& path, FTPGenericCallback callback)
-{
-    T_PENDING_FTP ftp_op;
-    ftp_op.seq_number = getNextSeqNumber();
-    ftp_op.session = 0; // New session
-    ftp_op.opcode = FTP_OP::RemoveFile;
-    ftp_op.req_opcode = FTP_OP::None;
-    ftp_op.offset = 0;
-    ftp_op.size = 0;
-    ftp_op.generic_callback = callback;
-    ftp_op.file_path = path;
-    
-    // Set up file path in data payload
-    ftp_op.data[0] = static_cast<uint8_t>(path.length());
-    memcpy(&ftp_op.data[1], path.c_str(), path.length());
-    ftp_op.size = path.length() + 1; // Include length byte
-    
-    return sendFTPCommand(ftp_op);
-}
-
-bool CMavlinkFTPManager::createDirectory(const std::string& path, FTPGenericCallback callback)
-{
-    T_PENDING_FTP ftp_op;
-    ftp_op.seq_number = getNextSeqNumber();
-    ftp_op.session = 0; // New session
-    ftp_op.opcode = FTP_OP::CreateDirectory;
-    ftp_op.req_opcode = FTP_OP::None;
-    ftp_op.offset = 0;
-    ftp_op.size = 0;
-    ftp_op.generic_callback = callback;
-    ftp_op.file_path = path;
-    
-    // Set up directory path in data payload
-    ftp_op.data[0] = static_cast<uint8_t>(path.length());
-    memcpy(&ftp_op.data[1], path.c_str(), path.length());
-    ftp_op.size = path.length() + 1; // Include length byte
-    
-    return sendFTPCommand(ftp_op);
-}
-
-void CMavlinkFTPManager::handleFTPMessage(const mavlink_message_t& msg)
+void CMavlinkFTPManager::handleFTPMessage (const mavlink_message_t& msg)
 {
     mavlink_file_transfer_protocol_t ftp_msg;
-    mavlink_msg_file_transfer_protocol_decode(&msg, &ftp_msg);
-    
-    // Extract sequence number from payload
-    uint16_t seq_number = ftp_msg.payload[0] | (ftp_msg.payload[1] << 8);
-    
-    auto it = m_pending_operations.find(seq_number);
-    if (it == m_pending_operations.end())
-    {
-        // Unknown sequence number, ignore
-        return;
-    }
-    
-    handleFTPResponse(ftp_msg);
-}
+    mavlink_msg_file_transfer_protocol_decode (&msg, &ftp_msg);
 
-void CMavlinkFTPManager::handleFTPResponse(const mavlink_file_transfer_protocol_t& ftp_msg)
-{
-    // Extract FTP header
-    uint16_t seq_number = ftp_msg.payload[0] | (ftp_msg.payload[1] << 8);
-    uint8_t session = ftp_msg.payload[2];
-    uint8_t opcode = ftp_msg.payload[3];
-    uint8_t size = ftp_msg.payload[4];
-    // uint32_t offset = ftp_msg.payload[5] | (ftp_msg.payload[6] << 8) | 
-    //                   (ftp_msg.payload[7] << 16) | (ftp_msg.payload[8] << 24);
-    
-    auto it = m_pending_operations.find(seq_number);
-    if (it == m_pending_operations.end())
+    // only replies addressed to us are ours - Mission Planner FTP traffic
+    // transiting the UDP proxy carries its own sysid/compid
+    if (ftp_msg.target_system != OUR_SYSID || ftp_msg.target_component != OUR_COMPID)
     {
         return;
     }
-    
-    T_PENDING_FTP& pending_op = it->second;
-    FTP_OP response_opcode = static_cast<FTP_OP>(opcode);
-    
-    if (response_opcode == FTP_OP::Nack)
+    if (msg.sysid != mavlinksdk::CVehicle::getInstance().getSysId ())
     {
-        // Handle NACK response
-        FTP_ERROR error = FTP_ERROR::Fail;
-        if (size < sizeof(FTP_ERROR))
-        {
-            error = static_cast<FTP_ERROR>(ftp_msg.payload[FTP_HEADER_SIZE]);
-        }
-        
-        m_last_error = error;
-        
-        // Call appropriate callback with error
-        if (pending_op.param_callback)
-        {
-            pending_op.param_callback({}, error);
-        }
-        else if (pending_op.file_read_callback)
-        {
-            pending_op.file_read_callback({}, error);
-        }
-        else if (pending_op.generic_callback)
-        {
-            pending_op.generic_callback(false, error);
-        }
-        
-        // Remove pending operation
-        m_pending_operations.erase(it);
         return;
     }
-    
-    if (response_opcode == FTP_OP::Ack)
+
+    const FTPPayloadHeader reply = FTPPayloadHeader::parse (ftp_msg.payload);
+
+    FTPFileReadCallback done_callback;
+    FTPProgressCallback progress_callback;
+    uint32_t progress_received = 0, progress_total = 0;
+    std::vector<uint8_t> done_data;
+    FTP_ERROR done_error = FTP_ERROR::None;
+    bool report_progress = false;
+
     {
-        // Handle ACK response
-        FTP_ERROR error = FTP_ERROR::None;
-        if (size < sizeof(FTP_ERROR))
+        std::lock_guard<std::mutex> lock (m_mutex);
+        if (m_state == FTPState::IDLE) return;
+
+        switch (m_state)
         {
-            error = static_cast<FTP_ERROR>(ftp_msg.payload[FTP_HEADER_SIZE]);
-        }
-        
-        // Update session info
-        pending_op.session = session;
-        
-        // Handle different operation types
-        if (pending_op.opcode == FTP_OP::OpenFileRO)
-        {
-            // File opened successfully, now read the file
-            pending_op.opcode = FTP_OP::ReadFile;
-            pending_op.offset = 0;
-            pending_op.size = FTP_DATA_SIZE; // Request maximum data
-            
-            if (!sendFTPCommand(pending_op))
+            case FTPState::OPEN:
             {
-                m_last_error = FTP_ERROR::Fail;
-                if (pending_op.param_callback)
+                if (reply.seq_number != (uint16_t)(m_transfer.request_seq + 1) ||
+                    reply.req_opcode != MAV_FTP_OPCODE_OPENFILERO) return;
+
+                if (reply.opcode == MAV_FTP_OPCODE_NAK)
                 {
-                    pending_op.param_callback({}, FTP_ERROR::Fail);
+                    const FTP_ERROR error = (reply.size >= 1 && isValidNAKCode (reply.data[0]))
+                        ? static_cast<FTP_ERROR> (reply.data[0]) : FTP_ERROR::Fail;
+                    done_callback = m_transfer.done_callback;
+                    failTransfer (error);
+                    done_error = error;
+                    break;
                 }
-                else if (pending_op.file_read_callback)
+                if (reply.opcode != MAV_FTP_OPCODE_ACK || reply.size < 4)
                 {
-                    pending_op.file_read_callback({}, FTP_ERROR::Fail);
+                    done_callback = m_transfer.done_callback;
+                    failTransfer (FTP_ERROR::Fail);
+                    done_error = FTP_ERROR::Fail;
+                    break;
                 }
-                m_pending_operations.erase(it);
+
+                m_transfer.session = reply.session;
+                m_transfer.file_size = (uint32_t) reply.data[0]        |
+                                       ((uint32_t) reply.data[1] << 8)  |
+                                       ((uint32_t) reply.data[2] << 16) |
+                                       ((uint32_t) reply.data[3] << 24);
+                m_transfer.buffer.assign (m_transfer.file_size, 0);
+                m_transfer.ranges.reset ();
+                advanceLocked ();   // empty file completes here, else starts the burst
+                if (m_state == FTPState::IDLE)
+                {
+                    done_callback = m_transfer.done_callback;
+                    done_data.swap (m_transfer.buffer);
+                    done_error = FTP_ERROR::None;
+                }
+                else if (m_state == FTPState::GAP_READ || m_state == FTPState::BURST)
+                {
+                    progress_callback = m_transfer.progress_callback;
+                    progress_received = (uint32_t) m_transfer.ranges.received ();
+                    progress_total = m_transfer.file_size;
+                    report_progress = true;
+                }
             }
-            return;
-        }
-        else if (pending_op.opcode == FTP_OP::ReadFile)
-        {
-            // Read file data
-            std::vector<uint8_t> data(ftp_msg.payload + FTP_HEADER_SIZE, 
-                                    ftp_msg.payload + FTP_HEADER_SIZE + size);
-            pending_op.accumulated_data.insert(pending_op.accumulated_data.end(), 
-                                             data.begin(), data.end());
-            
-            if (size < FTP_DATA_SIZE)
+            break;
+
+            case FTPState::BURST:
             {
-                // File read complete
-                if (pending_op.param_callback && pending_op.file_path == "@PARAM/param.pck")
+                if (reply.req_opcode != MAV_FTP_OPCODE_BURSTREADFILE) return;
+                // replies are request_seq+1 .. request_seq+FTP_MAX_BURST_CHUNKS
+                if (reply.seq_number <= m_transfer.request_seq ||
+                    reply.seq_number > m_transfer.request_seq + FTP_MAX_BURST_CHUNKS) return;
+
+                if (reply.opcode == MAV_FTP_OPCODE_ACK)
                 {
-                    // Parse parameter list
-                    auto params = parseParamList(pending_op.accumulated_data);
-                    pending_op.param_callback(params, FTP_ERROR::None);
-                }
-                else if (pending_op.file_read_callback)
-                {
-                    pending_op.file_read_callback(pending_op.accumulated_data, FTP_ERROR::None);
-                }
-                
-                // Close the file session
-                pending_op.opcode = FTP_OP::TerminateSession;
-                pending_op.size = 0;
-                sendFTPCommand(pending_op);
-                m_pending_operations.erase(it);
-            }
-            else
-            {
-                // Continue reading
-                pending_op.offset += FTP_DATA_SIZE;
-                sendFTPCommand(pending_op);
-            }
-            return;
-        }
-        else if (pending_op.opcode == FTP_OP::ListDirectory)
-        {
-            // Directory listing received
-            std::vector<uint8_t> data(ftp_msg.payload + FTP_HEADER_SIZE, 
-                                    ftp_msg.payload + FTP_HEADER_SIZE + size);
-            
-            // Parse directory entries (null-separated strings)
-            std::vector<std::string> entries;
-            std::string current;
-            for (uint8_t byte : data)
-            {
-                if (byte == 0)
-                {
-                    if (!current.empty())
+                    const uint32_t length = std::min ((uint32_t) reply.size,
+                        m_transfer.file_size - std::min (reply.offset, m_transfer.file_size));
+                    if (length > 0)
                     {
-                        entries.push_back(current);
-                        current.clear();
+                        memcpy (&m_transfer.buffer[reply.offset], reply.data, length);
+                        m_transfer.ranges.mark (reply.offset, length);
+                        progress_callback = m_transfer.progress_callback;
+                        progress_received = (uint32_t) m_transfer.ranges.received ();
+                        progress_total = m_transfer.file_size;
+                        report_progress = true;
+                    }
+                    m_transfer.deadline_us = get_time_usec_monotonic () + FTP_REQUEST_TIMEOUT_US;
+
+                    if (reply.burst_complete) advanceLocked ();
+                }
+                else if (reply.opcode == MAV_FTP_OPCODE_NAK)
+                {
+                    // EndOfFile is the normal burst terminator - FC read to EOF
+                    const uint8_t code = reply.size >= 1 ? reply.data[0] : (uint8_t) MAV_FTP_ERR_FAIL;
+                    if (code == MAV_FTP_ERR_EOF)
+                    {
+                        advanceLocked ();
+                    }
+                    else
+                    {
+                        const FTP_ERROR error = isValidNAKCode (code)
+                            ? static_cast<FTP_ERROR> (code) : FTP_ERROR::Fail;
+                        done_callback = m_transfer.done_callback;
+                        failTransfer (error);
+                        done_error = error;
                     }
                 }
-                else
+
+                if (m_state == FTPState::IDLE && done_callback == nullptr)
                 {
-                    current += static_cast<char>(byte);
+                    done_callback = m_transfer.done_callback;
+                    done_data.swap (m_transfer.buffer);
+                    done_error = FTP_ERROR::None;
                 }
             }
-            if (!current.empty())
+            break;
+
+            case FTPState::GAP_READ:
             {
-                entries.push_back(current);
-            }
-            
-            if (pending_op.param_callback)
-            {
-                pending_op.param_callback(entries, FTP_ERROR::None);
-            }
-            
-            m_pending_operations.erase(it);
-            return;
-        }
-        else if (pending_op.opcode == FTP_OP::CreateFile)
-        {
-            // File created, now write data
-            pending_op.opcode = FTP_OP::WriteFile;
-            pending_op.offset = 0;
-            
-            // Write first chunk
-            size_t chunk_size = std::min(pending_op.accumulated_data.size(), size_t(FTP_DATA_SIZE));
-            memcpy(pending_op.data, pending_op.accumulated_data.data(), chunk_size);
-            pending_op.size = chunk_size;
-            
-            if (!sendFTPCommand(pending_op))
-            {
-                m_last_error = FTP_ERROR::FileWriteError;
-                if (pending_op.generic_callback)
+                if (reply.req_opcode != MAV_FTP_OPCODE_READFILE ||
+                    reply.seq_number != (uint16_t)(m_transfer.request_seq + 1)) return;
+
+                if (reply.opcode == MAV_FTP_OPCODE_ACK)
                 {
-                    pending_op.generic_callback(false, FTP_ERROR::FileWriteError);
-                }
-                m_pending_operations.erase(it);
-            }
-            return;
-        }
-        else if (pending_op.opcode == FTP_OP::WriteFile)
-        {
-            // Data written, continue with next chunk or finish
-            size_t written_size = size;
-            pending_op.offset += written_size;
-            
-            if (pending_op.offset >= pending_op.accumulated_data.size())
-            {
-                // All data written, close file
-                pending_op.opcode = FTP_OP::TerminateSession;
-                pending_op.size = 0;
-                sendFTPCommand(pending_op);
-                
-                if (pending_op.generic_callback)
-                {
-                    pending_op.generic_callback(true, FTP_ERROR::None);
-                }
-                m_pending_operations.erase(it);
-            }
-            else
-            {
-                // Write next chunk
-                size_t remaining = pending_op.accumulated_data.size() - pending_op.offset;
-                size_t chunk_size = std::min(remaining, size_t(FTP_DATA_SIZE));
-                memcpy(pending_op.data, 
-                       pending_op.accumulated_data.data() + pending_op.offset, 
-                       chunk_size);
-                pending_op.size = chunk_size;
-                
-                if (!sendFTPCommand(pending_op))
-                {
-                    m_last_error = FTP_ERROR::FileWriteError;
-                    if (pending_op.generic_callback)
+                    const uint32_t length = std::min ((uint32_t) reply.size,
+                        m_transfer.file_size - std::min (reply.offset, m_transfer.file_size));
+                    if (length > 0)
                     {
-                        pending_op.generic_callback(false, FTP_ERROR::FileWriteError);
+                        memcpy (&m_transfer.buffer[reply.offset], reply.data, length);
+                        m_transfer.ranges.mark (reply.offset, length);
                     }
-                    m_pending_operations.erase(it);
+                    advanceLocked ();
+                    if (m_state == FTPState::IDLE)
+                    {
+                        done_callback = m_transfer.done_callback;
+                        done_data.swap (m_transfer.buffer);
+                        done_error = FTP_ERROR::None;
+                    }
+                    else
+                    {
+                        progress_callback = m_transfer.progress_callback;
+                        progress_received = (uint32_t) m_transfer.ranges.received ();
+                        progress_total = m_transfer.file_size;
+                        report_progress = true;
+                    }
+                }
+                else if (reply.opcode == MAV_FTP_OPCODE_NAK)
+                {
+                    const uint8_t code = reply.size >= 1 ? reply.data[0] : (uint8_t) MAV_FTP_ERR_FAIL;
+                    const FTP_ERROR error = isValidNAKCode (code)
+                        ? static_cast<FTP_ERROR> (code) : FTP_ERROR::Fail;
+                    done_callback = m_transfer.done_callback;
+                    failTransfer (error);
+                    done_error = error;
                 }
             }
-            return;
-        }
-        else if (pending_op.opcode == FTP_OP::RemoveFile || 
-                 pending_op.opcode == FTP_OP::CreateDirectory ||
-                 pending_op.opcode == FTP_OP::TerminateSession)
-        {
-            // Operation completed successfully
-            if (pending_op.generic_callback)
-            {
-                pending_op.generic_callback(true, FTP_ERROR::None);
-            }
-            m_pending_operations.erase(it);
-            return;
+            break;
+
+            default:
+            break;
         }
     }
+
+    if (report_progress && progress_callback) progress_callback (progress_received, progress_total);
+    if (done_callback) done_callback (done_data, done_error);
 }
 
-std::vector<std::string> CMavlinkFTPManager::parseParamList(const std::vector<uint8_t>& data)
+void CMavlinkFTPManager::onTick ()
 {
-    std::vector<std::string> params;
-    std::string current;
-    
-    // Parameters are typically stored as null-terminated strings
-    for (uint8_t byte : data)
+    FTPFileReadCallback done_callback;
     {
-        if (byte == 0)
+        std::lock_guard<std::mutex> lock (m_mutex);
+        if (m_state == FTPState::IDLE) return;
+        if (get_time_usec_monotonic () < m_transfer.deadline_us) return;
+
+        if (m_transfer.retries_left > 0)
         {
-            if (!current.empty())
+            m_transfer.retries_left--;
+            m_transfer.deadline_us = get_time_usec_monotonic () + FTP_REQUEST_TIMEOUT_US;
+
+            switch (m_state)
             {
-                params.push_back(current);
-                current.clear();
+                case FTPState::OPEN:
+                {
+                    uint8_t path_bytes[FTPPayloadHeader::DATA_LEN];
+                    memset (path_bytes, 0, sizeof (path_bytes));
+                    const size_t path_len = m_transfer.file_path.length () + 1;
+                    memcpy (path_bytes, m_transfer.file_path.c_str (), path_len);
+                    sendRequest (MAV_FTP_OPCODE_OPENFILERO, m_transfer.request_seq,
+                                 m_transfer.session, 0, (uint8_t) path_len, path_bytes);
+                }
+                break;
+
+                case FTPState::BURST:
+                    // re-burst from the first missing offset; same seq keeps
+                    // the reply window identical
+                    sendRequest (MAV_FTP_OPCODE_BURSTREADFILE, m_transfer.request_seq,
+                                 m_transfer.session,
+                                 m_transfer.ranges.firstGapStart (m_transfer.file_size),
+                                 0, nullptr);
+                break;
+
+                case FTPState::GAP_READ:
+                    sendRequest (MAV_FTP_OPCODE_READFILE, m_transfer.request_seq,
+                                 m_transfer.session, m_transfer.gap_offset,
+                                 m_transfer.gap_size, nullptr);
+                break;
+
+                default:
+                break;
             }
+            return;
         }
-        else
-        {
-            current += static_cast<char>(byte);
-        }
+
+        done_callback = m_transfer.done_callback;
+        failTransfer (FTP_ERROR::Timeout);
     }
-    
-    // Add the last parameter if there's no null terminator at the end
-    if (!current.empty())
-    {
-        params.push_back(current);
-    }
-    
-    return params;
+    if (done_callback) done_callback ({}, FTP_ERROR::Timeout);
 }
 
-void CMavlinkFTPManager::resetSessions()
+void CMavlinkFTPManager::resetSessions ()
 {
-    // Send reset command
-    T_PENDING_FTP ftp_op;
-    ftp_op.seq_number = getNextSeqNumber();
-    ftp_op.session = 0;
-    ftp_op.opcode = FTP_OP::ResetSessions;
-    ftp_op.req_opcode = FTP_OP::None;
-    ftp_op.offset = 0;
-    ftp_op.size = 0;
-    
-    sendFTPCommand(ftp_op);
-    
-    // Clear all pending operations
-    m_pending_operations.clear();
-    m_session_count = 1;
+    std::lock_guard<std::mutex> lock (m_mutex);
+    if (m_state != FTPState::IDLE) return;
+    sendRequest (MAV_FTP_OPCODE_RESETSESSION, m_seq_number++, 0, 0, 0, nullptr);
 }
 
 } // namespace mavlinksdk

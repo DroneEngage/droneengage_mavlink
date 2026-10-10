@@ -50,6 +50,11 @@ test: $(TEST_EXE)
 	@echo "========================================"
 	./$(TEST_BIN)/$(TEST_EXE)
 
+# FTP client self-check: wire layout, seq windows, gap tracking
+ftp-test: directories
+	$(CXX) $(CXXFLAGS) $(INCLUDES) mavlink_ftp_test.cpp ../mavlink_ftp_wire.cpp $(LIBS) -o $(TEST_BIN)/mavlink_ftp_test
+	./$(TEST_BIN)/mavlink_ftp_test
+
 # Run tests with valgrind (if available)
 test-memory: $(TEST_EXE)
 	@if command -v valgrind >/dev/null 2>&1; then \

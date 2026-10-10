@@ -626,6 +626,42 @@ void CFCBMain::remoteControlSignal() {
   }
 }
 
+#ifdef DEBUG
+/**
+ * @brief DEBUG self-check for the MAVLink FTP client: when the env var
+ * DE_FTP_TEST_FILE names an FC file (e.g. "@MISSION/mission.dat"), one
+ * FTP read runs on each FCB connect and progress/result are logged.
+ */
+static void ftpReadSelfTest() {
+  static int s_ftp_test_runs = 0;
+  const char *path = getenv("DE_FTP_TEST_FILE");
+  if (path == nullptr || path[0] == 0) return;
+  if (s_ftp_test_runs++ > 0) return;  // once per process is enough
+
+  const std::string file_path(path);
+  std::cout << _INFO_CONSOLE_TEXT << "FTP self-test: reading "
+            << file_path << _NORMAL_CONSOLE_TEXT_ << std::endl;
+  mavlinksdk::CMavlinkFTPManager::getInstance().readFile(
+      file_path,
+      [](uint32_t received, uint32_t total) {
+        std::cout << _INFO_CONSOLE_TEXT << "FTP self-test: progress "
+                  << received << "/" << total << _NORMAL_CONSOLE_TEXT_
+                  << std::endl;
+      },
+      [file_path](const std::vector<uint8_t> &data,
+                  mavlinksdk::FTP_ERROR error) {
+        uint32_t crc = 0;
+        for (uint8_t byte : data) crc = (crc + byte) & 0xFFFFFF;
+        std::cout << _INFO_CONSOLE_TEXT << "FTP self-test: done "
+                  << file_path << " error=" << (int)error << " bytes="
+                  << data.size() << " sum24=0x" << std::hex << crc << std::dec
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        PLOG(plog::info) << "FTP self-test done path=" << file_path
+                         << " error=" << (int)error << " bytes=" << data.size();
+      });
+}
+#endif
+
 /**
  * @brief A separate thread schedular for calling recurring tasks.
  *
@@ -644,6 +680,9 @@ void CFCBMain::loopScheduler() {
 
       // P2-04: nav adapter action deadlines / resend / mode-status diff
       mission::CNavAdapter::getInstance().onTick();
+
+      // MAVLink FTP request timeouts / retries
+      mavlinksdk::CMavlinkFTPManager::getInstance().onTick();
 
       // P3-07: geo projector housekeeping (state refresh, ~1 Hz inside)
       geo::CGeoProjector::getInstance().tick();
@@ -702,6 +741,10 @@ void CFCBMain::loopScheduler() {
       if (fcb_connected != m_fcb_connected) {
         m_fcb_connected = fcb_connected;
         m_fcb_facade.API_IC_sendID(std::string());
+
+        #ifdef DEBUG
+        if (m_fcb_connected) ftpReadSelfTest();
+        #endif
       }
 
       de::CConfigFile &cConfigFile = de::CConfigFile::getInstance();
