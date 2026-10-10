@@ -285,5 +285,17 @@
                 "desc": "AUTO mode: lowest effective level the controller may step down to (0-3). Note: down_after_ms dwell array is edited in the config file only"
             }
         }
+    },
+    {
+        "name": "Mission",
+        "template": {
+            "use mavlink ftp mission read": {
+                "fieldName": "use_mavlink_ftp_mission",
+                "type": "checkbox",
+                "defaultvalue": true,
+                "optional": true,
+                "desc": "Read the FC mission as a file over MAVLink FTP (@MISSION/mission.dat) instead of item-by-item requests; falls back automatically when unsupported"
+            }
+        }
     }
 ]

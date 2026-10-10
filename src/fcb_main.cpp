@@ -291,6 +291,20 @@ bool CFCBMain::init() {
     }
   }
 
+  if (m_jsonConfig.contains("use_mavlink_ftp_mission") &&
+      m_jsonConfig["use_mavlink_ftp_mission"].is_boolean()) {
+    const bool use_mavlink_ftp_mission =
+        m_jsonConfig["use_mavlink_ftp_mission"].get<bool>();
+    std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "Variable "
+              << _INFO_CONSOLE_BOLD_TEXT << " use_mavlink_ftp_mission "
+              << _SUCCESS_CONSOLE_BOLD_TEXT_ << " is set to "
+              << _INFO_CONSOLE_BOLD_TEXT << use_mavlink_ftp_mission
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+
+    mavlinksdk::CMavlinkWayPointManager::getInstance()
+        .setMissionFTPReadEnabled(use_mavlink_ftp_mission);
+  }
+
   m_udp_telemetry_fixed_port = 0;
 
   if (m_enable_udp_telemetry_in_config == true) {

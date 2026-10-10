@@ -2,6 +2,7 @@
 #ifndef WAYPOINT_MANAGER_H_
 #define WAYPOINT_MANAGER_H_
 #include <map>
+#include <vector>
 
 #include <all/mavlink.h>
 #include <ardupilotmega/ardupilotmega.h>
@@ -113,6 +114,12 @@ class CMavlinkWayPointManager
             void clearWayPoints();
             void saveWayPoints (std::map <int, mavlink_mission_item_int_t> mavlink_mission, const MAV_MISSION_TYPE& mission_type);
 
+            /// config: prefer a MAVLink FTP file read (@MISSION/mission.dat)
+            /// for mission downloads; the item-by-item protocol remains the
+            /// fallback when the FTP read fails or is unsupported
+            inline void setMissionFTPReadEnabled (const bool enabled) { m_ftp_mission_read_enabled = enabled; }
+            inline bool isMissionFTPReadEnabled () const { return m_ftp_mission_read_enabled; }
+
             /**
              * @brief abort an in-flight transfer and return the manager to
              *  IDLE (TASK-P2-04: nav adapter action timeout). Stray FC
@@ -160,6 +167,12 @@ class CMavlinkWayPointManager
         bool m_expect_clear_ack = false;   // our MISSION_CLEAR_ALL awaits its ACK
         int64_t m_last_activity_ms = 0;
         void touch ();
+
+        bool m_ftp_mission_read_enabled = true;
+        bool m_ftp_read_active = false;    // an FTP mission read feeds this download
+        void onFTPProgress (const uint32_t bytes_received, const uint32_t total_bytes);
+        void onFTPDone (const std::vector<uint8_t>& data, const uint8_t error_code);
+        bool parseMissionDat (const std::vector<uint8_t>& data);
         
       
 };

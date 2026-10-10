@@ -3,6 +3,7 @@
 #include "./helpers/colors.h"
 #include "mavlink_helper.h"
 #include "mavlink_command.h"
+#include "mavlink_ftp_manager.h"
 #include "mavlink_waypoint_manager.h"
 
 
@@ -29,8 +30,119 @@ void CMavlinkWayPointManager::reloadWayPoints ()
 {
     touch();
     m_mission_waiting_for_seq = 0;
+    if (m_ftp_read_active)
+    {
+        // a previous FTP read is still in flight - supersede it
+        m_ftp_read_active = false;
+        mavlinksdk::CMavlinkFTPManager::getInstance().abortRead();
+    }
     m_state = WAYPOINT_STATE_READ_REQUEST;
+
+    if (m_ftp_mission_read_enabled &&
+        mavlinksdk::CMavlinkFTPManager::getInstance().readFile(
+            "@MISSION/mission.dat",
+            [this](uint32_t bytes_received, uint32_t total_bytes) {
+                onFTPProgress(bytes_received, total_bytes);
+            },
+            [this](const std::vector<uint8_t>& data, mavlinksdk::FTP_ERROR error) {
+                onFTPDone(data, static_cast<uint8_t>(error));
+            }))
+    {
+        m_ftp_read_active = true;
+        return;
+    }
+
     mavlinksdk::CMavlinkCommand::getInstance().requestMissionList();
+}
+
+/**
+ * @brief MAVLink FTP byte progress reported as mission-item progress:
+ * mission.dat is a 10-byte header followed by packed 38-byte
+ * MISSION_ITEM_INT records.
+ */
+void CMavlinkWayPointManager::onFTPProgress (const uint32_t bytes_received, const uint32_t total_bytes)
+{
+    if (m_state != WAYPOINT_STATE_READ_REQUEST) return;
+    touch();   // keep the transfer watchdog quiet while bytes flow
+
+    const uint32_t item_len = MAVLINK_MSG_ID_MISSION_ITEM_INT_LEN;
+    const int items_total = (total_bytes > 10) ? (int) ((total_bytes - 10) / item_len) : 0;
+    const int items_read = (bytes_received > 10)
+        ? std::min (items_total, (int) ((bytes_received - 10) / item_len)) : 0;
+
+    m_callback_waypoint->OnWayPointsLoadingProgress (items_read, items_total);
+}
+
+/**
+ * @brief FTP file read completed. On success the packed items are fed
+ * through the same OnWayPointReceived/OnWayPointsLoadingCompleted path
+ * the item-by-item download uses; on any failure the mission-protocol
+ * download is started as a fallback.
+ */
+void CMavlinkWayPointManager::onFTPDone (const std::vector<uint8_t>& data, const uint8_t error_code)
+{
+    if (!m_ftp_read_active) return;   // cancelled or superseded
+    m_ftp_read_active = false;
+    if (m_state != WAYPOINT_STATE_READ_REQUEST) return;   // watchdog cancelled
+
+    const bool ok = (error_code == static_cast<uint8_t>(mavlinksdk::FTP_ERROR::None))
+                    && parseMissionDat (data);
+    if (ok)
+    {
+        std::cout << _SUCCESS_CONSOLE_TEXT_ << "Mission Received Way points count: "
+                  << std::to_string(m_mission_count.count) << " (FTP)"
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        m_state = WAYPOINT_STATE_IDLE;
+        m_callback_waypoint->OnWayPointsLoadingCompleted();
+        return;
+    }
+
+    std::cout << _ERROR_CONSOLE_TEXT_ << "FTP mission read failed (err "
+              << std::to_string(error_code) << ") - falling back to item-by-item read"
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    touch();
+    mavlinksdk::CMavlinkCommand::getInstance().requestMissionList();
+}
+
+/**
+ * @brief Parse an ArduPilot @MISSION/mission.dat file:
+ *   header {u16 magic=0x763d, u16 data_type, u16 options, u16 start, u16 num_items}
+ *   followed by num_items x MAVLINK_MSG_ID_MISSION_ITEM_INT_LEN records in
+ *   MAVLink wire layout.
+ * @return true when the file decoded cleanly and all items were delivered
+ */
+bool CMavlinkWayPointManager::parseMissionDat (const std::vector<uint8_t>& data)
+{
+    static constexpr uint16_t MISSION_DAT_MAGIC = 0x763d;
+    static constexpr uint8_t HEADER_LEN = 10;
+    const uint8_t item_len = MAVLINK_MSG_ID_MISSION_ITEM_INT_LEN;
+
+    if (data.size() < HEADER_LEN) return false;
+
+    const uint16_t magic = (uint16_t) data[0] | ((uint16_t) data[1] << 8);
+    const uint16_t data_type = (uint16_t) data[2] | ((uint16_t) data[3] << 8);
+    const uint16_t num_items = (uint16_t) data[8] | ((uint16_t) data[9] << 8);
+
+    if (magic != MISSION_DAT_MAGIC || data_type != MAV_MISSION_TYPE_MISSION) return false;
+    if (data.size() != (size_t) HEADER_LEN + (size_t) num_items * item_len) return false;
+
+    m_mission_count.count = num_items;
+    m_mission_count.mission_type = MAV_MISSION_TYPE_MISSION;
+
+    for (uint16_t i = 0; i < num_items; ++i)
+    {
+        mavlink_message_t item_msg;
+        memset (&item_msg, 0, sizeof (item_msg));
+        item_msg.len = item_len;
+        memcpy (item_msg.payload64, &data[HEADER_LEN + (size_t) i * item_len], item_len);
+
+        mavlink_mission_item_int_t mission_item_int;
+        mavlink_msg_mission_item_int_decode (&item_msg, &mission_item_int);
+        m_callback_waypoint->OnWayPointReceived (mission_item_int);
+    }
+
+    m_callback_waypoint->OnWayPointsLoadingProgress (num_items, num_items);
+    return true;
 }
 
 
@@ -57,6 +169,13 @@ void CMavlinkWayPointManager::cancel ()
     m_mission_waiting_for_seq = 0;
     m_state = WAYPOINT_STATE_IDLE;
     m_mavlink_mission.clear();
+    if (m_ftp_read_active)
+    {
+        // clear the flag first: abortRead() fires the done callback
+        // re-entrantly and it must observe the read as already dead
+        m_ftp_read_active = false;
+        mavlinksdk::CMavlinkFTPManager::getInstance().abortRead();
+    }
     if (was_reading)
     {
         m_callback_waypoint->OnWayPointsLoadingAborted();
@@ -135,6 +254,11 @@ void CMavlinkWayPointManager::handle_mission_count (const mavlink_mission_count_
     // the FC answering another GCS's download (Mission Planner reading the
     // mission through the UDP proxy) - not ours
     if (!isMissionMsgForDE(mission_count.target_system, mission_count.target_component)) return;
+
+    // an FTP mission read owns the download: a DE-addressed count (late
+    // reply or a duplicate list request) must not start a parallel
+    // item-by-item transfer
+    if (m_ftp_read_active) return;
 
     touch();
     
@@ -220,11 +344,13 @@ void CMavlinkWayPointManager::handle_mission_current (const mavlink_mission_curr
 void CMavlinkWayPointManager::handle_mission_item (const mavlink_message_t& mavlink_message) //const mavlink_mission_item_int_t& mission_item_int)
 {
     touch();
-    if (m_state != WAYPOINT_STATE_READ_REQUEST) 
+    if (m_state != WAYPOINT_STATE_READ_REQUEST)
     {
         return ; //ignore
     }
 
+    // an FTP mission read owns the download - ignore late/parallel items
+    if (m_ftp_read_active) return;
 
     mavlink_mission_item_int_t mission_item_int;
     mavlink_msg_mission_item_int_decode (&mavlink_message, &mission_item_int);

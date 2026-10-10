@@ -32,6 +32,9 @@
     "logger_debug": false,
     "logger_enabled": true,
     "tlog_enabled": false,
+    // Read the FC mission as a file over MAVLink FTP (@MISSION/mission.dat)
+    // instead of item-by-item MISSION_REQUEST_INT; falls back automatically
+    "use_mavlink_ftp_mission": true,
     "mavlink_ids": {
         "de_mavlink_gcs_id": 255,
         "only_allow_ardupilot_compid": 0,
