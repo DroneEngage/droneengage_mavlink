@@ -16,6 +16,7 @@
 #include <sys/time.h>
 #include <arpa/inet.h>
 #include <stdexcept>
+#include <atomic>
 #include <chrono> // For timestamp tracking
 
 #include <all/mavlink.h>
@@ -44,7 +45,11 @@ public:
 
 private:
     mavlink_status_t lastStatus;
-    pthread_mutex_t lock;
+    // concurrent recv()/send() on one TCP socket is safe - separate locks
+    // (as serial_port does) so a quiet link cannot starve writers
+    pthread_mutex_t lockr;
+    pthread_mutex_t lockw;
+    std::atomic<bool> m_connecting {false};
 
     void initialize_defaults();
 

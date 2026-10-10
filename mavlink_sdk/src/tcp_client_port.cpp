@@ -27,7 +27,8 @@ TCPClientPort::TCPClientPort() {
 
 TCPClientPort::~TCPClientPort() {
     // Destroy mutex
-    pthread_mutex_destroy(&lock);
+    pthread_mutex_destroy(&lockr);
+    pthread_mutex_destroy(&lockw);
 }
 
 void TCPClientPort::initialize_defaults() {
@@ -36,7 +37,13 @@ void TCPClientPort::initialize_defaults() {
     is_open = false;
     m_callback_communicator = nullptr;
     last_attempt_time = std::chrono::steady_clock::now() - std::chrono::seconds(6); // Initialize to allow immediate retry
-    int result = pthread_mutex_init(&lock, NULL);
+    m_connecting = false;
+    int result = pthread_mutex_init(&lockr, NULL);
+    if (result != 0) {
+        printf("\n mutex init failed\n");
+        throw 1;
+    }
+    result = pthread_mutex_init(&lockw, NULL);
     if (result != 0) {
         printf("\n mutex init failed\n");
         throw 1;
@@ -44,6 +51,11 @@ void TCPClientPort::initialize_defaults() {
 }
 
 void TCPClientPort::start() {
+    // one reconnect thread at a time - write_message re-triggers start()
+    // every 5 s while the link is down and would otherwise stack attempts
+    bool expected = false;
+    if (!m_connecting.compare_exchange_strong(expected, true)) return;
+
     // Start a separate thread for connection retries
     std::thread([this]() {
         const int max_retries = 5;
@@ -104,14 +116,15 @@ void TCPClientPort::start() {
             }
         }
 
+        m_connecting = false;
+
         if (!connected) {
             std::cerr << _ERROR_CONSOLE_BOLD_TEXT_ << "Failed to connect to " << remote_ip << ":" << remote_port << " after " << max_retries << " attempts" << _NORMAL_CONSOLE_TEXT_ << std::endl;
-            // Notify connection failure
+            // Notify connection failure - the port stays alive; write_message
+            // keeps re-arming start() every 5 s until the FC comes back
             if (m_callback_communicator) {
                 m_callback_communicator->OnConnected(false);
             }
-            // Exit the application
-            std::exit(EXIT_FAILURE);
         }
     }).detach(); // Detach the thread to run independently
 }
@@ -167,7 +180,7 @@ int TCPClientPort::read_message(mavlink_message_t& message) {
 }
 
 int TCPClientPort::_read_port(uint8_t& cp) {
-    pthread_mutex_lock(&lock);
+    pthread_mutex_lock(&lockr);
 
     // Set timeout for recv
     struct timeval tv;
@@ -188,7 +201,7 @@ int TCPClientPort::_read_port(uint8_t& cp) {
         result = 0;
     }
 
-    pthread_mutex_unlock(&lock);
+    pthread_mutex_unlock(&lockr);
     return result;
 }
 
@@ -219,11 +232,11 @@ int TCPClientPort::write_message(const mavlink_message_t& message) {
 }
 
 int TCPClientPort::_write_port(char* buf, unsigned len) {
-    pthread_mutex_lock(&lock);
+    pthread_mutex_lock(&lockw);
 
     int bytesWritten = send(sock_fd, buf, len, 0);
 
-    pthread_mutex_unlock(&lock);
+    pthread_mutex_unlock(&lockw);
     return bytesWritten;
 }
 
