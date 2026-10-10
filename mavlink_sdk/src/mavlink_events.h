@@ -44,6 +44,8 @@ namespace mavlinksdk
         //CCallBack_WayPoint
         virtual void OnWaypointReached(const int& seq)                                                                      {};
         virtual void OnWayPointReceived(const mavlink_mission_item_int_t& mission_item_int)                                 {};
+        virtual void OnWayPointsLoadingProgress (const int& items_read, const int& items_total)                             {};
+        virtual void OnWayPointsLoadingAborted ()                                                                           {};
         virtual void OnWayPointsLoadingCompleted ()                                                                         {};
         virtual void OnMissionSaveFinished (const int& result, const int& mission_type, const std::string& result_msg)      {};
         virtual void OnMissionACK (const int& result, const int& mission_type, const std::string& result_msg)               {}; 

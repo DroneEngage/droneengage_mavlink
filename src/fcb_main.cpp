@@ -1117,6 +1117,23 @@ void CFCBMain::OnWayPointReceived(
   return;
 }
 
+void CFCBMain::OnWayPointsLoadingProgress(const int &items_read,
+                                          const int &items_total) {
+  // always send the first 0/total, then throttle to ~1 frame per second;
+  // the final item needs no progress frame - the 1027 chunk burst covers it
+  const u_int64_t now = get_time_usec_monotonic();
+  if ((items_read != 0) && (now - m_last_wp_progress_us < 1000000ULL))
+    return;
+  m_last_wp_progress_us = now;
+  m_fcb_facade.sendWayPointsProgress(std::string(), "read", items_read,
+                                     items_total);
+}
+
+void CFCBMain::OnWayPointsLoadingAborted() {
+  m_last_wp_progress_us = 0;
+  m_fcb_facade.sendWayPointsProgress(std::string(), "abort", 0, 0);
+}
+
 void CFCBMain::OnWayPointsLoadingCompleted() {
   // P2-04: a v2 read-back is consumed by the adapter (its result carries
   // the compare verdict); the GCS waypoint view is refreshed either way

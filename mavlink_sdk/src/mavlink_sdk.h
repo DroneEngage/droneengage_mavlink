@@ -90,6 +90,16 @@ namespace mavlinksdk
             m_mavlink_events->OnMissionCurrentChanged(mission_current);
         }
 
+        inline void OnWayPointsLoadingProgress(const int &items_read, const int &items_total) override
+        {
+            m_mavlink_events->OnWayPointsLoadingProgress(items_read, items_total);
+        }
+
+        inline void OnWayPointsLoadingAborted() override
+        {
+            m_mavlink_events->OnWayPointsLoadingAborted();
+        }
+
         inline void OnWayPointsLoadingCompleted() override
         {
             m_mavlink_events->OnWayPointsLoadingCompleted();

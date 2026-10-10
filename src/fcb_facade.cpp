@@ -720,6 +720,27 @@ void CFCBFacade::sendWayPoints(const std::string&target_party_id) const
     return ;
 }
 
+/**
+* @details Waypoint read-progress frame on TYPE_AndruavMessage_WayPoints:
+* {n:0, i:WAYPOINT_PROGRESS, ph:phase, c:items_read, t:items_total}.
+* Carries no waypoint items; old GCS clients ignore it.
+*/
+void CFCBFacade::sendWayPointsProgress(const std::string&target_party_id, const std::string& phase, const int& items_read, const int& items_total) const
+{
+    Json_de message =
+    {
+        {"n", 0},
+        {"i", WAYPOINT_PROGRESS},
+        {"ph", phase},
+        {"c", items_read},
+        {"t", items_total}
+    };
+
+    m_module.sendJMSG (target_party_id, message, TYPE_AndruavMessage_WayPoints, false);
+
+    return ;
+}
+
 std::int64_t CFCBFacade::sendUdpProxyMavlink(const mavlink_message_t& mavlink_message, de::comm::CUDPProxy& udp_client) const
 {
 

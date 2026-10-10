@@ -1227,6 +1227,10 @@ void CFCBAndruavMessageParser::parseRemoteExecute(Json_de &andruav_message) {
           std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0, ERROR_3DR,
           NOTIFICATION_TYPE_WARNING,
           "mission transfer in progress - read waypoints again in a moment");
+      // tell the requesting GCS its read did not start so its button recovers
+      CFCBFacade::getInstance().sendWayPointsProgress(
+          andruav_message[ANDRUAV_PROTOCOL_SENDER].get<std::string>(), "busy",
+          0, 0);
       break;
     }
     m_mission_manager.reloadWayPoints();

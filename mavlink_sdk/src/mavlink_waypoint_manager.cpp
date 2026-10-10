@@ -51,9 +51,16 @@ void CMavlinkWayPointManager::clearWayPoints ()
  */
 void CMavlinkWayPointManager::cancel ()
 {
+    // report the abort only for a read: cancel() is also used for writes
+    // and nav-adapter deadlines
+    const bool was_reading = (m_state == WAYPOINT_STATE_READ_REQUEST);
     m_mission_waiting_for_seq = 0;
     m_state = WAYPOINT_STATE_IDLE;
     m_mavlink_mission.clear();
+    if (was_reading)
+    {
+        m_callback_waypoint->OnWayPointsLoadingAborted();
+    }
 }
 
 /**
@@ -157,6 +164,7 @@ void CMavlinkWayPointManager::handle_mission_count (const mavlink_mission_count_
             switch (m_state)
             {
                 case WAYPOINT_STATE_READ_REQUEST:
+                    m_callback_waypoint->OnWayPointsLoadingProgress(0, m_mission_count.count);
                     mavlinksdk::CMavlinkCommand::getInstance().getWayPointByNumber(0);
                     break;
                 
@@ -233,6 +241,7 @@ void CMavlinkWayPointManager::handle_mission_item (const mavlink_message_t& mavl
         if (m_state == WAYPOINT_STATE_READ_REQUEST) 
         {
             m_callback_waypoint->OnWayPointReceived (mission_item_int);
+            m_callback_waypoint->OnWayPointsLoadingProgress (mission_item_int.seq + 1, m_mission_count.count);
         }
     
         if (m_mission_waiting_for_seq == mission_item_int.seq)

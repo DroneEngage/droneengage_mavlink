@@ -52,6 +52,10 @@ class CCallBack_WayPoint
     virtual void OnMissionACK (const int& result, const int& mission_type, const std::string& result_msg)           {};
     virtual void OnMissionSaveFinished (const int& result, const int& mission_type, const std::string& result_msg)  {};
     virtual void OnWayPointReceived (const mavlink_mission_item_int_t& mission_item_int)                            {};
+    // FC mission download progress: items_read of items_total received so far
+    virtual void OnWayPointsLoadingProgress (const int& items_read, const int& items_total)                       {};
+    // an in-flight mission download was aborted (cancel()); a retry starts progress again from 0
+    virtual void OnWayPointsLoadingAborted ()                                                                   {};
 
     virtual void OnMissionCurrentChanged (const mavlink_mission_current_t& mission_current)                         {};
     // a MISSION_ACK arrived while no transfer of ours is in flight: another

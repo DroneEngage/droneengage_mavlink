@@ -223,7 +223,9 @@ namespace fcb
             void OnACK (const int& acknowledged_cmd, const int& result, const std::string& result_msg) override;
             void OnWaypointReached(const int& seq) override;
             void OnWayPointReceived(const mavlink_mission_item_int_t& mission_item_int) override;
-            void OnWayPointsLoadingCompleted ();
+            void OnWayPointsLoadingProgress (const int& items_read, const int& items_total) override;
+            void OnWayPointsLoadingAborted () override;
+            void OnWayPointsLoadingCompleted () override;
             void OnMissionSaveFinished (const int& result, const int& mission_type, const std::string& result_msg) override;            
             void OnMissionCurrentChanged (const mavlink_mission_current_t& mission_current) override;
             void OnParamReceived(const std::string& param_name, const mavlink_param_value_t& param_message, const bool& changed, const bool &load_parameters_1st_iteration) override;
@@ -231,9 +233,9 @@ namespace fcb
             void OnHighLatencyModeChanged (const int& latency_mode) override;
             void OnHighLatencyMessageReceived (const int& latency_mode) override;
             void OnEKFStatusReportChanged (const mavlink_ekf_status_report_t& ekf_status_report) override;
-            void OnVibrationChanged (const mavlink_vibration_t& vibration);
-            void OnADSBVechileReceived (const mavlink_adsb_vehicle_t& adsb_vehicle);
-            void OnDistanceSensorChanged (const mavlink_distance_sensor_t& distance_sensor);        
+            void OnVibrationChanged (const mavlink_vibration_t& vibration) override;
+            void OnADSBVechileReceived (const mavlink_adsb_vehicle_t& adsb_vehicle) override;
+            void OnDistanceSensorChanged (const mavlink_distance_sensor_t& distance_sensor) override;        
             
             // called from main
             void OnConnectionStatusChangedWithAndruavServer (const int status) override;
@@ -295,6 +297,9 @@ namespace fcb
             bool m_reload_tasks_on_every_reconnect = false; // defined in config file.
             uint16_t m_udp_telemetry_fixed_port = 0;
             uint64_t m_last_access_telemetry = 0;
+            /// last time a waypoint read-progress frame went out - the GCS
+            /// gets the first 0/total at once, then at most ~1 per second
+            uint64_t m_last_wp_progress_us = 0;
             /// last time the UDP proxy carried a mission write (MISSION_COUNT,
             /// item or CLEAR_ALL) from the external GCS to the FC - an
             /// unsolicited MISSION_ACK only means "foreign mission" after one
