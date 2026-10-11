@@ -114,7 +114,9 @@ bool CPreclandManager::fn_isGateOpen(const int64_t capture_time_us,
                                      const int n_tags, const bool valid) {
   // A rejection is a real reason the FC is not being fed. Report it once per
   // transition so an aborted approach is diagnosable, instead of either
-  // staying silent or spamming the console every frame.
+  // staying silent or spamming the console every frame. T11: the same
+  // transition goes to the GCS - an operator mid-landing sees why the
+  // precision-landing feed stopped, not just a console line.
   auto reject = [this](const char *reason) {
     if (m_gate_reason != reason) {
       m_gate_reason = reason;
@@ -123,6 +125,10 @@ bool CPreclandManager::fn_isGateOpen(const int64_t capture_time_us,
                 << " (rejects=" << (m_gate_reject_count + 1)
                 << " sent=" << m_sent_count << ")" << _NORMAL_CONSOLE_TEXT_
                 << std::endl;
+      de::fcb::CFCBFacade::getInstance().sendErrorMessage(
+          std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0,
+          ERROR_TYPE_ERROR_MODULE, NOTIFICATION_TYPE_WARNING,
+          std::string("PRECLAND gate closed: ") + reason);
     }
     ++m_gate_reject_count;
     return false;
@@ -173,11 +179,20 @@ bool CPreclandManager::fn_isGateOpen(const int64_t capture_time_us,
       std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_
                 << "PRECLAND gate open (auto land seq " << current_seq << ")"
                 << _NORMAL_CONSOLE_TEXT_ << std::endl;
+      de::fcb::CFCBFacade::getInstance().sendErrorMessage(
+          std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0,
+          ERROR_TYPE_ERROR_MODULE, NOTIFICATION_TYPE_INFO,
+          std::string("PRECLAND gate open (auto land seq ") +
+              std::to_string(current_seq) + ")");
     }
     m_gate_reason.clear();
   } else if (!m_gate_reason.empty()) {
     std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "PRECLAND gate open"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    de::fcb::CFCBFacade::getInstance().sendErrorMessage(
+        std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0,
+        ERROR_TYPE_ERROR_MODULE, NOTIFICATION_TYPE_INFO,
+        "PRECLAND gate open");
     m_gate_reason.clear();
   }
   return true;
