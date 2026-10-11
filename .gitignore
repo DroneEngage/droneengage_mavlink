@@ -67,3 +67,4 @@ src/test/test_command_ack
 src/test/*.o
 src/test/test_advanced_pid_controller_standalone
 src/test/test_integral_increment
+__pycache__/
