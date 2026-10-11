@@ -11,6 +11,7 @@
 #include "./helpers/utils.h"
 #include "vehicle.h"
 #include "mavlink_command.h"
+#include "mavlink_command_ack_route.h"
 #include "mavlink_waypoint_manager.h"
 #include "mavlink_ftp_manager.h"
 #include "mavlink_parameter_manager.h"
@@ -239,6 +240,17 @@ const bool mavlinksdk::CVehicle::isFCBConnected() const
 
 void mavlinksdk::CVehicle::handle_cmd_ack (const mavlink_command_ack_t& command_ack)
 {
+	const COMMAND_ACK_ROUTE route = routeCommandAck (command_ack);
+
+	// MAV_RESULT_IN_PROGRESS is not a terminal result: the pending command
+	// stays awaited (e.g. a command ack waiter) and a later terminal ACK
+	// completes it - surface progress only, never a finished/failed result.
+	if (route.is_final == false)
+	{
+		m_callback_vehicle->OnCommandProgress (command_ack.command, command_ack.progress);
+		return ;
+	}
+
 	m_callback_vehicle->OnACK (command_ack.command, command_ack.result, mavlinksdk::CMavlinkHelper::getACKError (command_ack.result));
 }
 

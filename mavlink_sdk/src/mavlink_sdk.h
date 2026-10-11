@@ -145,6 +145,14 @@ namespace mavlinksdk
             m_mavlink_events->OnACK(acknowledged_cmd, result, result_msg);
         }
 
+        inline void OnCommandProgress(const int &command, const int &progress) override
+        {
+#ifdef DEBUG
+            std::cout << _INFO_CONSOLE_TEXT << "OnCommandProgress CMD " << std::to_string(command) << " " << std::to_string(progress) << "%" << _NORMAL_CONSOLE_TEXT_ << std::endl;
+#endif
+            m_mavlink_events->OnCommandProgress(command, progress);
+        }
+
         inline void OnStatusText(const std::uint8_t &severity, const std::string &status) override
         {
 #ifdef DEBUG

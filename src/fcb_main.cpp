@@ -1305,6 +1305,15 @@ void CFCBMain::OnACK(const int &acknowledged_cmd, const int &result,
 }
 
 /**
+ * MAV_RESULT_IN_PROGRESS is not terminal - the command is still executing.
+ * Only the progress percentage reaches the GCS (as a raw COMMAND_ACK mavlink
+ * frame); a terminal ACK arrives later through OnACK.
+ */
+void CFCBMain::OnCommandProgress(const int &command, const int &progress) {
+  m_fcb_facade.sendCommandAckProgress(command, progress);
+}
+
+/**
  * Called when ardupilot flying mode changes.
  */
 void CFCBMain::OnModeChanges(const uint32_t &custom_mode,

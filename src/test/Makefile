@@ -16,6 +16,7 @@ SAVED_MISSION_GUARD_TEST_SOURCES = test_saved_mission_guard.cpp
 NAV_ADAPTER_LOGIC_TEST_SOURCES = test_nav_adapter_logic.cpp
 GEO_PROJECTION_TEST_SOURCES = test_geo_projection.cpp
 PRECLAND_GATE_TEST_SOURCES = test_precland_gate_logic.cpp
+COMMAND_ACK_TEST_SOURCES = test_command_ack.cpp
 
 # Object files
 PID_OBJECTS = advanced_pid_controller.o
@@ -39,6 +40,7 @@ GEO_PROJECTION_TARGET = test_geo_projection
 PRECLAND_GATE_TARGET = test_precland_gate_logic
 PAYLOAD_GRIPPER_TARGET = test_payload_gripper
 MISSION_MSG_FILTER_TARGET = test_mission_msg_filter
+COMMAND_ACK_TARGET = test_command_ack
 
 .PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic precland-gate
 
@@ -70,6 +72,12 @@ mission-msg-filter: $(MISSION_MSG_FILTER_TARGET)
 
 $(MISSION_MSG_FILTER_TARGET): test_mission_msg_filter.cpp ../../mavlink_sdk/src/mavlink_waypoint_manager.h
 	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 -o $@ test_mission_msg_filter.cpp
+
+# COMMAND_ACK routing: IN_PROGRESS is not terminal (TASK-11 / MV-0012)
+command-ack: $(COMMAND_ACK_TARGET)
+
+$(COMMAND_ACK_TARGET): test_command_ack.cpp ../../mavlink_sdk/src/mavlink_command_ack_route.h ../payload/ack_waiter.hpp
+	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 -o $@ test_command_ack.cpp -lpthread
 
 $(TARGET): $(PID_OBJECTS) $(TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
@@ -149,10 +157,13 @@ run-precland-gate: $(PRECLAND_GATE_TARGET)
 run-payload-gripper: $(PAYLOAD_GRIPPER_TARGET)
 	./$(PAYLOAD_GRIPPER_TARGET)
 
+run-command-ack: $(COMMAND_ACK_TARGET)
+	./$(COMMAND_ACK_TARGET)
+
 run: test
 
 clean:
-	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET)
+	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET)
 
 # Help target
 help:
@@ -166,6 +177,7 @@ help:
 	@echo "  run-wait-gate - Build and run wait-gate release test"
 	@echo "  run-saved-mission-guard - Build and run saved-mission guard test"
 	@echo "  run-payload-gripper - Build and run FC gripper ack/advert test"
+	@echo "  run-command-ack - Build and run the COMMAND_ACK routing test"
 	@echo "  run-precland-gate - Build and run the precland LANDING_TARGET gate test"
 	@echo "  run          - Same as test"
 	@echo "  clean        - Remove built files"

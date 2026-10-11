@@ -221,6 +221,7 @@ namespace fcb
             void OnServoOutputRaw(const mavlink_servo_output_raw_t& servo_output_raw, const bool& changed)  override;
             void OnMissionACK (const int& result, const int& mission_type, const std::string& result_msg)override;
             void OnACK (const int& acknowledged_cmd, const int& result, const std::string& result_msg) override;
+            void OnCommandProgress (const int& command, const int& progress) override;
             void OnWaypointReached(const int& seq) override;
             void OnWayPointReceived(const mavlink_mission_item_int_t& mission_item_int) override;
             void OnWayPointsLoadingProgress (const int& items_read, const int& items_total) override;

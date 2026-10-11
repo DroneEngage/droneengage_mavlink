@@ -416,6 +416,8 @@ void CFCBFacade::sendLocationInfo () const
         {"a", gpos.alt},            // absolute altitude in mm
         {"r", gpos.relative_alt},    // relative altitude in mm
         {"ha", gps.h_acc},          // position uncertanty in mm
+        {"v_acc", gps.v_acc},       // altitude uncertainty in mm (UINT32_MAX = unknown)
+        {"vel_acc", gps.vel_acc},   // speed uncertainty in mm/s (UINT32_MAX = unknown)
         {"y", gps.yaw},             // yaw in cdeg
         // {"gs", groundspeed}, // ground speed
         // {"ws", windspeed}   
@@ -757,6 +759,25 @@ std::int64_t CFCBFacade::sendUdpProxyMavlink(const mavlink_message_t& mavlink_me
     return udp_client.sendMSG (buf, len);
 }
 
+
+
+/**
+ * @brief Forwards a COMMAND_ACK progress update (MAV_RESULT_IN_PROGRESS) to
+ * the GCS as a raw mavlink frame over TYPE_AndruavMessage_MAVLINK - the same
+ * channel sendNavInfo telemetry uses. progress 255 (unknown) is not forwarded.
+ */
+void CFCBFacade::sendCommandAckProgress(const int& command, const int& progress) const
+{
+    if (progress == 255) return ; // 255 = progress unknown, nothing to report
+
+    mavlink_message_t mavlink_message;
+    mavlink_msg_command_ack_pack (m_vehicle.getSysId(), m_vehicle.getCompId(), &mavlink_message,
+        command, MAV_RESULT_IN_PROGRESS, progress, 0, 0, 0);
+
+    sendMavlinkData (std::string(), mavlink_message);
+
+    return ;
+}
 
 
 void CFCBFacade::sendMavlinkData(const std::string&target_party_id, const mavlink_message_t& mavlink_message)  const

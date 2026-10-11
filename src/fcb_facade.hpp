@@ -102,6 +102,7 @@ namespace fcb
             void sendWayPoints(const std::string&target_party_id) const;
             void sendWayPointsProgress(const std::string&target_party_id, const std::string& phase, const int& items_read, const int& items_total) const;
             void sendMavlinkData(const std::string&target_party_id, const mavlink_message_t& mavlink_message)  const;
+            void sendCommandAckProgress(const int& command, const int& progress) const;
             void sendMavlinkData_3(const std::string&target_party_id, const mavlink_message_t& mavlink_message1, const mavlink_message_t& mavlink_message2, const mavlink_message_t& mavlink_message3)  const;
             void sendMavlinkData_Packed(const std::string&target_party_id, const mavlink_message_t* mavlink_message, const uint16_t count, const bool& internal_message)  const;
             void sendServoReadings(const std::string&target_party_id) const;

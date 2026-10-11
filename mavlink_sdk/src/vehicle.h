@@ -102,6 +102,7 @@ namespace mavlinksdk
         virtual void OnArmed (const bool& armed, const bool& ready_to_arm)                                                              {};
         virtual void OnFlying (const bool& isFlying)                                                                                    {};
         virtual void OnACK (const int& acknowledged_cmd, const int& result, const std::string& result_msg)                              {};
+        virtual void OnCommandProgress (const int& command, const int& progress)                                                       {};
         virtual void OnStatusText (const std::uint8_t& severity, const std::string& status)                                             {};
         virtual void OnModeChanges(const uint32_t& custom_mode, const int& firmware_type, const MAV_AUTOPILOT& autopilot)               {};
         virtual void OnHomePositionUpdated(const mavlink_home_position_t& home_position)                                                {};

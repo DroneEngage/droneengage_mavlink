@@ -23,6 +23,7 @@ namespace mavlinksdk
         virtual void OnArmed  (const bool& armed, const bool& ready_to_arm)                                                                           {};
         virtual void OnFlying (const bool& isFlying)                                                                        {};
         virtual void OnACK    (const int& acknowledged_cmd, const int& result, const std::string& result_msg)               {};
+        virtual void OnCommandProgress (const int& command, const int& progress)                                            {};
         virtual void OnStatusText (const std::uint8_t& severity, const std::string& status)                                 {};
         /*
         * vehicle_mode = mavlinksdk::CMavlinkHelper::getMode (m_heartbeat.custom_mode, m_firmware_type)
