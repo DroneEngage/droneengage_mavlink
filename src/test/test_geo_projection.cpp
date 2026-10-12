@@ -11,8 +11,8 @@
 #include <vector>
 // shared pure projector (SU-04: moved into de_common)
 #include "../de_common/helpers/geo_projection.hpp"
-// shared 1078 box reader (B4-01)
-#include "../de_common/helpers/ai_box.hpp"
+// shared projector core (obs -> detect.detected) used by de_mavlink's CGeoProjector
+#include "../de_common/helpers/geo_projector_core.hpp"
 
 using namespace de::geo;
 
@@ -326,31 +326,64 @@ bool test_k1_k2_distortion ()
  * must not move the projection - and resolves its own class name while
  * a legacy box falls back to the selected class.
  */
-bool test_classed_box_parse ()
+/// a vehicle-style pose source: pitched/yawed vehicle, optional rangefinder
+struct VehiclePose : IPoseSource
 {
-    std::cout << "Testing: B4-01 classed box parses like the legacy box" << std::endl;
+    GeoPoseFix fix;
+    bool poseAt (const uint64_t, GeoPoseFix& out) override { out = fix; return true; }
+};
 
-    const Json_de legacy = Json_de::parse(
-        R"({"x":0.4,"y":0.5,"w":0.2,"h":0.1,"conf":0.8})");
-    const Json_de generic = Json_de::parse(
-        R"({"x":0.4,"y":0.5,"w":0.2,"h":0.1,"confidence":0.8,
-            "class_id":2,"class_name":"car","px":10,"py":20,"tm":123})");
+/// the shared core must project exactly what geoProjectToGround does for the
+/// same inputs, and pick the camera (mount) by the frame's cam_id
+bool test_core_projects_obs_through_pose_source ()
+{
+    std::cout << "Testing: shared core == geoProjectToGround; mount picked by cam_id; rangefinder passed" << std::endl;
 
-    de::ai::AiBox a, b;
-    ASSERT_TRUE(de::ai::aiBoxParse(legacy, a));
-    ASSERT_TRUE(de::ai::aiBoxParse(generic, b));
+    CGeoProjectorCore core;
+    uint64_t now = 100000000;
+    std::vector<nlohmann::json> events;
+    core.fn_now_us = [&now]() { return now; };
+    core.fn_fire_event = [&events](const nlohmann::json& p) { events.push_back(p); };
+    core.init(nlohmann::json::parse(R"({"enabled":true,"min_conf":0.5,
+        "cameras":{"DOWN":{"mount_pitch_deg":-90},"FWD":{"mount_pitch_deg":-45}}})"));
 
-    const double ua = geoBoxToCentered(a.x) + a.w / 2.0;
-    const double va = geoBoxToCentered(a.y) + a.h / 2.0;
-    const double ub = geoBoxToCentered(b.x) + b.w / 2.0;
-    const double vb = geoBoxToCentered(b.y) + b.h / 2.0;
-    ASSERT_NEAR(ua, ub, 1e-12);
-    ASSERT_NEAR(va, vb, 1e-12);
-    ASSERT_NEAR(b.confidence, 0.8, 1e-9);
+    VehiclePose vp;
+    vp.fix.att  = {0.05, 0.1, 1.0};
+    vp.fix.pose = {LAT, LNG, 80.0};
 
-    const std::vector<std::string> names = {"person", "bicycle", "car"};
-    ASSERT_TRUE(de::ai::aiBoxClassName(b, names, "person") == "car");
-    ASSERT_TRUE(de::ai::aiBoxClassName(a, names, "person") == "person");
+    auto frame = [&](const std::string& cam, const int trk) {
+        return nlohmann::json{{"cam_id", cam}, {"tm_capture", now}, {"obs", {
+            {{"cls", "person"}, {"conf", 0.8}, {"trk", trk}, {"box", {0.55, 0.50, 0.1, 0.1}}}}}};
+    };
+
+    // reference computed with the math directly
+    const GeoCameraParams cam;
+    const GeoProjectionResult ref = geoProjectToGround(
+        geoBoxToCentered(0.55) + 0.05, geoBoxToCentered(0.50) + 0.05, 0.1, 0.1,
+        cam, GeoMountParams{-90.0, 0.0, 0.0}, vp.fix.att, vp.fix.pose, 2.0, 2.0, -1.0);
+    ASSERT_TRUE(ref.ok);
+
+    ASSERT_TRUE(core.onObservations(frame("DOWN", 1), vp) == 1);
+    ASSERT_TRUE(events.size() == 1);
+    ASSERT_NEAR(events[0]["pos"][0].get<double>(), ref.lat, 1e-9);
+    ASSERT_NEAR(events[0]["pos"][1].get<double>(), ref.lng, 1e-9);
+    ASSERT_NEAR(events[0]["unc_m"].get<double>(), ref.unc_m, 1e-9);
+    ASSERT_TRUE(events[0]["trk"] == 1 && events[0]["cam_id"] == "DOWN" && events[0]["class"] == "person");
+
+    // the same box on the forward-pitched camera lands elsewhere
+    ASSERT_TRUE(core.onObservations(frame("FWD", 2), vp) == 1);
+    ASSERT_TRUE(geoDistanceM(events[0]["pos"][0].get<double>(), events[0]["pos"][1].get<double>(),
+                             events[1]["pos"][0].get<double>(), events[1]["pos"][1].get<double>()) > 5.0);
+
+    // rangefinder: with the ray near vertical the measured range replaces the altitude
+    now += 6000000;
+    vp.fix.att = {0.0, 0.0, 0.0};
+    vp.fix.rangefinder_m = 40.0;
+    const GeoProjectionResult ref_rf = geoProjectToGround(
+        geoBoxToCentered(0.55) + 0.05, geoBoxToCentered(0.50) + 0.05, 0.1, 0.1,
+        cam, GeoMountParams{-90.0, 0.0, 0.0}, vp.fix.att, vp.fix.pose, 2.0, 2.0, 40.0);
+    ASSERT_TRUE(core.onObservations(frame("DOWN", 1), vp) == 1);
+    ASSERT_NEAR(events.back()["range_m"].get<double>(), ref_rf.ground_range_m, 1e-9);
 
     std::cout << "passed" << std::endl;
     return true;
@@ -369,7 +402,7 @@ int main ()
     if (!test_rangefinder_overrides_altitude()) failed++;
     if (!test_pinhole_reference())              failed++;
     if (!test_k1_k2_distortion())               failed++;
-    if (!test_classed_box_parse())              failed++;
+    if (!test_core_projects_obs_through_pose_source()) failed++;
 
     if (failed == 0) {
         std::cout << "All geo-projection tests PASSED!" << std::endl;

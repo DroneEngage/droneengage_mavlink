@@ -442,18 +442,14 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
     mission::CNavAdapter::getInstance().handleActionMessage(cmd);
   } break;
 
-  // P3-07: the AI/tracker traffic feeds the geo projector (class list,
-  // selected class, best-object box)
-  case TYPE_AndruavMessage_AI_Recognition_ACTION: {
-    geo::CGeoProjector::getInstance().onAIAction(cmd);
-  } break;
-
+  // P3-07: the perception traffic feeds the geo projector (AI status,
+  // observation frames)
   case TYPE_AndruavMessage_AI_Recognition_STATUS: {
     geo::CGeoProjector::getInstance().onAIStatus(cmd);
   } break;
 
-  case TYPE_AndruavMessage_AI_Recognition_TargetLocation: {
-    geo::CGeoProjector::getInstance().onAITargetLocation(cmd);
+  case TYPE_AndruavMessage_AI_OBSERVATIONS: {
+    geo::CGeoProjector::getInstance().onObservations(cmd);
   } break;
 
   case TYPE_AndruavMessage_GeoFence: {

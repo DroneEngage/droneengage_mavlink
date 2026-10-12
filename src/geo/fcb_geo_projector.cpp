@@ -1,145 +1,51 @@
-#include <chrono>
-#include <cmath>
 #include <iostream>
 
-#include "../de_common/de_databus/messages.hpp"
-#include "../de_common/helpers/ai_box.hpp"
 #include "../de_common/helpers/colors.hpp"
 #include "../de_common/helpers/helpers.hpp"
-#include "../defines.hpp"
 #include "../fcb_facade.hpp"
 #include "../version.h"
 #include "fcb_geo_projector.hpp"
 
 using namespace de::fcb::geo;
-using namespace de::geo;
 
-/// pose ring buffer depth (us) - covers latency_ms with margin
+/// pose ring buffer depth (us) - covers the frame time window with margin
 static constexpr uint64_t POSE_WINDOW_US   = 2000000;
 /// don't store more than one sample per 20 ms
 static constexpr uint64_t SAMPLE_PERIOD_US = 20000;
-/// re-report a steady detection after this gap (us)
-static constexpr uint64_t STEADY_RESEND_US = 5000000;
 
 
-void CGeoProjector::init (const Json_de& config)
+CGeoProjector::CGeoProjector ()
 {
-    if (!config.is_object()) return;
-
-    m_config.enabled         = config.value("enabled",         m_config.enabled);
-    m_config.hfov_deg        = config.value("hfov_deg",        m_config.hfov_deg);
-    m_config.vfov_deg        = config.value("vfov_deg",        m_config.vfov_deg);
-    m_config.k1              = config.value("k1",              m_config.k1);
-    m_config.k2              = config.value("k2",              m_config.k2);
-    m_config.mount_pitch_deg = config.value("mount_pitch_deg", m_config.mount_pitch_deg);
-    m_config.mount_yaw_deg   = config.value("mount_yaw_deg",   m_config.mount_yaw_deg);
-    m_config.mount_roll_deg  = config.value("mount_roll_deg",  m_config.mount_roll_deg);
-    m_config.latency_ms      = config.value("latency_ms",      m_config.latency_ms);
-    m_config.min_conf        = config.value("min_conf",        m_config.min_conf);
-    m_config.rate_hz         = config.value("rate_hz",         m_config.rate_hz);
-    m_config.sigma_att_deg   = config.value("sigma_att_deg",   m_config.sigma_att_deg);
-    m_config.sigma_alt_m     = config.value("sigma_alt_m",     m_config.sigma_alt_m);
+    m_core.fn_now_us        = []() { return get_time_usec_monotonic(); };
+    m_core.fn_publish_state = [](const Json_de& s) { CFCBFacade::getInstance().publishState("detect", s); };
+    m_core.fn_fire_event    = [](const Json_de& p) { CFCBFacade::getInstance().fireEvent("detect", "detected", p); };
 }
 
 
 Json_de CGeoProjector::buildAdvert () const
 {
-    const Json_de actions =
-    {
-        {"enable",  {{"desc", "Turn the AI-detection ground projector on"}}},
-        {"disable", {{"desc", "Turn the AI-detection ground projector off"}}}
-    };
-
-    const Json_de events =
-    {
-        {"detected", {
-            {"desc", "An AI detection was projected to the ground"},
-            {"payload", {
-                {"class",   {{"type", "string"}, {"optional", true},
-                             {"desc", "selected class name or null"}}},
-                {"conf",    {{"type", "number"}}},
-                {"pos",     {{"type", "geo"}, {"desc", "[lat,lng,0]"}}},
-                {"unc_m",   {{"type", "number"}, {"desc", "~95% radius (m)"}}},
-                {"range_m", {{"type", "number"}, {"desc", "horizontal distance (m)"}}},
-                {"src",     {{"type", "enum"}, {"values", {"ai"}}}}
-            }}
-        }}
-    };
-
-    const Json_de state =
-    {
-        {"enabled",        {{"type", "bool"}}},
-        {"ai",             {{"type", "enum"},
-                            {"values", {"lost", "detected", "enabled", "disabled"}},
-                            {"optional", true},
-                            {"desc", "last AI_Recognition_STATUS seen"}}},
-        {"last_fix_age_s", {{"type", "number"},
-                            {"desc", "seconds since the last projected detection"}}}
-    };
-
-    return
-    {
-        {"schema",  "de.cap/1"},
-        {"ns",      "detect"},
-        {"module",  "droneengage_mavlink"},
-        {"ver",     std::string(version_string)},
-        {"actions", actions},
-        {"events",  events},
-        {"state",   state}
-    };
+    return m_core.buildAdvert("droneengage_mavlink", std::string(version_string));
 }
 
 
-Json_de CGeoProjector::onCapabilityInvoke (const std::string& id,
-                                           const std::string& ns,
-                                           const std::string& act,
-                                           const Json_de& params,
-                                           std::string& err)
+Json_de CGeoProjector::onCapabilityInvoke (const std::string&, const std::string& ns,
+                                           const std::string& act, const Json_de&, std::string& err)
 {
-    (void) id; (void) params;
+    const bool was = m_core.isEnabled();
+    const Json_de result = m_core.invoke(ns, act, err);
 
-    if (ns != "detect")
+    if (err.empty() && (was != m_core.isEnabled()))
     {
-        err = "unknown namespace " + ns;
-        return Json_de::object();
+        std::cout << _INFO_CONSOLE_BOLD_TEXT << "geo_projection: "
+                  << (m_core.isEnabled() ? "enabled" : "disabled") << _NORMAL_CONSOLE_TEXT_ << std::endl;
     }
-
-    if (act == "enable")
-    {
-        setEnabled(true);
-        return {{"enabled", true}};
-    }
-
-    if (act == "disable")
-    {
-        setEnabled(false);
-        return {{"enabled", false}};
-    }
-
-    err = "unknown action " + ns + "." + act;
-    return Json_de::object();
-}
-
-
-void CGeoProjector::setEnabled (const bool enabled)
-{
-    if (m_config.enabled == enabled) return;
-    m_config.enabled = enabled;
-
-    if (m_caps_advertised)
-    {
-        CFCBFacade::getInstance().publishState("detect", {{"enabled", enabled}});
-    }
-
-    std::cout << _INFO_CONSOLE_BOLD_TEXT << "geo_projection: "
-              << (enabled ? "enabled" : "disabled") << _NORMAL_CONSOLE_TEXT_
-              << std::endl;
+    return result;
 }
 
 
 void CGeoProjector::onMavlinkMessage (const mavlink_message_t& mavlink_message)
 {
-    if (!m_config.enabled) return;
+    if (!m_core.isEnabled()) return;
 
     if ((mavlink_message.msgid != MAVLINK_MSG_ID_ATTITUDE) &&
         (mavlink_message.msgid != MAVLINK_MSG_ID_GLOBAL_POSITION_INT))
@@ -154,259 +60,43 @@ void CGeoProjector::onMavlinkMessage (const mavlink_message_t& mavlink_message)
     const mavlink_global_position_int_t& pos = vehicle.getMsgGlobalPositionInt();
 
     GeoPoseSample s;
-    s.t_mono_us     = now;
-    s.att.roll_rad  = att.roll;
-    s.att.pitch_rad = att.pitch;
-    s.att.yaw_rad   = att.yaw;
-    s.pose.lat_deg  = pos.lat / 1e7;
-    s.pose.lng_deg  = pos.lon / 1e7;
-    s.pose.rel_alt_m = pos.relative_alt / 1000.0;
+    s.t_mono_us      = now;
+    s.att            = {att.roll, att.pitch, att.yaw};
+    s.pose           = {pos.lat / 1e7, pos.lon / 1e7, pos.relative_alt / 1000.0};
 
     m_samples.push_back(s);
-    while (!m_samples.empty() &&
-           (now - m_samples.front().t_mono_us > POSE_WINDOW_US))
+    while (!m_samples.empty() && (now - m_samples.front().t_mono_us > POSE_WINDOW_US))
     {
         m_samples.pop_front();
     }
 }
 
 
-/**
- * ~1 Hz housekeeping from CFCBMain::loopScheduler: keep "last_fix_age_s"
- * current so the GCS sees the fix age growing between events.
- */
-void CGeoProjector::tick ()
+bool CGeoProjector::poseAt (const uint64_t t_frame_us, de::geo::GeoPoseFix& out)
 {
-    if (!m_caps_advertised || !m_config.enabled) return;
+    if (m_samples.empty()) return false;
 
-    const uint64_t now = get_time_usec_monotonic();
-    if (now - m_last_state_pub_us < 1000000) return;
-    m_last_state_pub_us = now;
-
-    if (m_last_fix_us == 0) return;
-
-    CFCBFacade::getInstance().publishState(
-        "detect", {{"last_fix_age_s", (now - m_last_fix_us) / 1e6}});
-}
-
-
-const GeoPoseSample* CGeoProjector::sampleAt (const uint64_t t_mono_us) const
-{
-    if (m_samples.empty()) return nullptr;
-
+    // the sample closest in time to the frame
     const GeoPoseSample* best = &m_samples.front();
-    uint64_t best_d = (t_mono_us > best->t_mono_us)
-        ? t_mono_us - best->t_mono_us : best->t_mono_us - t_mono_us;
-
+    uint64_t best_d = UINT64_MAX;
     for (const GeoPoseSample& s : m_samples)
     {
-        const uint64_t d = (t_mono_us > s.t_mono_us)
-            ? t_mono_us - s.t_mono_us : s.t_mono_us - t_mono_us;
-        if (d < best_d)
-        {
-            best = &s;
-            best_d = d;
-        }
+        const uint64_t d = (t_frame_us > s.t_mono_us) ? t_frame_us - s.t_mono_us : s.t_mono_us - t_frame_us;
+        if (d < best_d) { best = &s; best_d = d; }
     }
+    out.att  = best->att;
+    out.pose = best->pose;
 
-    return best;
-}
-
-
-const char* CGeoProjector::aiStateName (const int status)
-{
-    switch (status)
-    {
-        case TrackingTarget_STATUS_AI_Recognition_LOST:      return "lost";
-        case TrackingTarget_STATUS_AI_Recognition_DETECTED:  return "detected";
-        case TrackingTarget_STATUS_AI_Recognition_ENABLED:   return "enabled";
-        case TrackingTarget_STATUS_AI_Recognition_DISABLED:  return "disabled";
-        default:                                             return "disabled";
-    }
-}
-
-
-void CGeoProjector::onAIAction (const Json_de& cmd)
-{
-    // learn the selected classes: AI_Recognition_ACTION a=SEARCH, i=[indices]
-    if (!cmd.contains("a") || !cmd["a"].is_number_integer()) return;
-    if (cmd["a"].get<int>() != TrackingTarget_ACTION_AI_Recognition_SEARCH) return;
-    if (!cmd.contains("i") || !cmd["i"].is_array()) return;
-
-    m_selected_indices.clear();
-    for (const Json_de& idx : cmd["i"])
-    {
-        if (idx.is_number_integer()) m_selected_indices.push_back(idx.get<int>());
-    }
-}
-
-
-void CGeoProjector::onAIStatus (const Json_de& cmd)
-{
-    if (!cmd.contains("a") || !cmd["a"].is_number_integer()) return;
-    const int a = cmd["a"].get<int>();
-
-    if (a == TrackingTarget_STATUS_AI_Recognition_CLASS_LIST)
-    {
-        m_class_names.clear();
-        if (cmd.contains("c") && cmd["c"].is_array())
-        {
-            for (const Json_de& n : cmd["c"])
-            {
-                if (n.is_string()) m_class_names.push_back(n.get<std::string>());
-            }
-        }
-        return;
-    }
-
-    if (a == m_ai_status) return;
-    m_ai_status = a;
-
-    if (m_caps_advertised)
-    {
-        CFCBFacade::getInstance().publishState(
-            "detect", {{"ai", aiStateName(a)}});
-    }
-}
-
-
-void CGeoProjector::onAITargetLocation (const Json_de& cmd)
-{
-    if (!m_config.enabled) return;
-
-    // best object box: b {x,y,w,h} 0..1 top-left corner; optional conf,
-    // class_id/class_name (B4-01) and tm
-    if (!cmd.contains("b") || !cmd["b"].is_object()) return;
-    const Json_de& b = cmd["b"];
-
-    de::ai::AiBox box;
-    if (!de::ai::aiBoxParse(b, box)) return;
-
-    if (box.confidence < m_config.min_conf) return;
-
-    // B4-01: the detected class wins; a legacy box falls back to the
-    // 1076-selected class
-    const std::string cls = de::ai::aiBoxClassName(box, m_class_names,
-                                                 selectedClassName());
-    const double u = geoBoxToCentered(box.x) + box.w / 2.0;
-    const double v = geoBoxToCentered(box.y) + box.h / 2.0;
-
-    const uint64_t now = get_time_usec_monotonic();
-    uint64_t t_frame = now - (uint64_t) m_config.latency_ms * 1000;
-    bool has_tm = false;
-    if (b.contains("tm") && b["tm"].is_number())
-    {
-        t_frame = b["tm"].get<uint64_t>();
-        has_tm = true;
-    }
-
-    emitDetection(u, v, box.w, box.h, box.confidence, cls, t_frame, has_tm);
-}
-
-
-void CGeoProjector::emitDetection (const double u, const double v,
-                                   const double bw, const double bh,
-                                   const double conf,
-                                   const std::string& cls,
-                                   const uint64_t t_frame_us,
-                                   const bool has_tm)
-{
-    const GeoPoseSample* sample = sampleAt(t_frame_us);
-    if (sample == nullptr)
-    {
-        #ifdef DDEBUG
-        std::cout << "geo_projection: no pose sample for detection" << std::endl;
-        #endif
-        return;
-    }
-
-    // downward rangefinder when the ray is near vertical (handled inside
-    // geoProjectToGround); getLidarAltitude reports cm
-    double rangefinder_m = -1.0;
+    // downward rangefinder when the ray is near vertical (used inside geoProjectToGround); lidar reports cm
+    out.rangefinder_m = -1.0;
     mavlinksdk::CVehicle& vehicle = mavlinksdk::CVehicle::getInstance();
     if (vehicle.hasLidarAltitude())
     {
         const mavlink_distance_sensor_t& lidar = vehicle.getLidarAltitude();
-        if ((lidar.current_distance > lidar.min_distance) &&
-            (lidar.current_distance < lidar.max_distance))
+        if ((lidar.current_distance > lidar.min_distance) && (lidar.current_distance < lidar.max_distance))
         {
-            rangefinder_m = lidar.current_distance / 100.0;
+            out.rangefinder_m = lidar.current_distance / 100.0;
         }
     }
-
-    const GeoCameraParams cam  = {m_config.hfov_deg, m_config.vfov_deg,
-                                  m_config.k1, m_config.k2};
-    const GeoMountParams mount = {m_config.mount_pitch_deg,
-                                  m_config.mount_yaw_deg,
-                                  m_config.mount_roll_deg};
-
-    const GeoProjectionResult r = geoProjectToGround(
-        u, v, bw, bh, cam, mount, sample->att, sample->pose,
-        m_config.sigma_att_deg, m_config.sigma_alt_m, rangefinder_m);
-    if (!r.ok) return;
-
-    // a successful projection counts as a fix even if the event is throttled
-    const uint64_t now = get_time_usec_monotonic();
-    m_last_fix_us = now;
-
-    // per-class throttle on the DETECTED class (B4-01): rate_hz cap +
-    // moved-or-5s gate
-    ThrottleEntry& te = m_throttle[cls.empty() ? "*" : cls];
-
-    const uint64_t period_us = (m_config.rate_hz > 0.0)
-        ? (uint64_t) (1000000.0 / m_config.rate_hz) : 0;
-    // re-emit when the fix moved by more than the PREVIOUS uncertainty
-    const double move_gate_m = (te.last_unc_m > 0.0) ? te.last_unc_m : r.unc_m;
-    const bool moved =
-        geoDistanceM(te.last_lat, te.last_lng, r.lat, r.lng) > move_gate_m;
-    const bool steady_timeout = (now - te.last_sent_us) >= STEADY_RESEND_US;
-
-    if ((te.last_sent_us != 0) &&
-        ((now - te.last_sent_us < period_us) || (!moved && !steady_timeout)))
-    {
-        return;
-    }
-
-    te.last_sent_us = now;
-    te.last_lat = r.lat;
-    te.last_lng = r.lng;
-    te.last_unc_m = r.unc_m;
-
-    Json_de payload =
-    {
-        {"conf",    conf},
-        {"pos",     {r.lat, r.lng, 0}},
-        {"unc_m",   r.unc_m},
-        {"range_m", r.ground_range_m},
-        {"src",     "ai"}
-    };
-    if (!cls.empty())
-    {
-        payload["class"] = cls;
-    }
-    else
-    {
-        payload["class"] = nullptr;
-    }
-
-    CFCBFacade::getInstance().fireEvent("detect", "detected", payload);
-    m_last_state_pub_us = now;
-
-    #ifdef DEBUG
-    std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "detect.detected "
-              << (cls.empty() ? "?" : cls) << " @ " << r.lat << "," << r.lng
-              << " range=" << r.ground_range_m << " unc=" << r.unc_m
-              << (has_tm ? " (tm)" : "") << _NORMAL_CONSOLE_TEXT_ << std::endl;
-    #endif
-}
-
-
-std::string CGeoProjector::selectedClassName () const
-{
-    // the class name only when exactly one class is selected and its name
-    // is known from the class-list traffic
-    if (m_selected_indices.size() != 1) return std::string();
-    const int idx = m_selected_indices[0];
-    if ((idx < 0) || (idx >= (int) m_class_names.size())) return std::string();
-    return m_class_names[idx];
+    return true;
 }
