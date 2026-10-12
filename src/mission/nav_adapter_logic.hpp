@@ -514,10 +514,63 @@ inline std::vector<std::string> navPreflightReasons (const NavPreflightInput& in
     return reasons;
 }
 
+// =============================================================== TASK-13
+// the "mode" status gate: a freshly started process reports the
+// memset-zero ANDRUAV_VEHICLE_INFO (mode 0, disarmed, not flying) until
+// the first real FC HEARTBEAT fills it. de_comm kept running across our
+// restart, so that zeroed snapshot counts as a genuine disarm - no
+// "mode" status may leave before the first heartbeat. The gate starts
+// "never sent" so the first post-heartbeat report is exactly one
+// snapshot.
+
+/// last reported {mode,armed,flying,dp,do} tuple; all -1 = never sent
+struct NavModeGate
+{
+    int mode   = -1;
+    int armed  = -1;
+    int flying = -1;
+    int dp     = -1;
+    int dop    = -1;
+};
+
+/// any "mode" snapshot allowed? only once this process received an FC
+///  HEARTBEAT (CVehicle::getMessageTime(MAVLINK_MSG_ID_HEARTBEAT) != 0)
+inline bool navModeStatusReady (const bool fc_heartbeat_seen)
+{
+    return fc_heartbeat_seen;
+}
+
+/// record a tuple about to be reported (sendModeStatus) so the tick's
+///  diff does not send it again
+inline void navModeStatusSent (NavModeGate& g, const int mode, const int armed,
+                               const int flying, const int dp, const int dop)
+{
+    g.mode = mode; g.armed = armed; g.flying = flying;
+    g.dp = dp;     g.dop = dop;
+}
+
+/// tick decision: heartbeat seen AND the tuple differs from the last
+///  report (a never-sent tuple always differs -> exactly one snapshot
+///  after the first heartbeat); records the tuple when due
+inline bool navModeStatusDue (NavModeGate& g, const bool fc_heartbeat_seen,
+                              const int mode, const int armed, const int flying,
+                              const int dp, const int dop)
+{
+    if (!navModeStatusReady(fc_heartbeat_seen)) return false;
+    if (mode == g.mode && armed == g.armed && flying == g.flying &&
+        dp == g.dp && dop == g.dop) return false;
+    navModeStatusSent(g, mode, armed, flying, dp, dop);
+    return true;
+}
+
 /**
  * @brief MISSION_CURRENT.total watcher - detects a mission another GCS wrote
  *  over its own telemetry link (the only broadcast trace ArduPilot leaves).
- *  relearn: a transfer of ours is running / just ended, or first sight.
+ *  msg_seen: a real MISSION_CURRENT has reached this process
+ *  (CVehicle::getMessageTime(MAVLINK_MSG_ID_MISSION_CURRENT) != 0) - until
+ *  then `total` is the memset-zero struct and must never be learned
+ *  (TASK-14). relearn: a transfer of ours is running / just ended, first
+ *  sight, or the FC link just came back.
  *  A new count must hold still for stable_us (ArduPilot grows the count
  *  WHILE the other GCS uploads) before it counts as an external change.
  *  Returns true when an external change is confirmed.
@@ -529,10 +582,12 @@ struct NavTotalWatch
     uint64_t pending_since_us = 0;
 };
 
-inline bool navTotalWatchStep (NavTotalWatch& w, const int total,
-                               const bool relearn, const uint64_t now_us,
+inline bool navTotalWatchStep (NavTotalWatch& w, const bool msg_seen,
+                               const int total, const bool relearn,
+                               const uint64_t now_us,
                                const uint64_t stable_us = 2000000ULL)
 {
+    if (!msg_seen) return false;   // TASK-14: never learn the zeroed struct
     if (w.known < 0 || relearn)
     {
         w.known = total;

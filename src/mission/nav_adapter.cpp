@@ -1657,11 +1657,15 @@ void CNavAdapter::onWaypointReached (const int& seq)
  */
 void CNavAdapter::sendModeStatus ()
 {
+    // TASK-13: until the first real FC HEARTBEAT the vehicle info is
+    // memset zeroes - reporting it tells a still-running de_comm the
+    // vehicle disarmed while the FC is flying. Every send path (this
+    // one, the registration ack, the hello probe) gates on it.
+    const bool fc_seen = mavlinksdk::CVehicle::getInstance()
+        .getMessageTime(MAVLINK_MSG_ID_HEARTBEAT) != 0;
+    if (!navModeStatusReady(fc_seen)) return;
     const ANDRUAV_VEHICLE_INFO& vi =
         CFCBMain::getInstance().getAndruavVehicleInfo();
-    m_last_mode   = vi.flying_mode;
-    m_last_armed  = vi.is_armed ? 1 : 0;
-    m_last_flying = vi.is_flying ? 1 : 0;
     // "dp": DE-Pilot is flying the drone (higher-level owner above the AP
     // mode) - the supervisor refuses resume while it is set. P4B-11: a
     // mission hold (op 5) keeps dp false so an old de_comm reads it as
@@ -1670,8 +1674,8 @@ void CNavAdapter::sendModeStatus ()
         de::fcb::depilot::CDEPilotManager::getInstance();
     const int dop = (int) dp_mgr.getCurrentOperation();
     const bool dp = navDpFlag(dp_mgr.getActive(), dop);
-    m_last_dp     = dp ? 1 : 0;
-    m_last_do     = dop;
+    navModeStatusSent(m_mode_gate, vi.flying_mode, vi.is_armed ? 1 : 0,
+                      vi.is_flying ? 1 : 0, dp ? 1 : 0, dop);
     sendStatusField({{"e", "mode"},
                      {"mode", vi.flying_mode},
                      {"armed", vi.is_armed},
@@ -1695,8 +1699,12 @@ void CNavAdapter::onTick ()
         de::fcb::depilot::CDEPilotManager::getInstance();
     const int dop = (int) dp_mgr.getCurrentOperation();
     const int dp = navDpFlag(dp_mgr.getActive(), dop) ? 1 : 0;
-    if (vi.flying_mode != m_last_mode || armed != m_last_armed ||
-        flying != m_last_flying || dp != m_last_dp || dop != m_last_do)
+    // TASK-13: held back until the first FC HEARTBEAT - the diff vs the
+    // never-sent tuple then sends exactly one snapshot
+    const bool fc_seen = mavlinksdk::CVehicle::getInstance()
+        .getMessageTime(MAVLINK_MSG_ID_HEARTBEAT) != 0;
+    if (navModeStatusDue(m_mode_gate, fc_seen, vi.flying_mode, armed, flying,
+                         dp, dop))
     {
         sendModeStatus();
     }
@@ -1780,6 +1788,13 @@ void CNavAdapter::onTick ()
     //      the upload ACK / "Flight plan received" to the uploading link
     //      only). A count change we did not cause = foreign mission.
     {
+        mavlinksdk::CVehicle& vehicle = mavlinksdk::CVehicle::getInstance();
+        const bool fc_up = vehicle.isFCBConnected();
+        // TASK-14: the memset-zero struct is fed until the first real
+        // MISSION_CURRENT arrives - the watch must learn the real total,
+        // never the zeroed one
+        const bool mc_seen =
+            vehicle.getMessageTime(MAVLINK_MSG_ID_MISSION_CURRENT) != 0;
         const mavlink_mission_current_t& cur =
             mavlinksdk::CMavlinkWayPointManager::getInstance().getMissionCurrent();
         const bool idle = mavlinksdk::CMavlinkWayPointManager::getInstance().getState()
@@ -1787,8 +1802,14 @@ void CNavAdapter::onTick ()
         bool external = false;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
+            // TASK-14: the FC link is back - whatever the mission did
+            // while we were deaf re-learns as the new baseline, it is not
+            // an "another GCS" change
+            if (fc_up && !m_fcb_link_up)
+                m_total_rebase_until_us = now + 3000000ULL;
+            m_fcb_link_up = fc_up;
             external = navTotalWatchStep(
-                m_total_watch, (int) cur.total,
+                m_total_watch, mc_seen, (int) cur.total,
                 now < m_total_rebase_until_us || !idle, now);
         }
         if (external) onExternalMissionChange("count");

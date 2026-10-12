@@ -572,22 +572,68 @@ bool test_total_watch ()
     std::cout << "Testing: MISSION_CURRENT.total watcher..." << std::endl;
     NavTotalWatch w;
     const uint64_t S = 1000000ULL;
-    ASSERT_TRUE(!navTotalWatchStep(w, 23, false, 0));        // first sight learns
-    ASSERT_TRUE(!navTotalWatchStep(w, 23, false, 1 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 23, false, 0));   // first sight learns
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 23, false, 1 * S));
     // our own write: relearn, never external
-    ASSERT_TRUE(!navTotalWatchStep(w, 8, true, 2 * S));
-    ASSERT_TRUE(!navTotalWatchStep(w, 8, false, 3 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 8, true, 2 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 8, false, 3 * S));
     // another GCS uploads: the count grows during the upload...
-    ASSERT_TRUE(!navTotalWatchStep(w, 3, false, 10 * S));
-    ASSERT_TRUE(!navTotalWatchStep(w, 5, false, 10 * S + S / 2));
-    ASSERT_TRUE(!navTotalWatchStep(w, 7, false, 11 * S));
-    ASSERT_TRUE(!navTotalWatchStep(w, 7, false, 12 * S));     // stable 1 s: not yet
-    ASSERT_TRUE(navTotalWatchStep(w, 7, false, 13 * S));      // stable 2 s: external
-    ASSERT_TRUE(!navTotalWatchStep(w, 7, false, 14 * S));     // reported once
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 3, false, 10 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 5, false, 10 * S + S / 2));
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 7, false, 11 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 7, false, 12 * S)); // stable 1 s: not yet
+    ASSERT_TRUE(navTotalWatchStep(w, true, 7, false, 13 * S));  // stable 2 s: external
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 7, false, 14 * S)); // reported once
     // a blip back to the known count cancels a pending change
-    ASSERT_TRUE(!navTotalWatchStep(w, 9, false, 20 * S));
-    ASSERT_TRUE(!navTotalWatchStep(w, 7, false, 21 * S));
-    ASSERT_TRUE(!navTotalWatchStep(w, 7, false, 30 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 9, false, 20 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 7, false, 21 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 7, false, 30 * S));
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_total_watch_unseen ()
+{
+    std::cout << "Testing: TASK-14 total watcher - the zeroed struct..." << std::endl;
+    const uint64_t S = 1000000ULL;
+    NavTotalWatch w;
+    // a fresh process feeds the memset-zero struct until the first real
+    // MISSION_CURRENT: nothing is learned, nothing can fire
+    for (int i = 0; i < 10; ++i)
+        ASSERT_TRUE(!navTotalWatchStep(w, false, 0, false, i * S));
+    // the first real report (total N on a loaded FC) is what gets learned
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 7, false, 11 * S));
+    // N holding past stable_us is not an external change
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 7, false, 14 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 7, false, 30 * S));
+    // a later genuine count change still fires
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 9, false, 40 * S));
+    ASSERT_TRUE(!navTotalWatchStep(w, true, 9, false, 41 * S));
+    ASSERT_TRUE(navTotalWatchStep(w, true, 9, false, 43 * S));
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_mode_status_gate ()
+{
+    std::cout << "Testing: TASK-13 mode status gate..." << std::endl;
+    NavModeGate g;
+    // no FC heartbeat yet: nothing may leave, whatever the tuple holds
+    ASSERT_FALSE(navModeStatusReady(false));
+    ASSERT_TRUE (navModeStatusReady(true));
+    ASSERT_FALSE(navModeStatusDue(g, false, 0, 0, 0, 0, 0));
+    ASSERT_FALSE(navModeStatusDue(g, false, 10, 1, 1, 0, 0));
+    // the first post-heartbeat tick sends exactly one snapshot...
+    ASSERT_TRUE (navModeStatusDue(g, true, 10, 1, 1, 0, 0));
+    ASSERT_FALSE(navModeStatusDue(g, true, 10, 1, 1, 0, 0));  // same tuple: quiet
+    // ...and real changes still report
+    ASSERT_TRUE (navModeStatusDue(g, true, 10, 0, 0, 0, 0));
+    // an off-tick report (registration ack, hello probe) is recorded so
+    // the tick does not send it again
+    navModeStatusSent(g, 4, 1, 1, 1, 5);
+    ASSERT_FALSE(navModeStatusDue(g, true, 4, 1, 1, 1, 5));
     std::cout << "passed" << std::endl;
     return true;
 }
@@ -766,6 +812,10 @@ int main()
     RUN_TEST(test_load_block_reason);
     RUN_TEST(test_preflight_reasons);
     RUN_TEST(test_total_watch);
+    // TASK-14: the memset-zero MISSION_CURRENT is never learned
+    RUN_TEST(test_total_watch_unseen);
+    // TASK-13: no "mode" status before the first FC heartbeat
+    RUN_TEST(test_mode_status_gate);
     // P4B-11: the owned copter hold
     RUN_TEST(test_depilot_plan_owned_and_dp_flag);
     RUN_TEST(test_hold_end_reason);

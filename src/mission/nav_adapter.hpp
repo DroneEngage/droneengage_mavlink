@@ -265,14 +265,12 @@ class CNavAdapter
         NavGuidedState       m_guided;         // P2-09 persistent behaviour
         NavHoldState         m_hold;           // P4B-11 owned copter hold
 
-        // last mode tuple sent on the status stream (diff detection)
-        int  m_last_mode   = -1;
-        int  m_last_armed  = -1;
-        int  m_last_flying = -1;
-        int  m_last_dp     = -1;   // DE-Pilot active, reported as "dp"
-        int  m_last_do     = -1;   // P4B-11: DE-Pilot op, reported as "do"
+        // last mode tuple sent on the status stream (diff detection);
+        // TASK-13: gated - nothing is sent before the first FC heartbeat
+        NavModeGate m_mode_gate;
         // external mission-change watch (MISSION_CURRENT.total baseline)
         NavTotalWatch m_total_watch;           // MISSION_CURRENT.total baseline
+        bool     m_fcb_link_up = false;        // TASK-14: reconnect edge -> relearn
         bool     m_refresh_wanted = false;     // read the FC mission for the GCS map
         int      m_refresh_retries = 0;        // one retry after a stalled read
         uint64_t m_total_rebase_until_us = 0;
