@@ -101,7 +101,12 @@ static Json_de navDefaultSpeedJson ()
 
 void CNavAdapter::sendHello ()
 {
-    sendStatusField({{"e", "hello"}, {"ver", 1}, {"spd", navDefaultSpeedJson()}});
+    // MP-0212: "v2" tells de_comm whether this process still owns the
+    // active package - a restarted module answers false and gets an
+    // {a:"check"} that re-arms seq/reached/health reporting
+    sendStatusField({{"e", "hello"}, {"ver", 1},
+                     {"spd", navDefaultSpeedJson()},
+                     {"v2", m_v2_active}});
 }
 
 

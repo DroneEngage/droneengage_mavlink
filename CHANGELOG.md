@@ -4,6 +4,7 @@ Major changes to `de_mavlink` — the DroneEngage MAVLink bridge to ArduPilot/PX
 
 ## [Unreleased]
 
+- The nav-adapter `hello` now reports `v2` (whether this process still owns the active package). After a module restart it answers `false`, which triggers de_comm's FC mission re-check — a match re-arms v2 so mission progress reporting resumes mid-run. (MP-0212)
 - Fixed a false disarm report after a module restart: the nav adapter no longer sends its `{e:"mode"}` status (zeroed vehicle info, `armed:false`) until the first real FC `HEARTBEAT` has filled the vehicle info — a mid-mission restart no longer journals "vehicle disarmed" in de_comm.
 - Fixed a false "another GCS" mission-change alert after a module restart: the `MISSION_CURRENT.total` watch is fed only once a real `MISSION_CURRENT` has been received (the memset-zero struct is never learned), and the baseline re-learns after an FC link reconnect.
 
