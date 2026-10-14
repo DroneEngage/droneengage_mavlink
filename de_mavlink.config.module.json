@@ -939,6 +939,8 @@
     // "payload_bays": [ { "key": "left", "instance": 1 }, { "key": "right", "instance": 2 } ],
     "geo_projection": {
         "enabled": false,               // project AI best-object boxes (1078) to the ground; fire detect.detected
+        // "camera_registry": "camera_registry.json",  // per-unit cam_id table; when set it is
+        //                                            // authoritative - unknown cam_id obs are dropped
         "hfov_deg": 62.2,
         "vfov_deg": 48.8,
         "mount_pitch_deg": -90,         // -90 = camera looking straight down
