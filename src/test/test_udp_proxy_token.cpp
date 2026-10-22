@@ -46,11 +46,11 @@ static bool test_decode()
     const std::string enc = b64url(tok);
     CHECK(enc.find_first_of("-_") != std::string::npos,
           "test token should exercise the base64url alphabet");
-    CHECK(tk::decode_base64_url(enc) == tok, "base64url round-trip");
-    CHECK(tk::decode_base64_url(enc + "=").size() == tk::TOKEN_BYTES,
+    CHECK(tk::decodeBase64Url(enc) == tok, "base64url round-trip");
+    CHECK(tk::decodeBase64Url(enc + "=").size() == tk::TOKEN_BYTES,
           "padded form should also decode");
-    CHECK(tk::decode_base64_url("!!!").empty(), "invalid chars must fail");
-    CHECK(tk::decode_base64_url("").empty(), "empty must fail");
+    CHECK(tk::decodeBase64Url("!!!").empty(), "invalid chars must fail");
+    CHECK(tk::decodeBase64Url("").empty(), "empty must fail");
     return true;
 }
 
@@ -58,7 +58,7 @@ static bool test_hello_layout()
 {
     namespace tk = de::comm::udp_proxy_token;
     const std::vector<uint8_t> tok(16, 0x5a);
-    const std::vector<char> hello = tk::build_hello(tok);
+    const std::vector<char> hello = tk::buildHello(tok);
     CHECK(hello.size() == 4 + tk::TOKEN_BYTES,
           "hello must be exactly DEU1+16 bytes");
     CHECK(std::memcmp(hello.data(), "DEU1", 4) == 0, "hello magic");

@@ -3,7 +3,7 @@
 #include "udp_proxy_token.hpp"
 
 
-std::vector<uint8_t> de::comm::udp_proxy_token::decode_base64_url(
+std::vector<uint8_t> de::comm::udp_proxy_token::decodeBase64Url(
     const std::string &b64url)
 {
     int v = 0, bits = -8;
@@ -30,7 +30,7 @@ std::vector<uint8_t> de::comm::udp_proxy_token::decode_base64_url(
     return out;
 }
 
-std::vector<char> de::comm::udp_proxy_token::build_hello(
+std::vector<char> de::comm::udp_proxy_token::buildHello(
     const std::vector<uint8_t> &token)
 {
     std::vector<char> hello(4 + token.size());

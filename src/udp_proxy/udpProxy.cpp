@@ -170,7 +170,7 @@ void de::comm::CUDPProxy::setToken(const std::string& token_base64url)
         m_token.clear();
         return;
     }
-    m_token = udp_proxy_token::decode_base64_url(token_base64url);
+    m_token = udp_proxy_token::decodeBase64Url(token_base64url);
     if (m_token.size() != udp_proxy_token::TOKEN_BYTES)
     {
         std::cout << _ERROR_CONSOLE_TEXT_ << "UDPProxy: invalid relay token ("
@@ -188,7 +188,7 @@ void de::comm::CUDPProxy::sendKeepAlive()
 {
     if (!m_token.empty())
     {
-        const std::vector<char> hello = udp_proxy_token::build_hello(m_token);
+        const std::vector<char> hello = udp_proxy_token::buildHello(m_token);
         sendto(m_SocketFD, hello.data(), hello.size(), MSG_CONFIRM,
                (const struct sockaddr *)m_udpProxyServer, sizeof(sockaddr_in));
         return;
