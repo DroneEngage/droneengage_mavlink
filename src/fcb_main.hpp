@@ -13,6 +13,7 @@
 #include "./de_common/de_databus/messages.hpp"
 #include "./de_common/de_databus/de_module.hpp"
 #include "./udp_proxy/udpProxy.hpp"
+#include "./udp_proxy/udp_proxy_signing.hpp"
 #include "./mission/missions.hpp"
 #include "fcb_traffic_optimizer.hpp"
 #include "./de_common/de_databus/de_common_callback.hpp"
@@ -294,6 +295,10 @@ namespace fcb
             bool m_fcb_connected = false;
             bool m_enable_udp_telemetry_in_config = false; // defined in config file.
             bool m_udp_proxy_requested_enabled = false;
+            /// when true, only MAVLink2 frames with a valid signature are
+            /// forwarded from the UDP proxy to the FC.
+            bool m_udp_proxy_signing_required = false;
+            de::comm::CUDPProxySigning m_udp_proxy_signer;
             bool m_saved_tasks_reloaded = false;
             bool m_reload_tasks_on_every_reconnect = false; // defined in config file.
             uint16_t m_udp_telemetry_fixed_port = 0;

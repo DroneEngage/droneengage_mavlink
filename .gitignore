@@ -64,6 +64,7 @@ src/test/test_precland_gate_logic
 src/test/test_payload_gripper
 src/test/test_mission_msg_filter
 src/test/test_command_ack
+src/test/test_udp_proxy_signing
 src/test/*.o
 src/test/test_advanced_pid_controller_standalone
 src/test/test_integral_increment
