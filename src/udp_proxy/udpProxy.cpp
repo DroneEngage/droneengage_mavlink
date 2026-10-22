@@ -15,6 +15,7 @@
 using Json_de = nlohmann::json;
 
 #include "udpProxy.hpp"
+#include "udp_proxy_token.hpp"
 
 
 
@@ -162,8 +163,36 @@ bool de::comm::CUDPProxy::setupSocketOptions()
     return true;
 }
 
+void de::comm::CUDPProxy::setToken(const std::string& token_base64url)
+{
+    if (token_base64url.empty())
+    {
+        m_token.clear();
+        return;
+    }
+    m_token = udp_proxy_token::decode_base64_url(token_base64url);
+    if (m_token.size() != udp_proxy_token::TOKEN_BYTES)
+    {
+        std::cout << _ERROR_CONSOLE_TEXT_ << "UDPProxy: invalid relay token ("
+                  << _INFO_CONSOLE_TEXT << m_token.size() << " bytes)"
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        m_token.clear();
+        return;
+    }
+    std::cout << _LOG_CONSOLE_BOLD_TEXT << "UDPProxy: relay token "
+              << _INFO_CONSOLE_TEXT << token_base64url.substr(0, 4) << "..."
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+}
+
 void de::comm::CUDPProxy::sendKeepAlive()
 {
+    if (!m_token.empty())
+    {
+        const std::vector<char> hello = udp_proxy_token::build_hello(m_token);
+        sendto(m_SocketFD, hello.data(), hello.size(), MSG_CONFIRM,
+               (const struct sockaddr *)m_udpProxyServer, sizeof(sockaddr_in));
+        return;
+    }
     static const char k = 0;
     sendto(m_SocketFD, &k, 1, MSG_CONFIRM, (const struct sockaddr *)m_udpProxyServer, sizeof(sockaddr_in));
 }
@@ -174,6 +203,13 @@ void de::comm::CUDPProxy::start()
     if (m_starrted == true)
         throw "Starrted called twice";
 
+    // a relay pair with a token needs a hello before any MAVLink datagram
+    // is accepted - send it immediately, not on the first idle tick.
+    if (!m_token.empty())
+    {
+        sendKeepAlive();
+        m_last_keepalive = std::chrono::steady_clock::now();
+    }
     startReceiver ();
     m_starrted = true;
 }
@@ -267,7 +303,8 @@ void de::comm::CUDPProxy::InternalReceiverEntry()
         } else {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 auto now = std::chrono::steady_clock::now();
-                if (std::chrono::duration_cast<std::chrono::milliseconds>(now - m_last_keepalive).count() >= UDP_KEEPALIVE_MS) {
+                const long hello_ms = m_token.empty() ? UDP_KEEPALIVE_MS : UDP_HELLO_MS;
+                if (std::chrono::duration_cast<std::chrono::milliseconds>(now - m_last_keepalive).count() >= hello_ms) {
                     sendKeepAlive();
                     m_last_keepalive = now;
                 }

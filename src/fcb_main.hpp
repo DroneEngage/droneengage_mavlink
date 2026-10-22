@@ -172,7 +172,7 @@ namespace fcb
              * @param udp_ip2 
              * @param udp_port2 
              */
-            void updateUDPProxy(const bool& enabled, const std::string&udp_ip1, const int& udp_port1, const std::string&udp_ip2, const int& udp_port2);
+            void updateUDPProxy(const bool& enabled, const std::string&udp_ip1, const int& udp_port1, const std::string&udp_ip2, const int& udp_port2, const std::string& token_base64url);
 
             /**
              * @brief sends udpProxy socket info to another party to start communication with me.

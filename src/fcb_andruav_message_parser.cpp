@@ -1034,8 +1034,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
     const int my_port = socket1["port"].get<int>();
     const std::string others_address = socket2["address"].get<std::string>();
     const int others_port = socket2["port"].get<int>();
+    // relay-issued unit token (base64url); absent on the built-in proxy
+    const std::string token =
+        (cmd.contains("tk") && cmd["tk"].is_string())
+            ? cmd["tk"].get<std::string>() : std::string();
     m_fcbMain.updateUDPProxy(enable, my_address, my_port, others_address,
-                             others_port);
+                             others_port, token);
   } break;
 
   case TYPE_AndruavMessage_TrackingTargetLocation: {

@@ -2173,12 +2173,14 @@ void CFCBMain::heartbeatCamera() {
 
 void CFCBMain::updateUDPProxy(const bool &enabled, const std::string &udp_ip1,
                               const int &udp_port1, const std::string &udp_ip2,
-                              const int &udp_port2) {
+                              const int &udp_port2,
+                              const std::string &token_base64url) {
 
   if (enabled) {
     m_udp_proxy_requested_enabled = true;
   }
 
+  m_udp_proxy.udp_client.setToken(token_base64url);
   if (enabled == true) {
     if (m_udp_proxy.udp_client.isStarted()) {
       m_udp_proxy.udp_client.stop();

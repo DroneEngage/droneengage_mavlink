@@ -1336,8 +1336,9 @@ void CFCBFacade::requestUdpProxyTelemetry(const bool enable, const std::string&u
     Json_de message =
             {
                 {"en",enable},
-                {"socket1", address1},          // socket1 
-                {"socket2",  address2}          // socket2
+                {"socket1", address1},          // socket1
+                {"socket2",  address2},         // socket2
+                {"cap", {"tk"}}                 // can carry the relay DEU1 token (TASK-16)
             };
             
     m_module.sendSYSMSG (message, TYPE_AndruavSystem_UDPProxy);

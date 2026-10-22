@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #ifndef MAXLINE
 #define MAXLINE 65507 
@@ -55,6 +56,14 @@ class CUDPProxy
 
         bool isStarted() const { return m_starrted;}
 
+        /**
+         * @brief Sets the per-pair relay token (base64url from the 9008 reply).
+         * Once set, the unit identifies socket1 by sending "DEU1"+token hello
+         * datagrams instead of the 1-byte keepalive. Empty clears it
+         * (built-in proxy / old relay: today's behaviour).
+         */
+        void setToken(const std::string& token_base64url);
+
 
     protected:
         
@@ -83,9 +92,11 @@ class CUDPProxy
         static constexpr int UDP_RCV_TIMEOUT_MS = 1500;
         static constexpr int UDP_SND_TIMEOUT_MS = 1500;
         static constexpr int UDP_KEEPALIVE_MS   = 15000;
+        static constexpr int UDP_HELLO_MS       = 5000;
         static constexpr int UDP_BUF_SIZE       = 4 * 1024 * 1024;
         std::chrono::steady_clock::time_point m_last_keepalive = std::chrono::steady_clock::now();
         bool m_dns_resolved = false;
+        std::vector<uint8_t> m_token;
         bool setupSocketOptions();
         void sendKeepAlive();
         
