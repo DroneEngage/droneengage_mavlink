@@ -41,6 +41,7 @@ PRECLAND_GATE_TARGET = test_precland_gate_logic
 PAYLOAD_GRIPPER_TARGET = test_payload_gripper
 MISSION_MSG_FILTER_TARGET = test_mission_msg_filter
 COMMAND_ACK_TARGET = test_command_ack
+UDP_PROXY_TOKEN_TARGET = test_udp_proxy_token
 
 .PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic precland-gate
 
@@ -78,6 +79,12 @@ command-ack: $(COMMAND_ACK_TARGET)
 
 $(COMMAND_ACK_TARGET): test_command_ack.cpp ../../mavlink_sdk/src/mavlink_command_ack_route.h ../payload/ack_waiter.hpp
 	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 -o $@ test_command_ack.cpp -lpthread
+
+# relay unit token: base64url decode + 'DEU1'+token hello (TASK-16 / MV-0017)
+udp-proxy-token: $(UDP_PROXY_TOKEN_TARGET)
+
+$(UDP_PROXY_TOKEN_TARGET): test_udp_proxy_token.cpp ../udp_proxy/udp_proxy_token.cpp ../udp_proxy/udp_proxy_token.hpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ test_udp_proxy_token.cpp ../udp_proxy/udp_proxy_token.cpp
 
 $(TARGET): $(PID_OBJECTS) $(TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
@@ -160,10 +167,13 @@ run-payload-gripper: $(PAYLOAD_GRIPPER_TARGET)
 run-command-ack: $(COMMAND_ACK_TARGET)
 	./$(COMMAND_ACK_TARGET)
 
+run-udp-proxy-token: $(UDP_PROXY_TOKEN_TARGET)
+	./$(UDP_PROXY_TOKEN_TARGET)
+
 run: test
 
 clean:
-	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET)
+	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET)
 
 # Help target
 help:
