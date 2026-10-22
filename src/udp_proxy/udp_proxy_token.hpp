@@ -20,10 +20,10 @@ constexpr int TOKEN_BYTES = 16;
 /**
  * @brief Decodes a base64url token. Returns an empty vector on bad input.
  */
-std::vector<uint8_t> decode_base64_url(const std::string &b64url);
+std::vector<uint8_t> decodeBase64Url(const std::string &b64url);
 
 /** @brief Builds the hello datagram: 'D','E','U','1' + the raw token. */
-std::vector<char> build_hello(const std::vector<uint8_t> &token);
+std::vector<char> buildHello(const std::vector<uint8_t> &token);
 
 } // namespace udp_proxy_token
 } // namespace comm

@@ -68,4 +68,5 @@ src/test/test_udp_proxy_token
 src/test/*.o
 src/test/test_advanced_pid_controller_standalone
 src/test/test_integral_increment
+src/test/test_integral_detailed
 __pycache__/

@@ -2180,11 +2180,12 @@ void CFCBMain::updateUDPProxy(const bool &enabled, const std::string &udp_ip1,
     m_udp_proxy_requested_enabled = true;
   }
 
-  m_udp_proxy.udp_client.setToken(token_base64url);
   if (enabled == true) {
     if (m_udp_proxy.udp_client.isStarted()) {
       m_udp_proxy.udp_client.stop();
     }
+    // after stop() joined the receiver thread - it reads m_token
+    m_udp_proxy.udp_client.setToken(token_base64url);
     m_udp_proxy.udp_client.setCallback(this);
     if (m_udp_proxy.udp_client.init(udp_ip1.c_str(), udp_port1, "0.0.0.0", 0)) {
       m_udp_proxy.udp_client.start();
@@ -2194,6 +2195,7 @@ void CFCBMain::updateUDPProxy(const bool &enabled, const std::string &udp_ip1,
     }
   } else {
     m_udp_proxy.udp_client.stop();
+    m_udp_proxy.udp_client.setToken(token_base64url);
     m_udp_proxy.enabled = false;
   }
   
