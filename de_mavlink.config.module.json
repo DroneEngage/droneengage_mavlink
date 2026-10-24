@@ -958,5 +958,10 @@
     "s2s_udp_target_ip": "127.0.0.1",
     "s2s_udp_target_port": "60000",
     "udp_proxy_enabled": true,
-    "use_unix_socket": true   // SHOULD BE FALSE when Multiple DE_COMM modules are running on the same board.
+    "use_unix_socket": true,
+    // Base dir for the unix-socket module bus (empty = DE_UNIX_SOCKET_DIR
+    // env, else /run/de_comm -> /tmp/de_comm). When multiple DE_COMM
+    // modules run on the same board, give each instance pair its own
+    // unix_socket_dir instead of disabling use_unix_socket.
+    "unix_socket_dir": ""
 }
