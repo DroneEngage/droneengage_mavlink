@@ -368,6 +368,14 @@ void initDEModule(int argc, char *argv[]) {
     use_unix_socket = jsonConfig["use_unix_socket"].get<bool>();
   }
 
+  // Optional base dir for the unix-socket module bus (GL-0057). Empty =
+  // DE_UNIX_SOCKET_DIR env, else /run/de_comm -> /tmp/de_comm.
+  std::string unix_socket_dir;
+  if (validateField(jsonConfig, "unix_socket_dir",
+                    Json_de::value_t::string)) {
+    unix_socket_dir = jsonConfig["unix_socket_dir"].get<std::string>();
+  }
+
   cTracking_manager.init();
   cPrecland_manager.init();
 
@@ -392,7 +400,8 @@ void initDEModule(int argc, char *argv[]) {
       std::stoi(
           jsonConfig["s2s_udp_listening_port"].get<std::string>().c_str()),
       udp_chunk_size,
-      use_unix_socket);
+      use_unix_socket,
+      unix_socket_dir);
 }
 
 /**
