@@ -442,7 +442,9 @@ void init(int argc, char *argv[]) {
 
   initArguments(argc, argv);
 
+#ifndef DE_ANDROID
   de::shutdown::installHandlers();
+#endif
 
   // Reading Configuration
   std::cout << std::endl
@@ -527,7 +529,18 @@ void uninit() {
 }
 
 
-int main(int argc, char *argv[]) {
+#ifdef DE_ANDROID
+extern "C" __attribute__((visibility("default"))) void de_module_request_stop(void)
+{
+  de::shutdown::request();
+}
+
+extern "C" __attribute__((visibility("default"))) int de_module_main(int argc,
+                                                                    char *argv[])
+#else
+int main(int argc, char *argv[])
+#endif
+{
 #ifdef DDEBUG
   std::cout << _INFO_CONSOLE_BOLD_TEXT
             << " ========================== D-DEBUG ENABLED "

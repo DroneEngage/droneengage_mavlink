@@ -81,8 +81,24 @@ project(DE_MAVLINK_PLUGIN VERSION "${__APP__VERSION__}")
 
 
 
+option(DE_ANDROID "Build de_mavlink as an Android shared library" OFF)
+
+if(NOT DE_ANDROID)
 SET (CMAKE_C_COMPILER /usr/bin/gcc)
 SET (CMAKE_CXX_COMPILER /usr/bin/g++)
+endif()
+
+if(DE_ANDROID)
+# Third-party deps produced by deNative/third_party (see deNative build_deps.sh).
+set(DE_THIRDPARTY_DIR "" CACHE PATH "deNative/third_party/out/<abi> output directory")
+if(NOT DE_THIRDPARTY_DIR)
+    message(FATAL_ERROR "DE_ANDROID requires -DDE_THIRDPARTY_DIR=<deNative third_party out>/<abi>")
+endif()
+set(OPENSSL_ROOT_DIR ${DE_THIRDPARTY_DIR})
+set(OPENSSL_INCLUDE_DIR ${DE_THIRDPARTY_DIR}/include)
+set(OPENSSL_CRYPTO_LIBRARY ${DE_THIRDPARTY_DIR}/lib/libcrypto.a)
+set(OPENSSL_SSL_LIBRARY ${DE_THIRDPARTY_DIR}/lib/libssl.a)
+endif()
 
 #C++ Version
 SET(CMAKE_CXX_STANDARD 17)
@@ -119,13 +135,18 @@ ENDIF()
 add_compile_options(
   -Wno-return-type 
   -Wno-address-of-packed-member
-  -Werror=unused-variable
-  -Werror=unused-result
   $<$<CONFIG:DEBUG>:-g3>
   $<$<CONFIG:DEBUG>:-Og>
   $<$<CONFIG:RELEASE>:-O2>
   $<$<CONFIG:RELEASE>:-Werror=parentheses>
 )
+
+if(NOT DE_ANDROID)
+add_compile_options(
+  -Werror=unused-variable
+  -Werror=unused-result
+)
+endif()
 
 # adding DEFINEs
 add_compile_definitions(
@@ -139,7 +160,9 @@ add_compile_definitions(
 #   $<$<CONFIG:RELEASE>:>
 # )
 
+if(NOT DE_ANDROID)
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--no-export-dynamic")
+endif()
 
 
 #add_subdirectory(src)
@@ -173,6 +196,23 @@ include_directories(${PROJECT_SOURCE_DIR}/3rdparty)
 include_directories (${PROJECT_SOURCE_DIR}/mavlink_sdk/src)
 include_directories (${PROJECT_SOURCE_DIR}/c_library_v2)
 
+if(DE_ANDROID)
+
+add_library(de_mavlink SHARED ${files})
+
+set_target_properties(de_mavlink
+                PROPERTIES
+                    CXX_VISIBILITY_PRESET hidden
+                )
+
+target_compile_definitions(de_mavlink PRIVATE DE_ANDROID)
+
+target_compile_options(de_mavlink PRIVATE "-Dpthread_setschedprio(t,p)=0")
+
+target_link_libraries(de_mavlink Threads::Threads OpenSSL::SSL OpenSSL::Crypto log)
+
+else()
+
 add_executable( de_mavlink ${files})
 
 set_target_properties( de_mavlink 
@@ -189,13 +229,17 @@ target_compile_definitions(de_mavlink PRIVATE
     $<$<CONFIG:DEBUG>:DEBUG_UNIX>
 )
 
+endif()
+
 SET(OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/bin)
 file(MAKE_DIRECTORY ${OUTPUT_DIRECTORY})
 SET(EXECUTABLE_OUTPUT_PATH ${OUTPUT_DIRECTORY})
 
 
+if(NOT DE_ANDROID)
 configure_file(de_mavlink.config.module.json ${OUTPUT_DIRECTORY}/de_mavlink.config.module.json COPYONLY)
 configure_file(template.json ${OUTPUT_DIRECTORY}/template.json COPYONLY)
+endif()
 
 # Highlight if DDEBUG or TEST_MODE_NO_HAILO_LINK are enabled
 if (DDEBUG)
@@ -204,6 +248,7 @@ endif()
 
 message ("${Yellow}=========================================================================${ColourReset}")
 
+if(NOT DE_ANDROID)
 
 # CPack configuration for package generation without installation
 set(CPACK_PACKAGE_NAME "de-mavlink-plugin")
@@ -251,4 +296,6 @@ file(APPEND "${BUILD_SUCCESS_SCRIPT}" "execute_process(COMMAND \"${CMAKE_COMMAND
 IF(CMAKE_BUILD_TYPE MATCHES RELEASE)
 file(APPEND "${BUILD_SUCCESS_SCRIPT}" "file(WRITE \"${VERSION_FILE}\" \"${__APP__VERSION__}\")\n")
 ENDIF()
+
+endif() # NOT DE_ANDROID
 
