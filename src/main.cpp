@@ -28,6 +28,7 @@
 #include "precland/fcb_precland_manager.hpp"
 #include "geo/fcb_geo_projector.hpp"
 #include "payload/fcb_gripper.hpp"
+#include "fc_io/fcb_fc_io.hpp"
 #include "version.h"
 
 using namespace de;
@@ -390,6 +391,28 @@ void initDEModule(int argc, char *argv[]) {
   // P3-05: "payload" via the FC gripper (config "payload_provider")
   de::fcb::payload::CGripperProvider::getInstance().init(jsonConfig);
 
+  // B9: "fc_io" - FC relays/servos/RC-channel inputs (config "fc_io_pins")
+  de::fcb::fcio::CFCIOProvider::getInstance().init(
+      jsonConfig,
+      [](const mavlink_command_long_t &command) {
+        mavlinksdk::CVehicle &vehicle = mavlinksdk::CVehicle::getInstance();
+        if (!vehicle.isFCBConnected()) return;
+
+        mavlink_command_long_t target_command = command;
+        target_command.target_system    = vehicle.getSysId();
+        target_command.target_component = vehicle.getCompId();
+
+        mavlink_message_t mavlink_message;
+        mavlink_msg_command_long_encode(
+            (uint8_t)vehicle.getSysId(), (uint8_t)MAV_COMP_ID_ONBOARD_COMPUTER,
+            &mavlink_message, &target_command);
+        mavlinksdk::CMavlinkCommand::getInstance().sendNative(mavlink_message);
+      },
+      [](const std::string &ns, const std::string &name,
+         const Json_de &payload) {
+        de::fcb::CFCBFacade::getInstance().fireEvent(ns, name, payload);
+      });
+
   setupCapabilities();
 
   // UDP Server
@@ -412,10 +435,15 @@ void initDEModule(int argc, char *argv[]) {
 void setupCapabilities() {
   de::fcb::payload::CGripperProvider &gripper =
       de::fcb::payload::CGripperProvider::getInstance();
+  de::fcb::fcio::CFCIOProvider &fc_io =
+      de::fcb::fcio::CFCIOProvider::getInstance();
 
   std::vector<std::string> adverts = {cGeoProjector.buildAdvert().dump()};
   if (gripper.isEnabled()) {
     adverts.push_back(gripper.buildAdvert(std::string(version_string)).dump());
+  }
+  if (fc_io.isEnabled()) {
+    adverts.push_back(fc_io.buildAdvert(std::string(version_string)).dump());
   }
 
   de::fcb::CFCBFacade &facade = de::fcb::CFCBFacade::getInstance();
@@ -425,13 +453,15 @@ void setupCapabilities() {
     return;
   }
 
-  facade.onInvoke([&gripper](const std::string &id, const std::string &ns,
+  facade.onInvoke([&gripper, &fc_io](const std::string &id, const std::string &ns,
                              const std::string &act, const Json_de &params,
                              std::string &err) -> Json_de {
     if (ns == "detect")
       return cGeoProjector.onCapabilityInvoke(id, ns, act, params, err);
     if (ns == "payload" && gripper.isEnabled())
       return gripper.onCapabilityInvoke(act, params, err);
+    if (ns == "fc_io" && fc_io.isEnabled())
+      return fc_io.onCapabilityInvoke(act, params, err);
     err = "unknown namespace " + ns;
     return Json_de::object();
   });

@@ -12,6 +12,7 @@
 #include "./mission/saved_mission_guard.hpp"
 #include "./mission/nav_adapter.hpp"
 #include "./geo/fcb_geo_projector.hpp"
+#include "./fc_io/fcb_fc_io.hpp"
 #include "defines.hpp"
 #include "fcb_modes.hpp"
 #include "plog/Initializers/RollingFileInitializer.h"
@@ -569,7 +570,16 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       }
       const std::string nonce = validateField(cmd, "n", Json_de::value_t::string) ? cmd["n"].get<std::string>() : "";
       const std::string scope = validateField(cmd, "sc", Json_de::value_t::string) ? cmd["sc"].get<std::string>() : "";
-      m_mission_manager.deEventFiredExternally(cmd["d"].get<std::string>(), sender, nonce, scope);
+      const std::string event_name = cmd["d"].get<std::string>();
+      // B9: fc_io.<key>.<verb> command surface - payload from "ed" then "m"
+      if (event_name.rfind("fc_io.", 0) == 0)
+      {
+        const Json_de event_payload = validateField(cmd, "ed", Json_de::value_t::object)
+            ? cmd["ed"]
+            : (validateField(cmd, "m", Json_de::value_t::object) ? cmd["m"] : Json_de::object());
+        de::fcb::fcio::CFCIOProvider::getInstance().onEvent(event_name, event_payload, nonce);
+      }
+      m_mission_manager.deEventFiredExternally(event_name, sender, nonce, scope);
     }
   } break;
 

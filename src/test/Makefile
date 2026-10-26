@@ -42,6 +42,7 @@ PAYLOAD_GRIPPER_TARGET = test_payload_gripper
 MISSION_MSG_FILTER_TARGET = test_mission_msg_filter
 COMMAND_ACK_TARGET = test_command_ack
 UDP_PROXY_TOKEN_TARGET = test_udp_proxy_token
+FCIO_TARGET = test_fc_io
 
 .PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic precland-gate
 
@@ -85,6 +86,12 @@ udp-proxy-token: $(UDP_PROXY_TOKEN_TARGET)
 
 $(UDP_PROXY_TOKEN_TARGET): test_udp_proxy_token.cpp ../udp_proxy/udp_proxy_token.cpp ../udp_proxy/udp_proxy_token.hpp
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ test_udp_proxy_token.cpp ../udp_proxy/udp_proxy_token.cpp
+
+# B9 fc_io surface: config parse, verb table, edge facts, debounce, advert (MV-0020)
+fc-io: $(FCIO_TARGET)
+
+$(FCIO_TARGET): test_fc_io.cpp ../fc_io/fc_io_caps.hpp ../fc_io/fc_io_events.hpp ../de_common/de_databus/cap_schema.cpp
+	$(CXX) $(CXXFLAGS) -o $@ test_fc_io.cpp ../de_common/de_databus/cap_schema.cpp -lpthread
 
 $(TARGET): $(PID_OBJECTS) $(TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
@@ -137,8 +144,9 @@ $(GEO_PROJECTION_TEST_OBJECTS): $(GEO_PROJECTION_TEST_SOURCES)
 $(PRECLAND_GATE_TEST_OBJECTS): $(PRECLAND_GATE_TEST_SOURCES)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(PRECLAND_GATE_TEST_SOURCES)
 
-test: $(TARGET)
+test: $(TARGET) $(FCIO_TARGET)
 	./$(TARGET)
+	./$(FCIO_TARGET)
 
 run-integral: $(INTEGRAL_TARGET)
 	./$(INTEGRAL_TARGET)
@@ -169,6 +177,9 @@ run-command-ack: $(COMMAND_ACK_TARGET)
 
 run-udp-proxy-token: $(UDP_PROXY_TOKEN_TARGET)
 	./$(UDP_PROXY_TOKEN_TARGET)
+
+run-fc-io: $(FCIO_TARGET)
+	./$(FCIO_TARGET)
 
 run: test
 

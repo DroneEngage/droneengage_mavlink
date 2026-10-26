@@ -162,12 +162,13 @@ file(GLOB folder_precland "./src/precland/*.cpp")
 file(GLOB folder_de_pilot "./src/de_pilot/*.cpp")
 file(GLOB folder_geo "./src/geo/*.cpp")
 file(GLOB folder_payload "./src/payload/*.cpp")
+file(GLOB folder_fcio "./src/fc_io/*.cpp")
 
 
 
 set(files ${folder_src} ${folder_udpproxy} ${folder_uavos} ${folder_uavos1} ${folder_uavos2} ${folder_helpers}
  ${folder_mission} ${folder_geofence}  ${folder_swarm}
- ${folder_sdk} ${folder_sdk_helper} ${folder_sdk_tlog} ${folder_tracking} ${folder_precland} ${folder_general_mission_planner} ${folder_de_pilot} ${folder_geo} ${folder_payload})
+ ${folder_sdk} ${folder_sdk_helper} ${folder_sdk_tlog} ${folder_tracking} ${folder_precland} ${folder_general_mission_planner} ${folder_de_pilot} ${folder_geo} ${folder_payload} ${folder_fcio})
 
 include_directories(${PROJECT_SOURCE_DIR}/3rdparty)
 include_directories (${PROJECT_SOURCE_DIR}/mavlink_sdk/src)
