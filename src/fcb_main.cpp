@@ -33,6 +33,7 @@
 #include "./precland/fcb_precland_manager.hpp"
 #include "./geo/fcb_geo_projector.hpp"
 #include "./payload/fcb_gripper.hpp"
+#include "./fc_io/fcb_fc_io.hpp"
 #include "./de_pilot/fcb_de_pilot_manager.hpp"
 
 using Json_de = nlohmann::json;
@@ -822,6 +823,9 @@ void CFCBMain::OnMessageReceived(const mavlink_message_t &mavlink_message, const
 
   // P3-07: feed the geo projector's pose ring buffer
   geo::CGeoProjector::getInstance().onMavlinkMessage(mavlink_message);
+
+  // B9: feed rc_<ch> inputs of the fc_io surface
+  fcio::CFCIOProvider::getInstance().onMavlinkMessage(mavlink_message);
 
   switch (mavlink_message.msgid) {
   case MAVLINK_MSG_ID_HEARTBEAT:
