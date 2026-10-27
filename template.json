@@ -297,5 +297,44 @@
                 "desc": "Read the FC mission as a file over MAVLink FTP (@MISSION/mission.dat) instead of item-by-item requests; falls back automatically when unsupported"
             }
         }
+    },
+    {
+        "name": "Comm-Loss Failsafe",
+        "template": {
+            "failsafe on comm lost": {
+                "fieldName": "failsafe_on_comm_lost",
+                "type": "checkbox",
+                "defaultvalue": false,
+                "optional": true,
+                "desc": "when the comm link to the server drops, drive the FC into the failsafe mode over this module's own MAVLink link"
+            },
+            "failsafe mode": {
+                "fieldName": "failsafe_on_comm_lost_mode",
+                "type": "combo",
+                "defaultvalue": "rtl",
+                "list_values": [
+                    "rtl",
+                    "smart_rtl",
+                    "land",
+                    "loiter",
+                    "pos_hold",
+                    "brake",
+                    "circle",
+                    "auto",
+                    "guided",
+                    "stabilize",
+                    "alt_hold",
+                    "fbwa",
+                    "fbwb",
+                    "cruise",
+                    "qrtl",
+                    "qland",
+                    "qloiter",
+                    "qstabilize"
+                ],
+                "optional": true,
+                "desc": "flight mode the comm-loss failsafe drives (unknown names fall back to rtl)"
+            }
+        }
     }
 ]
