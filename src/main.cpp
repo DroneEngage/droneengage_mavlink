@@ -109,6 +109,11 @@ static std::string hardware_serial;
  */
 static std::string configName = "de_mavlink.config.module.json";
 static std::string localConfigName = "de_mavlink.local";
+// FC link given on the command line (--fcb_type/--fcb_ip/--fcb_port). It is
+// layered over fcb_connection_uri from both config files (highest priority),
+// so a host that owns the FC link setting (e.g. Andruav on Android) never has
+// to write it to disk.
+static Json_de cliOverrides = Json_de::object();
 
 void onReceive(const char *message, int len);
 void uninit();
@@ -142,6 +147,10 @@ void _usage(void) {
   std::cout << std::endl
             << _INFO_CONSOLE_TEXT
       "\t--serial:          display serial number needed for registration"
+            << _NORMAL_CONSOLE_TEXT_ << std::ends;
+  std::cout << std::endl
+            << _INFO_CONSOLE_TEXT
+      "\t--fcb_type tcp|udp|serial --fcb_ip HOST --fcb_port N   FC link, overrides fcb_connection_uri"
             << _NORMAL_CONSOLE_TEXT_ << std::ends;
   std::cout << std::endl
             << _INFO_CONSOLE_TEXT "\t                   -s "
@@ -297,9 +306,13 @@ void initArguments(int argc, char *argv[]) {
                                                {"version", false, 0, 'v'},
                                                {"versiononly", false, 0, 'o'},
                                                {"help", false, 0, 'h'},
+                                               {"fcb_type", true, 0, 'T'},
+                                               {"fcb_ip", true, 0, 'I'},
+                                               {"fcb_port", true, 0, 'P'},
                                                {0, false, 0, 0}};
+  cliOverrides = Json_de::object();
   // adding ':' means there is extra parameter needed
-  GetOptLong gopt(argc, argv, "c:b:svoh", options);
+  GetOptLong gopt(argc, argv, "c:b:svohT:I:P:", options);
 
   /*
     parse command line options
@@ -326,6 +339,15 @@ void initArguments(int argc, char *argv[]) {
     case 'h':
       _usage();
       exit(0);
+    case 'T':
+      cliOverrides["fcb_connection_uri"]["type"] = std::string(gopt.optarg);
+      break;
+    case 'I':
+      cliOverrides["fcb_connection_uri"]["ip"] = std::string(gopt.optarg);
+      break;
+    case 'P':
+      cliOverrides["fcb_connection_uri"]["port"] = std::stoi(gopt.optarg);
+      break;
     default:
       printf("Unknown option '%c'\n", (char)opt);
       exit(1);
@@ -502,7 +524,17 @@ void init(int argc, char *argv[]) {
 
   // Apply device-specific overrides from the gitignored *.local file on top
   // of the published config, in memory only. The published file stays clean.
-  cConfigFile.applyLocalOverrides(cLocalConfigFile.GetConfigJSON());
+  // Command-line FC link settings win over both files; merging them into the
+  // override set keeps them applied across config reloads.
+  Json_de overrides = cLocalConfigFile.GetConfigJSON();
+  if (!overrides.is_object()) overrides = Json_de::object();
+  for (auto it = cliOverrides.begin(); it != cliOverrides.end(); ++it) {
+    if (overrides.contains(it.key()) && overrides[it.key()].is_object() && it.value().is_object())
+      overrides[it.key()].update(it.value());
+    else
+      overrides[it.key()] = it.value();
+  }
+  cConfigFile.applyLocalOverrides(overrides);
 
   const Json_de &jsonConfig = cConfigFile.GetConfigJSON();
   
