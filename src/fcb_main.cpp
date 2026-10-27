@@ -42,6 +42,33 @@ using namespace de::fcb;
 #define UDP_PROXY_TIMEOUT 5000000
 
 /**
+ * @brief C4g/F6: comm-loss failsafe mode name -> ANDRUAV_UNIT_MODE.
+ *  An unknown name falls back to RTL - a mis-typed config key must not
+ *  silently disarm the failsafe.
+ */
+static int commLostFailsafeModeFromName (const std::string &mode_name) {
+  if (mode_name == "rtl")        return VEHICLE_MODE_RTL;
+  if (mode_name == "smart_rtl")  return VEHICLE_MODE_SMART_RTL;
+  if (mode_name == "land")       return VEHICLE_MODE_LAND;
+  if (mode_name == "loiter")     return VEHICLE_MODE_LOITER;
+  if (mode_name == "pos_hold")   return VEHICLE_MODE_POS_HOLD;
+  if (mode_name == "brake")      return VEHICLE_MODE_BRAKE;
+  if (mode_name == "circle")     return VEHICLE_MODE_CIRCLE;
+  if (mode_name == "auto")       return VEHICLE_MODE_AUTO;
+  if (mode_name == "guided")     return VEHICLE_MODE_GUIDED;
+  if (mode_name == "stabilize")  return VEHICLE_MODE_STABILIZE;
+  if (mode_name == "alt_hold")   return VEHICLE_MODE_ALT_HOLD;
+  if (mode_name == "fbwa")       return VEHICLE_MODE_FBWA;
+  if (mode_name == "fbwb")       return VEHICLE_MODE_FBWB;
+  if (mode_name == "cruise")     return VEHICLE_MODE_CRUISE;
+  if (mode_name == "qrtl")       return VEHICLE_MODE_QRTL;
+  if (mode_name == "qland")      return VEHICLE_MODE_QLAND;
+  if (mode_name == "qloiter")    return VEHICLE_MODE_QLOITER;
+  if (mode_name == "qstabilize") return VEHICLE_MODE_QSTABILIZE;
+  return VEHICLE_MODE_RTL;
+}
+
+/**
  * @brief Message received from UDP Proxy
  *
  * @param udp_proxy
@@ -232,6 +259,17 @@ bool CFCBMain::init() {
               << (m_reload_tasks_on_every_reconnect ? "true" : "false")
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
   }
+
+  applyCommLostFailsafeConfig();
+  std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "Variable "
+            << _INFO_CONSOLE_BOLD_TEXT << " failsafe_on_comm_lost "
+            << _SUCCESS_CONSOLE_BOLD_TEXT_ << " is set to "
+            << _INFO_CONSOLE_BOLD_TEXT
+            << (m_failsafe_on_comm_lost ? "true" : "false")
+            << _SUCCESS_CONSOLE_BOLD_TEXT_ << " (mode "
+            << _INFO_CONSOLE_BOLD_TEXT << m_failsafe_on_comm_lost_mode_name
+            << _SUCCESS_CONSOLE_BOLD_TEXT_ << ")"
+            << _NORMAL_CONSOLE_TEXT_ << std::endl;
 
   m_udp_proxy_requested_enabled = m_enable_udp_telemetry_in_config;
 
@@ -1469,6 +1507,9 @@ void CFCBMain::OnConnectionStatusChangedWithAndruavServer(const int status) {
     PLOG(plog::info)
         << "Communicator Server Connection Status: SOCKET_STATUS_REGISTERED";
 
+    // comm line back up: a later offline edge may fire the failsafe again
+    resetCommLostFailsafe();
+
     // TASK-P1F-03: saved tasks are meant for units that were offline when
     // they came up; a link flap in flight must not replay a stale cloud
     // mission. Reload once per boot unless the config flag restores the
@@ -1524,8 +1565,59 @@ void CFCBMain::alertDroneEngageOffline() {
 
   PLOG(plog::error) << "Alert: DroneEngage is Offline";
 
+  applyCommLostFailsafe();
+
   return;
 }
+
+/**
+ * @brief C4g/F6: comm-loss flight failsafe - drives the configured mode
+ *  on the FC link once per comm-offline edge. It must fire with no GCS
+ *  and no app process alive, so it runs here on the FC-side module, not
+ *  on a bus client. Gated by the failsafe_on_comm_lost runtime config
+ *  key; the latch is re-armed by resetCommLostFailsafe() when the comm
+ *  line comes back.
+ */
+void CFCBMain::applyCommLostFailsafe() {
+  if (m_failsafe_on_comm_lost == false)
+    return;
+  if (m_comm_lost_failsafe_fired == true)
+    return;
+  m_comm_lost_failsafe_fired = true;
+
+  if (m_fcb_connected == false) {
+    PLOG(plog::error)
+        << "comm-loss failsafe: no FC link - mode not sent";
+    return;
+  }
+
+  uint32_t ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode;
+  CFCBModes::getArduPilotMode(
+      m_failsafe_on_comm_lost_mode, m_andruav_vehicle_info.vehicle_type,
+      ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode);
+  if (ardupilot_custom_mode == E_UNDEFINED_MODE) {
+    PLOG(plog::error)
+        << "comm-loss failsafe: mode '" << m_failsafe_on_comm_lost_mode_name
+        << "' has no mapping for this vehicle type - nothing sent";
+    std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "comm-loss failsafe: mode '"
+              << m_failsafe_on_comm_lost_mode_name
+              << "' has no mapping for this vehicle type - nothing sent"
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    return;
+  }
+
+  PLOG(plog::error) << "comm-loss failsafe: setting FC mode '"
+                    << m_failsafe_on_comm_lost_mode_name << "'";
+  std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "comm-loss failsafe: "
+            << _INFO_CONSOLE_BOLD_TEXT << "setting FC mode '"
+            << m_failsafe_on_comm_lost_mode_name << "'"
+            << _NORMAL_CONSOLE_TEXT_ << std::endl;
+
+  mavlinksdk::CMavlinkCommand::getInstance().doSetMode(
+      ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode);
+}
+
+void CFCBMain::resetCommLostFailsafe() { m_comm_lost_failsafe_fired = false; }
 
 /**
  * @brief This function get PWM signal from Andruav [0,1000] value and after
@@ -2032,6 +2124,36 @@ void CFCBMain::applyRuntimeConfig() {
       m_jsonConfig["reload_tasks_on_every_reconnect"].is_boolean()) {
     m_reload_tasks_on_every_reconnect =
         m_jsonConfig["reload_tasks_on_every_reconnect"].get<bool>();
+  }
+
+  applyCommLostFailsafeConfig();
+}
+
+void CFCBMain::applyCommLostFailsafeConfig() {
+  // C4g/F6: runtime config keys, not a build flag - the same protection
+  // applies on Linux units and Android native units.
+  if (m_jsonConfig.contains("failsafe_on_comm_lost") &&
+      m_jsonConfig["failsafe_on_comm_lost"].is_boolean()) {
+    m_failsafe_on_comm_lost =
+        m_jsonConfig["failsafe_on_comm_lost"].get<bool>();
+  }
+
+  if (m_jsonConfig.contains("failsafe_on_comm_lost_mode") &&
+      m_jsonConfig["failsafe_on_comm_lost_mode"].is_string()) {
+    const std::string mode_name =
+        m_jsonConfig["failsafe_on_comm_lost_mode"].get<std::string>();
+    const int mode = commLostFailsafeModeFromName(mode_name);
+    if ((mode == VEHICLE_MODE_RTL) && (mode_name != "rtl")) {
+      std::cout << _INFO_CONSOLE_BOLD_TEXT
+                << "failsafe_on_comm_lost_mode: " << _ERROR_CONSOLE_BOLD_TEXT_
+                << "unknown mode '" << mode_name << "' - using rtl"
+                << _NORMAL_CONSOLE_TEXT_ << std::endl;
+      m_failsafe_on_comm_lost_mode = VEHICLE_MODE_RTL;
+      m_failsafe_on_comm_lost_mode_name = "rtl";
+    } else {
+      m_failsafe_on_comm_lost_mode = mode;
+      m_failsafe_on_comm_lost_mode_name = mode_name;
+    }
   }
 }
 

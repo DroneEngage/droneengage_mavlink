@@ -103,7 +103,24 @@ namespace fcb
 
             /* cannot connect to de comm*/
             void alertDroneEngageOffline ();
-            
+
+            /**
+             * @brief C4g/F6: config-gated comm-loss flight failsafe - drives
+             *  the configured mode over the FC link once per comm-offline
+             *  edge. Fired from alertDroneEngageOffline() (the de_comm
+             *  Module_ID socket-status broadcast) and from d_cl_off_*
+             *  Sync_EventFire events when de_comm emits them to modules.
+             *  No-op unless failsafe_on_comm_lost is set in the config.
+             */
+            void applyCommLostFailsafe ();
+
+            /**
+             * @brief clears the comm-loss failsafe latch on a comm-online
+             *  edge (socket status REGISTERED or a d_cl_on event) so the
+             *  next offline edge can fire it again.
+             */
+            void resetCommLostFailsafe ();
+
             const ANDRUAV_VEHICLE_INFO& getAndruavVehicleInfo ()
             {
                 return m_andruav_vehicle_info;
@@ -248,6 +265,9 @@ namespace fcb
 
         private: 
             void initVehicleChannelLimits();
+            /// reads failsafe_on_comm_lost / failsafe_on_comm_lost_mode from
+            /// m_jsonConfig (init() and applyRuntimeConfig() share it)
+            void applyCommLostFailsafeConfig();
      
         private:
             mavlinksdk::CMavlinkSDK& m_mavlink_sdk = mavlinksdk::CMavlinkSDK::getInstance();
@@ -296,6 +316,13 @@ namespace fcb
             bool m_udp_proxy_requested_enabled = false;
             bool m_saved_tasks_reloaded = false;
             bool m_reload_tasks_on_every_reconnect = false; // defined in config file.
+            bool m_failsafe_on_comm_lost = false; // defined in config file.
+            /// ANDRUAV_UNIT_MODE the comm-loss failsafe drives (config
+            /// failsafe_on_comm_lost_mode name resolved at config read)
+            int m_failsafe_on_comm_lost_mode = VEHICLE_MODE_RTL;
+            std::string m_failsafe_on_comm_lost_mode_name = "rtl";
+            /// one failsafe fire per comm-offline edge - reset on comm online
+            bool m_comm_lost_failsafe_fired = false;
             uint16_t m_udp_telemetry_fixed_port = 0;
             uint64_t m_last_access_telemetry = 0;
             /// last time a waypoint read-progress frame went out - the GCS

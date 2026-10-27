@@ -2,6 +2,7 @@
 #include "./de_common/de_databus/configFile.hpp"
 #include "./de_common/de_databus/localConfigFile.hpp"
 #include "./de_common/de_databus/messages.hpp"
+#include "./de_common/de_databus/sync_fire_events.hpp"
 #include "./de_common/helpers/colors.hpp"
 #include "./de_common/helpers/helpers.hpp"
 #include "./de_pilot/fcb_de_pilot_change_altitude.hpp"
@@ -578,6 +579,18 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
             ? cmd["ed"]
             : (validateField(cmd, "m", Json_de::value_t::object) ? cmd["m"] : Json_de::object());
         de::fcb::fcio::CFCIOProvider::getInstance().onEvent(event_name, event_payload, nonce);
+      }
+      // C4g/F6: comm-line events also drive the config-gated failsafe -
+      // the same edge arrives earlier via the Module_ID socket-status
+      // broadcast (alertDroneEngageOffline), the fired latch de-dupes.
+      if ((event_name == DRONE_COMM_LINE_OFFLINE_REQUEST) ||
+          (event_name == DRONE_COMM_LINE_OFFLINE_ERROR))
+      {
+        m_fcbMain.applyCommLostFailsafe();
+      }
+      else if (event_name == DRONE_COMM_LINE_ONLINE)
+      {
+        m_fcbMain.resetCommLostFailsafe();
       }
       m_mission_manager.deEventFiredExternally(event_name, sender, nonce, scope);
     }
