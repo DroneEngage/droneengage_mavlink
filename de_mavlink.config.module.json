@@ -960,7 +960,7 @@
     //   { "name": "rc_7",    "kind": "rc",    "index": 6, "threshold": 1700, "debounce_ms": 50 }
     // ],
     "geo_projection": {
-        "enabled": false,               // project AI best-object boxes (1078) to the ground; fire detect.detected
+        "enabled": false,               // project AI best-object boxes (6546 obs frames) to the ground; fire detect.detected
         // "camera_registry": "camera_registry.json",  // per-unit cam_id table; when set it is
         //                                            // authoritative - unknown cam_id obs are dropped
         "hfov_deg": 62.2,
