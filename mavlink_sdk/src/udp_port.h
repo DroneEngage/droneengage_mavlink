@@ -122,7 +122,8 @@ namespace mavlinksdk
 
 		private:
 			mavlink_status_t lastStatus;
-			pthread_mutex_t lock;
+			pthread_mutex_t lockr;
+			pthread_mutex_t lockw;
 
 			void initialize_defaults();
 
