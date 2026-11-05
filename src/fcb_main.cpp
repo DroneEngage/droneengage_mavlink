@@ -2306,6 +2306,20 @@ void CFCBMain::updateUDPProxy(const bool &enabled, const std::string &udp_ip1,
     m_udp_proxy_requested_enabled = true;
   }
 
+  // DE-0065: the relay's 'changed' push (peer_change_port) carries the new
+  // socket2 only - socket1 and the unit token stay valid, but the push has no
+  // token. A restart with an empty token would drop the DEU1 hello and the
+  // relay would reject every datagram (unit_unpinned), so telemetry never
+  // resumed. Keep the running client when only the other side moved.
+  if (enabled == true && token_base64url.empty() &&
+      m_udp_proxy.enabled && m_udp_proxy.udp_client.isStarted() &&
+      udp_ip1 == m_udp_proxy.udp_ip1 && udp_port1 == m_udp_proxy.udp_port1) {
+    m_udp_proxy.udp_ip2 = udp_ip2;
+    m_udp_proxy.udp_port2 = udp_port2;
+    sendUdpProxyStatus(std::string());
+    return;
+  }
+
   if (enabled == true) {
     if (m_udp_proxy.udp_client.isStarted()) {
       m_udp_proxy.udp_client.stop();
