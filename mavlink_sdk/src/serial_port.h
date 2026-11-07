@@ -140,6 +140,7 @@ namespace comm
 			// _is_running: true when module is in "started" state (not necessarily connected)
 			bool _is_running;
 			bool _reOpen = true;
+			int  _reopen_failures = 0; // consecutive failed reopen attempts (drives back-off)
 			bool _got_mavlink;
 			bool _dynamic;
 			uint8_t _portext = -1;
