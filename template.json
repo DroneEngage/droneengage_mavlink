@@ -175,7 +175,7 @@
                         "order": 1,
                         "type": "checkbox",
                         "defaultvalue": false,
-                        "desc": "Project AI best-object boxes (1078) to the ground and fire detect.detected. OFF is the safe default."
+                        "desc": "Project AI best-object boxes (6546 obs frames) to the ground and fire detect.detected. OFF is the safe default."
                     },
                     "hfov_deg": {
                         "order": 2,
@@ -249,7 +249,7 @@
                     }
                 },
                 "optional": true,
-                "desc": "Geo-referenced AI detections: projects 1078 best-object boxes to the ground and fires detect.detected events (capability ns 'detect')."
+                "desc": "Geo-referenced AI detections: projects 6546 obs-entry best-object boxes to the ground and fires detect.detected events (capability ns 'detect')."
             }
         }
     },

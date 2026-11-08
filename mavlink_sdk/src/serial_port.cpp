@@ -347,8 +347,13 @@ bool mavlinksdk::comm::SerialPort::_try_reopen()
 	
 	if (!_reOpen) return false;
 	
-	// Back-off delay to prevent CPU storm when device is unplugged
-	std::this_thread::sleep_for(std::chrono::milliseconds(500));
+	// Back-off delay to prevent CPU storm and log spam when no FC is present:
+	// 500 ms after the first failure, doubling up to 5 s while it keeps failing.
+	{
+		const int shift = (_reopen_failures > 4) ? 4 : _reopen_failures;
+		const int delay_ms = std::min(500 << shift, 5000);
+		std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+	}
 	
 	closePort();
 
@@ -379,6 +384,7 @@ bool mavlinksdk::comm::SerialPort::_try_reopen()
 	// Check success
 	if (fd == -1)
 	{
+		_reopen_failures++;
 		std::cout << _ERROR_CONSOLE_BOLD_TEXT_  << "failure, could not configure port: "  << _INFO_CONSOLE_TEXT << port_to_try << _NORMAL_CONSOLE_TEXT_ << std::endl;
 		return false; // return here to try again.
 	}
@@ -393,9 +399,12 @@ bool mavlinksdk::comm::SerialPort::_try_reopen()
 	// --------------------------------------------------------------------------
 	if (!success)
 	{
+		_reopen_failures++;
 		std::cout << _ERROR_CONSOLE_TEXT_  << "failure, could not configure port." << _NORMAL_CONSOLE_TEXT_ << std::endl;
 		return false;
 	}
+
+	_reopen_failures = 0;
 	
 
 	// --------------------------------------------------------------------------

@@ -87,7 +87,8 @@ UDPPort::UDPPort()
 UDPPort::~UDPPort()
 {
 	// destroy mutex
-	pthread_mutex_destroy(&lock);
+	pthread_mutex_destroy(&lockr);
+	pthread_mutex_destroy(&lockw);
 }
 
 void UDPPort::initialize_defaults()
@@ -101,7 +102,14 @@ void UDPPort::initialize_defaults()
 	m_SocketFD = -1;
 
 	// Start mutex
-	int result = pthread_mutex_init(&lock, NULL);
+	int result = pthread_mutex_init(&lockr, NULL);
+	if ( result != 0 )
+	{
+		printf("\n mutex init failed\n");
+		throw 1;
+	}
+
+	result = pthread_mutex_init(&lockw, NULL);
 	if ( result != 0 )
 	{
 		printf("\n mutex init failed\n");
@@ -297,7 +305,7 @@ int UDPPort::_read_port(uint8_t &cp)
 	socklen_t sender_address_size;
 
 	// Lock
-	pthread_mutex_lock(&lock);
+	pthread_mutex_lock(&lockr);
 
 	int result = -1;
 	if(buff_ptr < buff_len){
@@ -317,13 +325,16 @@ int UDPPort::_read_port(uint8_t &cp)
         
         if (result==-1)	 
 		{
-			pthread_mutex_unlock(&lock);
+			pthread_mutex_unlock(&lockr);
 			//std::this_thread::sleep_for(500);
 			std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
 			return result;
 		}
 		
+		// lockw guards the reply address; lockr alone is held during recvfrom
+		// so that a write never waits for the next inbound datagram.
+		pthread_mutex_lock(&lockw);
 		//always read port as ardupilot app may restart and get another port.
 		if(strcmp(inet_ntoa(addr.sin_addr), target_ip) == 0){
 			tx_port = ntohs(addr.sin_port);
@@ -332,6 +343,7 @@ int UDPPort::_read_port(uint8_t &cp)
 			target_ip = inet_ntoa(addr.sin_addr);
 			printf("ERROR: Got packet from %s:%i but listening on %s\n", inet_ntoa(addr.sin_addr), ntohs(addr.sin_port), target_ip);
 		}
+		pthread_mutex_unlock(&lockw);
 
 		if(result > 0){
 			buff_len=result;
@@ -342,7 +354,7 @@ int UDPPort::_read_port(uint8_t &cp)
 	}
 
 	// Unlock
-	pthread_mutex_unlock(&lock);
+	pthread_mutex_unlock(&lockr);
 
 	return result;
 }
@@ -355,7 +367,7 @@ int UDPPort::_write_port(char *buf, unsigned len)
 {
 
 	// Lock
-	pthread_mutex_lock(&lock);
+	pthread_mutex_lock(&lockw);
 
 	// Write packet via UDP link
 	int bytesWritten = 0;
@@ -374,7 +386,7 @@ int UDPPort::_write_port(char *buf, unsigned len)
 	}
 
 	// Unlock
-	pthread_mutex_unlock(&lock);
+	pthread_mutex_unlock(&lockw);
 
 
 	return bytesWritten;
