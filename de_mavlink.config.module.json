@@ -980,6 +980,11 @@
     "s2s_udp_target_ip": "127.0.0.1",
     "s2s_udp_target_port": "60000",
     "udp_proxy_enabled": true,
+    // MAVLink2 signing on the UDP proxy channel (see wiki/UDP_Proxy_Signing.md):
+    // when true, only signed frames reach the FC. Requires udp_proxy_signing_key:
+    // 64 hex chars = SHA-256 of the GCS passphrase. Without a valid key the
+    // module fails closed and drops all inbound proxy frames.
+    "udp_proxy_require_signing": false,
     "use_unix_socket": true,
     // Base dir for the unix-socket module bus (empty = DE_UNIX_SOCKET_DIR
     // env, else /run/de_comm -> /tmp/de_comm). When multiple DE_COMM

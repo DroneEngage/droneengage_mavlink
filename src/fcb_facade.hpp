@@ -9,6 +9,7 @@
 
 #include "./de_common/de_databus/de_facade_base.hpp"
 #include "./udp_proxy/udpProxy.hpp"
+#include "./udp_proxy/udp_proxy_signing.hpp"
 #include "./geofence/fcb_geo_fence_base.hpp"
 #include "./geofence/fcb_geo_fence_manager.hpp"
 
@@ -140,7 +141,7 @@ namespace fcb
             /**
              * @return UDP send() duration in usec, or negative errno on failure.
              */
-            std::int64_t sendUdpProxyMavlink(const mavlink_message_t& mavlink_message, de::comm::CUDPProxy& udp_client) const;
+            std::int64_t sendUdpProxyMavlink(const mavlink_message_t& mavlink_message, de::comm::CUDPProxy& udp_client, de::comm::CUDPProxySigning * proxy_signer = nullptr) const;
             void sendMissionItemSequence(const std::string event_sid) const;
             void sendMissionItemSequence(const std::string event_sid, const bool restart) const;
             

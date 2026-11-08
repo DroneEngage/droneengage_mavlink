@@ -43,6 +43,7 @@ MISSION_MSG_FILTER_TARGET = test_mission_msg_filter
 COMMAND_ACK_TARGET = test_command_ack
 UDP_PROXY_TOKEN_TARGET = test_udp_proxy_token
 FCIO_TARGET = test_fc_io
+PROXY_SIGNING_TARGET = test_udp_proxy_signing
 
 .PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic precland-gate
 
@@ -92,6 +93,13 @@ fc-io: $(FCIO_TARGET)
 
 $(FCIO_TARGET): test_fc_io.cpp ../fc_io/fc_io_caps.hpp ../fc_io/fc_io_events.hpp ../de_common/de_databus/cap_schema.cpp
 	$(CXX) $(CXXFLAGS) -o $@ test_fc_io.cpp ../de_common/de_databus/cap_schema.cpp -lpthread
+
+# UDP proxy MAVLink2 signing (MV-0018): key validation, outbound signing,
+# inbound signed/unsigned/wrong-key/replay gating via mavlink_parse_char
+proxy-signing: $(PROXY_SIGNING_TARGET)
+
+$(PROXY_SIGNING_TARGET): test_udp_proxy_signing.cpp ../udp_proxy/udp_proxy_signing.cpp ../udp_proxy/udp_proxy_signing.hpp
+	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 -o $@ test_udp_proxy_signing.cpp ../udp_proxy/udp_proxy_signing.cpp ../de_common/helpers/helpers.cpp -lpthread
 
 $(TARGET): $(PID_OBJECTS) $(TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
@@ -180,6 +188,9 @@ run-udp-proxy-token: $(UDP_PROXY_TOKEN_TARGET)
 
 run-fc-io: $(FCIO_TARGET)
 	./$(FCIO_TARGET)
+
+run-proxy-signing: $(PROXY_SIGNING_TARGET)
+	./$(PROXY_SIGNING_TARGET)
 
 run: test
 

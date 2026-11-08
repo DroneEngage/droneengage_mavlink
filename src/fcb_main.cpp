@@ -88,12 +88,24 @@ void CFCBMain::OnMessageReceived(const de::comm::CUDPProxy *udp_proxy,
   mavlink_status_t status;
   mavlink_message_t mavlink_message;
   for (int i = 0; i < len; ++i) {
-    uint8_t msgReceived = mavlink_parse_char(
+    // frame_char (not parse_char) keeps MAVLINK_FRAMING_BAD_SIGNATURE
+    // distinguishable from an incomplete frame.
+    const uint8_t msgReceived = mavlink_frame_char(
         MAVLINK_CHANNEL_TELEMETRY, message[i], &mavlink_message, &status);
-    if (msgReceived != 0) {
-      noteProxyMissionWrite(mavlink_message, now);
-      mavlinksdk::CMavlinkCommand::getInstance().sendNative(mavlink_message);
+    if (msgReceived != MAVLINK_FRAMING_OK) {
+      if (m_udp_proxy_signing_required &&
+          (msgReceived != MAVLINK_FRAMING_INCOMPLETE)) {
+        m_udp_proxy_signer.countRejected();
+      }
+      continue;
     }
+    if (m_udp_proxy_signing_required && !m_udp_proxy_signer.isReady()) {
+      // require_signing without a valid key fails closed.
+      m_udp_proxy_signer.countRejected();
+      continue;
+    }
+    noteProxyMissionWrite(mavlink_message, now);
+    mavlinksdk::CMavlinkCommand::getInstance().sendNative(mavlink_message);
   }
 }
 
@@ -246,6 +258,43 @@ bool CFCBMain::init() {
                                                     // inline as validatefield
     m_enable_udp_telemetry_in_config =
         m_jsonConfig["udp_proxy_enabled"].get<bool>();
+  }
+
+  if (m_jsonConfig.contains("udp_proxy_require_signing") &&
+      m_jsonConfig["udp_proxy_require_signing"].is_boolean()) {
+    m_udp_proxy_signing_required =
+        m_jsonConfig["udp_proxy_require_signing"].get<bool>();
+  }
+
+  if (m_udp_proxy_signing_required) {
+    std::string signing_key;
+    if (validateField(m_jsonConfig, "udp_proxy_signing_key",
+                      Json_de::value_t::string)) {
+      signing_key = m_jsonConfig["udp_proxy_signing_key"].get<std::string>();
+    }
+    if (m_udp_proxy_signer.init(signing_key)) {
+      std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_
+                << "UdpProxy: MAVLink2 signing REQUIRED - unsigned frames "
+                   "will be dropped" << _NORMAL_CONSOLE_TEXT_ << std::endl;
+      PLOG(plog::info) << "UdpProxy: MAVLink2 signing required";
+    } else {
+      // fail closed: with no valid key every inbound proxy frame is dropped.
+      std::cout << _ERROR_CONSOLE_BOLD_TEXT_
+                << "UdpProxy: udp_proxy_require_signing is set but "
+                   "udp_proxy_signing_key is missing or invalid (need 64 hex "
+                   "chars) - ALL inbound proxy frames will be dropped"
+                << _NORMAL_CONSOLE_TEXT_ << std::endl;
+      PLOG(plog::error) << "UdpProxy: signing required but key missing/invalid";
+    }
+  }
+
+  // attach signing state to the channel the proxy parses on; nullptr when
+  // signing is off or the key is invalid so parsing behaves as before.
+  {
+    mavlink_status_t *proxy_status =
+        mavlink_get_channel_status(MAVLINK_CHANNEL_TELEMETRY);
+    proxy_status->signing = m_udp_proxy_signer.signing();
+    proxy_status->signing_streams = m_udp_proxy_signer.streams();
   }
 
   if (m_jsonConfig.contains("reload_tasks_on_every_reconnect") &&
@@ -900,8 +949,10 @@ void CFCBMain::OnMessageReceived(const mavlink_message_t &mavlink_message, const
       if ((last_access_duration < UDP_PROXY_TIMEOUT) ||
           (mavlink_message.msgid == MAVLINK_MSG_ID_HEARTBEAT)) {
         const std::int64_t send_result =
-            m_fcb_facade.sendUdpProxyMavlink(mavlink_message,
-                                             m_udp_proxy.udp_client);
+            m_fcb_facade.sendUdpProxyMavlink(
+                mavlink_message, m_udp_proxy.udp_client,
+                m_udp_proxy_signing_required ? &m_udp_proxy_signer
+                                             : nullptr);
         // feeds the AUTO optimization-level controller (no-op otherwise).
         if (m_mavlink_optimizer.recordSendFeedback(send_result)) {
           // AUTO changed the effective level: push it to GCS so the

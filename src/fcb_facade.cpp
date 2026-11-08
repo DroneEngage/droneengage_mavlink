@@ -743,13 +743,21 @@ void CFCBFacade::sendWayPointsProgress(const std::string&target_party_id, const 
     return ;
 }
 
-std::int64_t CFCBFacade::sendUdpProxyMavlink(const mavlink_message_t& mavlink_message, de::comm::CUDPProxy& udp_client) const
+std::int64_t CFCBFacade::sendUdpProxyMavlink(const mavlink_message_t& mavlink_message, de::comm::CUDPProxy& udp_client, de::comm::CUDPProxySigning * proxy_signer) const
 {
 
      char buf[300];
     // Translate message to buffer
-	unsigned len = mavlink_msg_to_send_buffer((uint8_t*)buf, &mavlink_message);
-	if (len >= 300)
+	int len;
+	if ((proxy_signer != nullptr) && (proxy_signer->isReady()))
+	{
+		len = proxy_signer->signToBuffer(mavlink_message, (uint8_t*)buf, (int)sizeof(buf));
+	}
+	else
+	{
+		len = (int)mavlink_msg_to_send_buffer((uint8_t*)buf, &mavlink_message);
+	}
+	if ((len < 0) || (len >= 300))
 	{
 		std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "ERROR LEN = " << std::to_string(len) << _NORMAL_CONSOLE_TEXT_ << std::endl;
 		return (std::int64_t)(-1);
