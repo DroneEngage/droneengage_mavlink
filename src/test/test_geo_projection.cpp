@@ -10,9 +10,9 @@
 #include <iostream>
 #include <vector>
 // shared pure projector (SU-04: moved into de_common)
-#include "../de_common/helpers/geo_projection.hpp"
+#include "../de_common/de_libs/geo_projection.hpp"
 // shared projector core (obs -> detect.detected) used by de_mavlink's CGeoProjector
-#include "../de_common/helpers/geo_projector_core.hpp"
+#include "../de_common/de_libs/geo_projector_core.hpp"
 
 using namespace de::geo;
 

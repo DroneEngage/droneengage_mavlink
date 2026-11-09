@@ -3,7 +3,7 @@
 
 /**
  * @brief Geo-referenced detections (P3-07), now a thin PoseSource over the
- * shared projector core (de_common helpers/geo_projector_core.hpp).
+ * shared projector core (de_common de_libs/geo_projector_core.hpp).
  *
  * Subscribes to the perceivers' observation frames (obs, TYPE_AndruavMessage_AI_OBSERVATIONS,
  * 6546) and lets the core project every observation onto the ground and
@@ -23,7 +23,7 @@
 #include "../de_common/helpers/json_nlohmann.hpp"
 using Json_de = nlohmann::json;
 
-#include "../de_common/helpers/geo_projector_core.hpp"
+#include "../de_common/de_libs/geo_projector_core.hpp"
 
 namespace de
 {
