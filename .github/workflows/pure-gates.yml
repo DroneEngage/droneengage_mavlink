@@ -1,8 +1,7 @@
 # pure-gates - every push, pure logic only.
 #
 #   src/test suites: advanced_pid_controller, integral_increment,
-#   integral_detailed, wait_gate, saved_mission_guard,
-#   nav_adapter_logic, geo_projection, payload_gripper - built and run.
+#   integral_detailed, nav_adapter_logic, geo_projection, payload_gripper - built and run.
 #   mission_msg_filter is a compile-only gate (it pins
 #   mavlink_waypoint_manager.h against the SDK headers).
 #
@@ -24,8 +23,7 @@ jobs:
         working-directory: src/test
         run: |
           make test
-          make run-integral run-detailed run-wait-gate \
-              run-saved-mission-guard run-nav-adapter-logic \
+          make run-integral run-detailed run-nav-adapter-logic \
               run-geo-projection run-payload-gripper
 
       - name: compile-only gate

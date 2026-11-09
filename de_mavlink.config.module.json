@@ -17,8 +17,6 @@
         "min_level": 1,
         "start_level": 2
     },
-    "event_fire_channel": 16,
-    "event_wait_channel": 15,
     // "fcb_connection_uri": {
     //     "ip": "0.0.0.0",
     //     "port": 5760,

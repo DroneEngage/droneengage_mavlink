@@ -5,11 +5,11 @@
 This document describes what happens when an operator uploads a mission to the
 flight controller from a third-party GCS (Mission Planner / QGC) through the
 DroneEngage **UDP proxy**, bypassing the DE mission system entirely — i.e. the
-plan is neither a v1 `de_plan` nor a Phase-2 v2 package.
+plan is not a Phase-2 v2 package.
 
 **Summary:** the proxy is a transparent MAVLink pipe; the upload reaches the FC
 unmodified. After the FC accepts it, de_mavlink detects the foreign write,
-drops all DE mission ownership (v2 package and v1 plan), notifies the
+drops all DE mission ownership (the v2 package), notifies the
 supervisor in `de_comm`, and the vehicle flies the uploaded mission as a plain
 ArduPilot mission — no manifest, no step tracking, no actions/emits, no gates,
 no supervisor supervision.
@@ -80,8 +80,7 @@ never trip the watcher. The check runs in `CNavAdapter::onTick`.
 |---|---|
 | v2 ownership dropped | `m_v2_active = false`, `m_v2_count = 0` — the FC mission is no longer the package's. |
 | Guided `on_end` cleared | an active guided behaviour keeps running, but its `{seq}` resume target is invalidated — on end it falls back to RTL instead of jumping into a deleted mission. |
-| v1 DE plan dropped | `CMissionManager::dropDePlanOnExternalChange()` clears `m_de_plan_active`/`m_de_plan_pending` and all mission items/event latches. |
-| Supervisor notified | `{e:"fc_mission_changed", src, v2, v1}` sent on `NAV_ADAPTER_STATUS` (6541). |
+| Supervisor notified | `{e:"fc_mission_changed", src, v2}` sent on `NAV_ADAPTER_STATUS` (6541). |
 | GCS warned | "FC mission changed by another GCS - DE plan dropped, FC mission kept" (`NOTIFICATION_TYPE_WARNING`). |
 | Map refresh | `m_refresh_wanted` schedules a mission read-back (one retry after a stalled read) so the GCS R-WP view shows what the FC actually holds. |
 
@@ -95,8 +94,6 @@ never trip the watcher. The check runs in `CNavAdapter::onTick`.
   is exactly what the foreign GCS intended.
 - **Package loaded but not running** → `onPackageUnloaded`, package and
   run-state files deleted, journal entry recorded.
-- **`v1` flag set** → `CMissionManagerBase::clearModuleMissionItems()` drops
-  module-side mission items whose `ls` seq anchors are now stale.
 
 ## 4. Resulting Behaviour
 
@@ -108,13 +105,12 @@ The uploaded plan flies as a **plain ArduPilot mission**:
   timeouts/backstops are whatever the foreign GCS itself encoded in the items
   (plus the FC's own failsafes).
 - The supervisor no longer interprets `MISSION_CURRENT`/`MISSION_ITEM_REACHED`
-  seqs against the mission — `m_v2_active` is off, and the v1 gate logic was
-  dropped with the plan.
+  seqs against the mission — `m_v2_active` is off.
 - The mission still shows on the DE GCS map once the read-back refresh
   completes — as display data only.
 
-To restore DE control, a package/plan must be uploaded again through the DE
-path (`NAV_ADAPTER_ACTION` `load`, or the v1 `de_plan` upload).
+To restore DE control, a package must be uploaded again through the DE
+path (`NAV_ADAPTER_ACTION` `load`).
 
 ## 5. Known Edge Cases and Gaps
 
@@ -161,7 +157,6 @@ path (`NAV_ADAPTER_ACTION` `load`, or the v1 `de_plan` upload).
 | `mavlink_sdk/src/mavlink_waypoint_manager.cpp` | Upload/download state machine; `handle_mission_ack` ours/foreign split; `handle_mission_item_request` (stale-item responder) |
 | `src/mission/nav_adapter.cpp` | `onExternalMissionChange`, `noteOwnMissionWrite`, `navTotalWatch` tick, refresh scheduling |
 | `src/mission/nav_adapter_logic.hpp` | `navTotalWatchStep` (2 s stability rule) |
-| `src/mission/mission_manager.cpp` | `dropDePlanOnExternalChange` (v1 plan drop) |
 | `droneengage_communication/src/de_mission_supervisor/sv_supervisor.cpp` | `onNavStatus` → `onFcMissionChanged` (FAULT / unload, journal) |
 
 ---

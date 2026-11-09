@@ -10,7 +10,6 @@
 #include "./de_pilot/fcb_de_pilot_tracking.hpp"
 #include "./geofence/fcb_geo_fence_base.hpp"
 #include "./geofence/fcb_geo_fence_manager.hpp"
-#include "./mission/saved_mission_guard.hpp"
 #include "./mission/nav_adapter.hpp"
 #include "./geo/fcb_geo_projector.hpp"
 #include "./fc_io/fcb_fc_io.hpp"
@@ -298,142 +297,6 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
         speed_type, speed, throttle, is_relative);
   } break;
 
-  case TYPE_AndruavMessage_UploadWayPoints: {
-    if (m_fcbMain.getAndruavVehicleInfo().is_gcs_blocked)
-      break;
-
-    if ((!m_is_system) && ((permission & PERMISSION_ALLOW_GCS_WP_CONTROL) !=
-                           PERMISSION_ALLOW_GCS_WP_CONTROL)) {
-      std::cout << _INFO_CONSOLE_BOLD_TEXT
-                << "UploadWayPoints: " << _ERROR_CONSOLE_BOLD_TEXT_
-                << "Permission Denied." << _NORMAL_CONSOLE_TEXT_ << std::endl;
-      break;
-    }
-
-    // TASK-P1F-03: a saved cloud task is delivered by the comm server
-    // (m_is_system) and skips the permission check above; apply it only
-    // when the vehicle is on the ground and no DE plan is active.
-    {
-      const ANDRUAV_VEHICLE_INFO &vehicle_info =
-          m_fcbMain.getAndruavVehicleInfo();
-      if (mission::shouldApplySavedMission(
-              m_is_system, vehicle_info.is_armed, vehicle_info.is_flying,
-              m_mission_manager.isDePlanActive(),
-              mission::CNavAdapter::getInstance().isV2Active()) == false) {
-        const std::string reason =
-            (vehicle_info.is_armed || vehicle_info.is_flying)
-                ? "vehicle armed"
-                : (mission::CNavAdapter::getInstance().isV2Active()
-                       ? "v2 package active"
-                       : "DE plan active");
-        std::cout << _INFO_CONSOLE_BOLD_TEXT << "UploadWayPoints: "
-                  << _ERROR_CONSOLE_BOLD_TEXT_
-                  << "Saved cloud mission not applied: " << reason
-                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
-        PLOG(plog::warning) << "UploadWayPoints: saved cloud mission not "
-                               "applied ("
-                            << reason << ")";
-        CFCBFacade::getInstance().sendErrorMessage(
-            std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0, ERROR_3DR,
-            NOTIFICATION_TYPE_WARNING,
-            std::string("Saved cloud mission not applied: ") + reason);
-        break;
-      }
-    }
-
-    // UDP communication for de_databus should allow any size of waypoints.
-
-    /*
-        a : std::string serialized mission file
-    */
-    if (!validateField(cmd, "a", Json_de::value_t::string)) {
-      CFCBFacade::getInstance().sendErrorMessage(std::string(), 0, ERROR_3DR,
-                                                 NOTIFICATION_TYPE_ERROR,
-                                                 "Bad input plan file");
-
-      break;
-    }
-
-    std::string plan_text = cmd["a"];
-    // P2-04: a GCS-sent v1 upload ends v2 ownership of the FC mission
-    // (de_comm blocks these during a v2 run, so this only fires out-of-run)
-    mission::CNavAdapter::getInstance().setV2Active(false);
-    geofence::CGeoFenceManager::getInstance().uploadFencesIntoSystem(plan_text);
-    m_mission_manager.uploadMissionIntoSystem(plan_text);
-  } break;
-
-  case TYPE_AndruavMessage_Upload_DE_Mission: {
-    if (m_fcbMain.getAndruavVehicleInfo().is_gcs_blocked)
-      break;
-
-    if ((!m_is_system) && ((permission & PERMISSION_ALLOW_GCS_WP_CONTROL) !=
-                           PERMISSION_ALLOW_GCS_WP_CONTROL)) {
-      std::cout << _INFO_CONSOLE_BOLD_TEXT
-                << "UploadWayPoints: " << _ERROR_CONSOLE_BOLD_TEXT_
-                << "Permission Denied." << _NORMAL_CONSOLE_TEXT_ << std::endl;
-      break;
-    }
-
-    // TASK-P1F-03: a saved cloud task is delivered by the comm server
-    // (m_is_system) and skips the permission check above; apply it only
-    // when the vehicle is on the ground and no DE plan is active.
-    {
-      const ANDRUAV_VEHICLE_INFO &vehicle_info =
-          m_fcbMain.getAndruavVehicleInfo();
-      if (mission::shouldApplySavedMission(
-              m_is_system, vehicle_info.is_armed, vehicle_info.is_flying,
-              m_mission_manager.isDePlanActive(),
-              mission::CNavAdapter::getInstance().isV2Active()) == false) {
-        const std::string reason =
-            (vehicle_info.is_armed || vehicle_info.is_flying)
-                ? "vehicle armed"
-                : (mission::CNavAdapter::getInstance().isV2Active()
-                       ? "v2 package active"
-                       : "DE plan active");
-        std::cout << _INFO_CONSOLE_BOLD_TEXT << "Upload_DE_Mission: "
-                  << _ERROR_CONSOLE_BOLD_TEXT_
-                  << "Saved cloud mission not applied: " << reason
-                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
-        PLOG(plog::warning) << "Upload_DE_Mission: saved cloud mission not "
-                               "applied ("
-                            << reason << ")";
-        CFCBFacade::getInstance().sendErrorMessage(
-            std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0, ERROR_3DR,
-            NOTIFICATION_TYPE_WARNING,
-            std::string("Saved cloud mission not applied: ") + reason);
-        break;
-      }
-    }
-
-    // UDP communication for de_databus should allow any size of waypoints.
-
-    /*
-        a : std::string serialized mission file
-    */
-    if (!validateField(cmd, "j", Json_de::value_t::object)) {
-      CFCBFacade::getInstance().sendErrorMessage(std::string(), 0, ERROR_3DR,
-                                                 NOTIFICATION_TYPE_ERROR,
-                                                 "Bad input plan file");
-
-      break;
-    }
-
-    if (validateField(cmd, "e", Json_de::value_t::boolean)) {
-      geofence::CGeoFenceManager::getInstance().clearGeoFences("");
-    }
-
-    const Json_de plan_object = cmd["j"];
-
-    // P2-04: a GCS-sent v1 upload ends v2 ownership of the FC mission
-    mission::CNavAdapter::getInstance().setV2Active(false);
-
-    // CMissionManager::getInstance().
-    geofence::CGeoFenceManager::getInstance().uploadFencesIntoSystem(
-        plan_object);
-
-    m_mission_manager.uploadMissionIntoSystem2(plan_object);
-  } break;
-
   // P2-04: mission supervisor actions are intermodule-only; de_comm blocks
   // server-sourced 6540 before it is forwarded, and the routing type is
   // checked again here (a GCS can never drive the nav adapter).
@@ -562,15 +425,7 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
 
     if (validateField(cmd, "d", Json_de::value_t::string)) {
       // string droneengage event format.
-      // optional "n" (dedup nonce) and "sc" (event scope) are handled by the
-      // extended deEventFiredExternally; absent fields keep legacy behaviour.
-      std::string sender;
-      if (validateField(andruav_message, ANDRUAV_PROTOCOL_SENDER, Json_de::value_t::string))
-      {
-          sender = andruav_message[ANDRUAV_PROTOCOL_SENDER].get<std::string>();
-      }
       const std::string nonce = validateField(cmd, "n", Json_de::value_t::string) ? cmd["n"].get<std::string>() : "";
-      const std::string scope = validateField(cmd, "sc", Json_de::value_t::string) ? cmd["sc"].get<std::string>() : "";
       const std::string event_name = cmd["d"].get<std::string>();
       // B9: fc_io.<key>.<verb> command surface - payload from "ed" then "m"
       if (event_name.rfind("fc_io.", 0) == 0)
@@ -592,7 +447,6 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       {
         m_fcbMain.resetCommLostFailsafe();
       }
-      m_mission_manager.deEventFiredExternally(event_name, sender, nonce, scope);
     }
   } break;
 

@@ -56,8 +56,6 @@ wiki/mywiki/
 *.local.sh
 
 # standalone test build outputs
-src/test/test_wait_gate
-src/test/test_saved_mission_guard
 src/test/test_nav_adapter_logic
 src/test/test_geo_projection
 src/test/test_precland_gate_logic

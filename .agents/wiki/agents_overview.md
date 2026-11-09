@@ -50,7 +50,7 @@ OpenSSL, Threads, plog (`3rdparty`). MAVLink headers via
 `src/` — `main.cpp`, `fcb_main.{cpp,hpp}` (flight controller bridge),
 `fcb_facade.{cpp,hpp}`, `fcb_andruav_message_parser.{cpp,hpp}`,
 `fcb_modes.{cpp,hpp}`, `fcb_traffic_optimizer.{cpp,hpp}`,
-`de_pilot/`, `de_general_mission_planner/`, `geofence/`, `mission/`,
+`de_pilot/`, `geofence/`, `mission/`,
 `helpers/`, `genericClientPort.h`, `de_common/` (vendored).
 `ParameterList.param` / `RealCobatlDroneParameter.param` — MAVLink param
 files. `eeprom.bin` — SITL EEPROM. `gitcommit.sh` — git info stamping.

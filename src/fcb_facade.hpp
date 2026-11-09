@@ -118,11 +118,9 @@ namespace fcb
              *  fields "ph" (hash) and "pm" (source: "fcb"/"comm") used by the
              *  GCS to verify both modules applied the same plan.
              */
-            void sendErrorMessageWithPlan(const std::string&target_party_id, const int& error_number, const int& info_type, const int& notification_type, const std::string& description, const std::string& plan_hash, const std::string& plan_source) const;
 
             void sendSyncFireEvent(const std::string&target_party_id, const std::string event_sid, const bool internal_only) const;
             void sendSyncFireEvent(const std::string&target_party_id, const std::string event_sid, const Json_de& json_event_message, const bool internal_only) const;
-            void sendSyncFireEvent(const std::string&target_party_id, const std::string event_sid, const std::string nonce, const std::string scope, const bool internal_only) const;
             
             // SWARM API
             void requestToFollowLeader(const std::string&target_party_id) const;
@@ -142,8 +140,6 @@ namespace fcb
              * @return UDP send() duration in usec, or negative errno on failure.
              */
             std::int64_t sendUdpProxyMavlink(const mavlink_message_t& mavlink_message, de::comm::CUDPProxy& udp_client, de::comm::CUDPProxySigning * proxy_signer = nullptr) const;
-            void sendMissionItemSequence(const std::string event_sid) const;
-            void sendMissionItemSequence(const std::string event_sid, const bool restart) const;
             
         public:
 

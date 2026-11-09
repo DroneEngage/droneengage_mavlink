@@ -11,8 +11,6 @@ PID_SOURCES = $(SRCDIR)/de_pilot/advanced_pid_controller.cpp
 TEST_SOURCES = test_advanced_pid_controller_standalone.cpp
 INTEGRAL_TEST_SOURCES = test_integral_increment.cpp
 DETAILED_TEST_SOURCES = test_integral_detailed.cpp
-WAIT_GATE_TEST_SOURCES = test_wait_gate.cpp
-SAVED_MISSION_GUARD_TEST_SOURCES = test_saved_mission_guard.cpp
 NAV_ADAPTER_LOGIC_TEST_SOURCES = test_nav_adapter_logic.cpp
 GEO_PROJECTION_TEST_SOURCES = test_geo_projection.cpp
 PRECLAND_GATE_TEST_SOURCES = test_precland_gate_logic.cpp
@@ -23,8 +21,6 @@ PID_OBJECTS = advanced_pid_controller.o
 TEST_OBJECTS = test_advanced_pid_controller_standalone.o
 INTEGRAL_TEST_OBJECTS = test_integral_increment.o
 DETAILED_TEST_OBJECTS = test_integral_detailed.o
-WAIT_GATE_TEST_OBJECTS = test_wait_gate.o
-SAVED_MISSION_GUARD_TEST_OBJECTS = test_saved_mission_guard.o
 NAV_ADAPTER_LOGIC_TEST_OBJECTS = test_nav_adapter_logic.o
 GEO_PROJECTION_TEST_OBJECTS = test_geo_projection.o
 PRECLAND_GATE_TEST_OBJECTS = test_precland_gate_logic.o
@@ -33,8 +29,6 @@ PRECLAND_GATE_TEST_OBJECTS = test_precland_gate_logic.o
 TARGET = test_advanced_pid_controller_standalone
 INTEGRAL_TARGET = test_integral_increment
 DETAILED_TARGET = test_integral_detailed
-WAIT_GATE_TARGET = test_wait_gate
-SAVED_MISSION_GUARD_TARGET = test_saved_mission_guard
 NAV_ADAPTER_LOGIC_TARGET = test_nav_adapter_logic
 GEO_PROJECTION_TARGET = test_geo_projection
 PRECLAND_GATE_TARGET = test_precland_gate_logic
@@ -45,17 +39,13 @@ UDP_PROXY_TOKEN_TARGET = test_udp_proxy_token
 FCIO_TARGET = test_fc_io
 PROXY_SIGNING_TARGET = test_udp_proxy_signing
 
-.PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic precland-gate
+.PHONY: all clean test run integral detailed nav-adapter-logic precland-gate
 
 all: $(TARGET)
 
 integral: $(INTEGRAL_TARGET)
 
 detailed: $(DETAILED_TARGET)
-
-wait-gate: $(WAIT_GATE_TARGET)
-
-saved-mission-guard: $(SAVED_MISSION_GUARD_TARGET)
 
 nav-adapter-logic: $(NAV_ADAPTER_LOGIC_TARGET)
 
@@ -110,12 +100,6 @@ $(INTEGRAL_TARGET): $(PID_OBJECTS) $(INTEGRAL_TEST_OBJECTS)
 $(DETAILED_TARGET): $(PID_OBJECTS) $(DETAILED_TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
 
-$(WAIT_GATE_TARGET): $(WAIT_GATE_TEST_OBJECTS)
-	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
-
-$(SAVED_MISSION_GUARD_TARGET): $(SAVED_MISSION_GUARD_TEST_OBJECTS)
-	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
-
 $(NAV_ADAPTER_LOGIC_TARGET): $(NAV_ADAPTER_LOGIC_TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
 
@@ -137,12 +121,6 @@ $(INTEGRAL_TEST_OBJECTS): $(INTEGRAL_TEST_SOURCES)
 $(DETAILED_TEST_OBJECTS): $(DETAILED_TEST_SOURCES)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(DETAILED_TEST_SOURCES)
 
-$(WAIT_GATE_TEST_OBJECTS): $(WAIT_GATE_TEST_SOURCES)
-	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(WAIT_GATE_TEST_SOURCES)
-
-$(SAVED_MISSION_GUARD_TEST_OBJECTS): $(SAVED_MISSION_GUARD_TEST_SOURCES)
-	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(SAVED_MISSION_GUARD_TEST_SOURCES)
-
 $(NAV_ADAPTER_LOGIC_TEST_OBJECTS): $(NAV_ADAPTER_LOGIC_TEST_SOURCES)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(NAV_ADAPTER_LOGIC_TEST_SOURCES)
 
@@ -161,12 +139,6 @@ run-integral: $(INTEGRAL_TARGET)
 
 run-detailed: $(DETAILED_TARGET)
 	./$(DETAILED_TARGET)
-
-run-wait-gate: $(WAIT_GATE_TARGET)
-	./$(WAIT_GATE_TARGET)
-
-run-saved-mission-guard: $(SAVED_MISSION_GUARD_TARGET)
-	./$(SAVED_MISSION_GUARD_TARGET)
 
 run-nav-adapter-logic: $(NAV_ADAPTER_LOGIC_TARGET)
 	./$(NAV_ADAPTER_LOGIC_TARGET)
@@ -195,7 +167,7 @@ run-proxy-signing: $(PROXY_SIGNING_TARGET)
 run: test
 
 clean:
-	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET)
+	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET)
 
 # Help target
 help:
@@ -206,8 +178,6 @@ help:
 	@echo "  test         - Build and run main tests"
 	@echo "  run-integral - Build and run integral increment test"
 	@echo "  run-detailed - Build and run detailed integral test"
-	@echo "  run-wait-gate - Build and run wait-gate release test"
-	@echo "  run-saved-mission-guard - Build and run saved-mission guard test"
 	@echo "  run-payload-gripper - Build and run FC gripper ack/advert test"
 	@echo "  run-command-ack - Build and run the COMMAND_ACK routing test"
 	@echo "  run-precland-gate - Build and run the precland LANDING_TARGET gate test"

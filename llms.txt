@@ -89,7 +89,6 @@ DE MAVLink operates as a plugin to the DroneEngage Communication broker:
 - `de_common/` - Common DE components (databus, helpers)
   - `de_databus/` - Configuration file system (`CConfigFile` singleton)
   - `helpers/` - Utility functions
-- `de_general_mission_planner/` - Mission planning base classes
 - `mission/` - Mission item management
 - `geofence/` - Geofence implementation
   - `fcb_geo_fence_base.cpp/hpp` - Base geofence class
@@ -293,9 +292,7 @@ Complex nested structure defining timeout intervals for different MAVLink messag
     "module_id": "FCB_CTRL",
     "logger_enabled": true,
     "logger_debug": false,
-    "read_only_mode": false,
-    "event_fire_channel": 16,
-    "event_wait_channel": 15
+    "read_only_mode": false
 }
 ```
 

@@ -77,9 +77,6 @@
   // module fails closed and drops all inbound proxy frames.
   "udp_proxy_require_signing": false,
   //"udp_proxy_signing_key": "00112233...",
-
-  "event_fire_channel": 16,
-  "event_wait_channel": 15,
   
   "read_only_mode": false,
 

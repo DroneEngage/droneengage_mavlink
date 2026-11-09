@@ -7,11 +7,9 @@ DroneEngage (DE) mission system v2, as defined in the mission planner roadmap
 (`de_code/Tasks/mission_planner/README.md` and the `PHASE-N-*.md` files it
 references).
 
-Where [Mission_Planning_Mechanism.md](Mission_Planning_Mechanism.md) describes
-how the **current (v1)** system works — servo-channel events, `de_plan` files,
-the two-layer planner — this document describes the **target (v2)** system:
-what it must look like, and the invariants every implementation slice must
-respect.
+The v1 system (servo-channel events, `de_plan` files) is removed. This
+document describes the v2 system: what it must look like, and the invariants
+every implementation slice must respect.
 
 ## 1. Vision
 
@@ -51,9 +49,8 @@ Every design decision and phase is judged against this scenario:
 
 1. **The FC is a navigation actuator. DE owns the mission logic.** The
    companion computer knows the full mission. It maps `MISSION_CURRENT` and
-   `MISSION_ITEM_REACHED` to its own step manifest. Servo PWM is no longer
-   used as a data channel (it *is* the v1 mechanism — see
-   [Mission_Planning_Mechanism.md](Mission_Planning_Mechanism.md)).
+   `MISSION_ITEM_REACHED` to its own step manifest. Servo PWM is not
+   used as a data channel.
 2. **Plans are data, compiled once.** The GCS compiles an operation into a
    versioned, hashed package per vehicle. Vehicles validate the package;
    they never reinterpret the UI's intent.
@@ -162,8 +159,6 @@ design decisions, exit criteria and slice lists.
 
 ## Related Documents
 
-- [Mission_Planning_Mechanism.md](Mission_Planning_Mechanism.md) — the current
-  v1 mechanism (servo-channel events, `de_plan` format, `CMissionManager*`).
 - [External_GCS_Mission_Upload.md](External_GCS_Mission_Upload.md) — what
   happens when an external GCS writes a mission past the DE system (v2
   package ownership drop included).
