@@ -62,25 +62,25 @@ Json_de CGripperProvider::buildAdvert (const std::string& ver) const
 void CGripperProvider::onAdvertised ()
 {
     // armed_pin stays the first bay's pin (frozen state key)
-    CFCBFacade::getInstance().publishState("payload",
-        {{"armed_pin", "fc_gripper_" + std::to_string(m_bays.front().instance)}}, true);
+    CFCBFacade::getInstance().publishState(PAYLOAD_CAP_NS,
+        {{PAYLOAD_CAP_ARMED_PIN, "fc_gripper_" + std::to_string(m_bays.front().instance)}}, true);
 }
 
 
 Json_de CGripperProvider::onCapabilityInvoke (const std::string& act, const Json_de& params,
                                               std::string& err)
 {
-    if (act == "release")
+    if (act == PAYLOAD_CAP_ACTION_RELEASE)
     {
         std::string key;
-        if (params.contains("bay"))
+        if (params.contains(PAYLOAD_CAP_BAY))
         {
-            if (!params["bay"].is_string())
+            if (!params[PAYLOAD_CAP_BAY].is_string())
             {
                 err = "payload.release 'bay' must be a string";
                 return Json_de::object();
             }
-            key = params["bay"].get<std::string>();
+            key = params[PAYLOAD_CAP_BAY].get<std::string>();
         }
         const int i = key.empty() ? 0 : gripperBayIndex(m_bays, key);
         if (i < 0)
@@ -159,11 +159,12 @@ Json_de CGripperProvider::release (const PAYLOAD_BAY& bay, std::string& err)
 
     const double t = get_time_usec() / 1000000.0;
     CFCBFacade& facade = CFCBFacade::getInstance();
-    facade.fireEvent("payload", "released", {{"t", t}, {"bay", bay.key}});
-    facade.fireEvent("payload", bay.key + ".released",
-                     {{"t", t}, {"src", "invoke"}});
+    facade.fireEvent(PAYLOAD_CAP_NS, PAYLOAD_CAP_EVENT_RELEASED,
+                     {{PAYLOAD_CAP_T, t}, {PAYLOAD_CAP_BAY, bay.key}});
+    facade.fireEvent(PAYLOAD_CAP_NS, bay.key + "." + PAYLOAD_CAP_EVENT_RELEASED,
+                     {{PAYLOAD_CAP_T, t}, {PAYLOAD_CAP_SRC, "invoke"}});
     std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_ << "payload.release: FC gripper '"
               << bay.key << "' released" << _NORMAL_CONSOLE_TEXT_ << std::endl;
 
-    return {{"released", true}, {"t", t}, {"bay", bay.key}};
+    return {{PAYLOAD_CAP_EVENT_RELEASED, true}, {PAYLOAD_CAP_T, t}, {PAYLOAD_CAP_BAY, bay.key}};
 }

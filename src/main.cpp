@@ -478,11 +478,11 @@ void setupCapabilities() {
   facade.onInvoke([&gripper, &fc_io](const std::string &id, const std::string &ns,
                              const std::string &act, const Json_de &params,
                              std::string &err) -> Json_de {
-    if (ns == "detect")
+    if (ns == de::geo::GEO_CAP_NS)
       return cGeoProjector.onCapabilityInvoke(id, ns, act, params, err);
-    if (ns == "payload" && gripper.isEnabled())
+    if (ns == de::fcb::payload::PAYLOAD_CAP_NS && gripper.isEnabled())
       return gripper.onCapabilityInvoke(act, params, err);
-    if (ns == "fc_io" && fc_io.isEnabled())
+    if (ns == de::fcb::fcio::FCIO_CAP_NS && fc_io.isEnabled())
       return fc_io.onCapabilityInvoke(act, params, err);
     err = "unknown namespace " + ns;
     return Json_de::object();

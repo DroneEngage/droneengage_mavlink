@@ -117,19 +117,19 @@ inline std::vector<std::pair<std::string, Json_de>> fcioEdgeEvents (
     {
         Json_de payload =
         {
-            {"v",   is_pwm ? (int) change.new_v : (now ? 1 : 0)},
-            {"src", fcioCauseName(change.cause)}
+            {FCIO_CAP_V,   is_pwm ? (int) change.new_v : (now ? 1 : 0)},
+            {FCIO_CAP_SRC, fcioCauseName(change.cause)}
         };
-        out.push_back({now ? "went_on" : "went_off", payload});
+        out.push_back({now ? FCIO_CAP_VERB_WENT_ON : FCIO_CAP_VERB_WENT_OFF, payload});
     }
     else if (is_pwm && was && change.old_v != change.new_v)
     {
         Json_de payload =
         {
-            {"v",   (int) change.new_v},
-            {"src", fcioCauseName(change.cause)}
+            {FCIO_CAP_V,   (int) change.new_v},
+            {FCIO_CAP_SRC, fcioCauseName(change.cause)}
         };
-        out.push_back({"changed", payload});
+        out.push_back({FCIO_CAP_VERB_CHANGED, payload});
     }
 
     return out;
@@ -187,37 +187,37 @@ inline std::optional<FCIO_WRITE_OP> fcioPlanCommand (const FCIO_SURFACE& surface
 
     if (surface.kind == FCIO_SURFACE::RELAY_OUT)
     {
-        if (verb == "on" || verb == "off")
+        if (verb == FCIO_CAP_VERB_ON || verb == FCIO_CAP_VERB_OFF)
         {
             return FCIO_WRITE_OP{FCIO_WRITE_OP::WRITE_LEVEL,
-                                 fcioRelayWire(surface, verb == "on"), 0};
+                                 fcioRelayWire(surface, verb == FCIO_CAP_VERB_ON), 0};
         }
-        if (verb == "toggle")
+        if (verb == FCIO_CAP_VERB_TOGGLE)
         {
             return FCIO_WRITE_OP{FCIO_WRITE_OP::WRITE_LEVEL,
                                  fcioRelayWire(surface,
                                      !fcioLogical(surface, current_v)), 0};
         }
-        if (verb == "pulse")
+        if (verb == FCIO_CAP_VERB_PULSE)
         {
             uint pulse_ms = surface.pulse_ms;
-            if (payload.contains("ms"))
+            if (payload.contains(FCIO_CAP_MS))
             {
-                if (!payload["ms"].is_number_integer()
-                    || payload["ms"].get<int>() < 1
-                    || payload["ms"].get<int>() > (int) FCIO_PULSE_MS_MAX)
+                if (!payload[FCIO_CAP_MS].is_number_integer()
+                    || payload[FCIO_CAP_MS].get<int>() < 1
+                    || payload[FCIO_CAP_MS].get<int>() > (int) FCIO_PULSE_MS_MAX)
                 {
                     why = "pulse ms must be 1.." + std::to_string(FCIO_PULSE_MS_MAX);
                     return std::nullopt;
                 }
-                pulse_ms = payload["ms"].get<uint>();
+                pulse_ms = payload[FCIO_CAP_MS].get<uint>();
             }
             return FCIO_WRITE_OP{FCIO_WRITE_OP::PULSE, 0, pulse_ms};
         }
     }
     else
     {
-        if (verb == "on")
+        if (verb == FCIO_CAP_VERB_ON)
         {
             const uint width = fcioServoOnWidth(surface);
             if (width == 0)
@@ -227,21 +227,21 @@ inline std::optional<FCIO_WRITE_OP> fcioPlanCommand (const FCIO_SURFACE& surface
             }
             return FCIO_WRITE_OP{FCIO_WRITE_OP::WRITE_PWM, width, 0};
         }
-        if (verb == "off")
+        if (verb == FCIO_CAP_VERB_OFF)
         {
             return FCIO_WRITE_OP{FCIO_WRITE_OP::WRITE_PWM, 0, 0};
         }
-        if (verb == "set")
+        if (verb == FCIO_CAP_VERB_SET)
         {
-            if (!payload.contains("v") || !payload["v"].is_number_integer()
-                || payload["v"].get<int>() < 0
-                || payload["v"].get<int>() > (int) FCIO_PWM_MAX)
+            if (!payload.contains(FCIO_CAP_V) || !payload[FCIO_CAP_V].is_number_integer()
+                || payload[FCIO_CAP_V].get<int>() < 0
+                || payload[FCIO_CAP_V].get<int>() > (int) FCIO_PWM_MAX)
             {
                 why = "set needs v 0.." + std::to_string(FCIO_PWM_MAX);
                 return std::nullopt;
             }
             return FCIO_WRITE_OP{FCIO_WRITE_OP::WRITE_PWM,
-                                 payload["v"].get<uint>(), 0};
+                                 payload[FCIO_CAP_V].get<uint>(), 0};
         }
     }
 
@@ -306,7 +306,7 @@ inline ENUM_DEBOUNCE_RESULT fcioDebounce (DEBOUNCE& debounce, const int raw,
  */
 inline bool fcioParseEventName (const std::string& d, std::string& key, std::string& verb)
 {
-    static const std::string prefix = "fc_io.";
+    static const std::string prefix = std::string(FCIO_CAP_NS) + ".";
     if (d.compare(0, prefix.size(), prefix) != 0) return false;
 
     const std::string rest = d.substr(prefix.size());

@@ -147,7 +147,7 @@ void CFCIOProvider::fireFacts (const FCIO_SURFACE& surface,
     if (!m_fire_event || !surface.events) return;
     for (const auto& fact : facts)
     {
-        m_fire_event("fc_io", surface.key + "." + fact.first, fact.second);
+        m_fire_event(FCIO_CAP_NS, surface.key + "." + fact.first, fact.second);
     }
 }
 
@@ -195,31 +195,31 @@ Json_de CFCIOProvider::onCapabilityInvoke (const std::string& action,
     }
 
     // generic actions: write {pin, value} / pulse {pin, length_ms}
-    if (action == "write" || action == "pulse")
+    if (action == FCIO_CAP_ACTION_WRITE || action == FCIO_CAP_ACTION_PULSE)
     {
-        if (!params.is_object() || !params.contains("pin")
-            || !params["pin"].is_string())
+        if (!params.is_object() || !params.contains(FCIO_CAP_PIN)
+            || !params[FCIO_CAP_PIN].is_string())
         {
             err = action + " needs a string 'pin' (resource key)";
             return Json_de::object();
         }
-        const int idx = surfaceIndex(params["pin"].get<std::string>());
+        const int idx = surfaceIndex(params[FCIO_CAP_PIN].get<std::string>());
         if (idx < 0)
         {
-            err = "unknown resource '" + params["pin"].get<std::string>() + "'";
+            err = "unknown resource '" + params[FCIO_CAP_PIN].get<std::string>() + "'";
             return Json_de::object();
         }
         const FCIO_SURFACE& surface = m_surfaces[idx];
 
         FCIO_WRITE_OP op;
-        if (action == "write")
+        if (action == FCIO_CAP_ACTION_WRITE)
         {
-            if (!params.contains("value") || !params["value"].is_number_integer())
+            if (!params.contains(FCIO_CAP_VALUE) || !params[FCIO_CAP_VALUE].is_number_integer())
             {
                 err = "write needs an int 'value'";
                 return Json_de::object();
             }
-            const int value = params["value"].get<int>();
+            const int value = params[FCIO_CAP_VALUE].get<int>();
             if (surface.kind == FCIO_SURFACE::RELAY_OUT)
             {
                 if (value < 0 || value > 1)
@@ -252,15 +252,15 @@ Json_de CFCIOProvider::onCapabilityInvoke (const std::string& action,
                 err = "pulse applies to relay resources";
                 return Json_de::object();
             }
-            if (!params.contains("length_ms") || !params["length_ms"].is_number_integer()
-                || params["length_ms"].get<int>() < 1
-                || params["length_ms"].get<int>() > (int) FCIO_PULSE_MS_MAX)
+            if (!params.contains(FCIO_CAP_LENGTH_MS) || !params[FCIO_CAP_LENGTH_MS].is_number_integer()
+                || params[FCIO_CAP_LENGTH_MS].get<int>() < 1
+                || params[FCIO_CAP_LENGTH_MS].get<int>() > (int) FCIO_PULSE_MS_MAX)
             {
                 err = "pulse needs length_ms 1.." + std::to_string(FCIO_PULSE_MS_MAX);
                 return Json_de::object();
             }
             op = FCIO_WRITE_OP{FCIO_WRITE_OP::PULSE, 0,
-                               params["length_ms"].get<uint>()};
+                               params[FCIO_CAP_LENGTH_MS].get<uint>()};
         }
 
         if (!applyOp(idx, op, CAUSE_INVOKE, err)) return Json_de::object();
@@ -278,44 +278,44 @@ Json_de CFCIOProvider::onCapabilityInvoke (const std::string& action,
 
     if (surface.kind == FCIO_SURFACE::RELAY_OUT)
     {
-        if (params.is_object() && params.contains("pulse_ms"))
+        if (params.is_object() && params.contains(FCIO_CAP_PULSE_MS))
         {
-            if (!params["pulse_ms"].is_number_integer()
-                || params["pulse_ms"].get<int>() < 1
-                || params["pulse_ms"].get<int>() > (int) FCIO_PULSE_MS_MAX)
+            if (!params[FCIO_CAP_PULSE_MS].is_number_integer()
+                || params[FCIO_CAP_PULSE_MS].get<int>() < 1
+                || params[FCIO_CAP_PULSE_MS].get<int>() > (int) FCIO_PULSE_MS_MAX)
             {
                 err = "pulse_ms must be 1.." + std::to_string(FCIO_PULSE_MS_MAX);
                 return Json_de::object();
             }
             const FCIO_WRITE_OP op{FCIO_WRITE_OP::PULSE, 0,
-                                   params["pulse_ms"].get<uint>()};
+                                   params[FCIO_CAP_PULSE_MS].get<uint>()};
             if (!applyOp(idx, op, CAUSE_INVOKE, err)) return Json_de::object();
             return Json_de::object();
         }
-        if (!params.is_object() || !params.contains("on")
-            || !params["on"].is_boolean())
+        if (!params.is_object() || !params.contains(FCIO_CAP_ON)
+            || !params[FCIO_CAP_ON].is_boolean())
         {
             err = action + " needs a bool 'on'";
             return Json_de::object();
         }
         const FCIO_WRITE_OP op{FCIO_WRITE_OP::WRITE_LEVEL,
-                               fcioRelayWire(surface, params["on"].get<bool>()), 0};
+                               fcioRelayWire(surface, params[FCIO_CAP_ON].get<bool>()), 0};
         if (!applyOp(idx, op, CAUSE_INVOKE, err)) return Json_de::object();
         return Json_de::object();
     }
 
     if (surface.kind == FCIO_SURFACE::SERVO_PWM)
     {
-        if (!params.is_object() || !params.contains("pwm")
-            || !params["pwm"].is_number_integer()
-            || params["pwm"].get<int>() < 0
-            || params["pwm"].get<int>() > (int) FCIO_PWM_MAX)
+        if (!params.is_object() || !params.contains(FCIO_CAP_PWM)
+            || !params[FCIO_CAP_PWM].is_number_integer()
+            || params[FCIO_CAP_PWM].get<int>() < 0
+            || params[FCIO_CAP_PWM].get<int>() > (int) FCIO_PWM_MAX)
         {
             err = action + " needs an int 'pwm' 0.." + std::to_string(FCIO_PWM_MAX);
             return Json_de::object();
         }
         const FCIO_WRITE_OP op{FCIO_WRITE_OP::WRITE_PWM,
-                               params["pwm"].get<uint>(), 0};
+                               params[FCIO_CAP_PWM].get<uint>(), 0};
         if (!applyOp(idx, op, CAUSE_INVOKE, err)) return Json_de::object();
         return Json_de::object();
     }

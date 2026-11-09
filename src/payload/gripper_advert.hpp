@@ -24,6 +24,18 @@ namespace fcb
 namespace payload
 {
 
+    // "payload" capability wire names (de.cap/1): one definition shared
+    // by the advert, the invoke handler, publishState() and the
+    // fireEvent() paths - a free-text typo would compile and break the
+    // contract silently.
+    constexpr const char* PAYLOAD_CAP_NS             = "payload";
+    constexpr const char* PAYLOAD_CAP_ACTION_RELEASE = "release";
+    constexpr const char* PAYLOAD_CAP_EVENT_RELEASED = "released";
+    constexpr const char* PAYLOAD_CAP_BAY            = "bay";
+    constexpr const char* PAYLOAD_CAP_T              = "t";
+    constexpr const char* PAYLOAD_CAP_SRC            = "src";
+    constexpr const char* PAYLOAD_CAP_ARMED_PIN      = "armed_pin";
+
     /**
      * @brief one configured payload bay: "key" is the capability name
      * (the payload.<key> action, the payload.<key>.released fact) and
@@ -142,63 +154,45 @@ namespace payload
     inline Json_de gripperBuildAdvert (const std::string& ver,
                                        const std::vector<PAYLOAD_BAY>& bays)
     {
-        Json_de release =
-        {
-            {"desc", "Release the FC gripper (MAV_CMD_DO_GRIPPER)"},
-            {"timeout_s", 5}
-        };
-        Json_de actions = Json_de::object();
+        de::comm::CCapAdvert advert;
+        advert.reset(PAYLOAD_CAP_NS, "droneengage_mavlink", ver);
+        advert.desc("facts: payload.released {t,bay?} and "
+                    "payload.<bay>.released {t,src} once per release; "
+                    "the payload namespace has no command events");
+
+        de::comm::CCapAction release;
+        release.desc("Release the FC gripper (MAV_CMD_DO_GRIPPER)").timeout_s(5);
         if (!bays.empty())
         {
             Json_de keys = Json_de::array();
             for (const PAYLOAD_BAY& bay : bays) keys.push_back(bay.key);
-            release["params"] =
-            {
-                {"bay", {
-                    {"type", "enum"},
-                    {"values", keys},
-                    {"optional", true},
-                    {"default", bays.front().key},
-                    {"desc", "bay to release; default '" + bays.front().key + "'"}
-                }}
-            };
+            const std::string bay_desc =
+                "bay to release; default '" + bays.front().key + "'";
+            release.param(PAYLOAD_CAP_BAY, de::comm::CCapParam(de::comm::CAP_TYPE_ENUM)
+                .values(keys).optional().defaultValue(bays.front().key)
+                .desc(bay_desc.c_str()));
             for (const PAYLOAD_BAY& bay : bays)
             {
-                actions[bay.key] =
-                {
-                    {"desc", "release bay '" + bay.key
-                        + "' (gripper instance " + std::to_string(bay.instance)
-                        + ")"},
-                    {"timeout_s", 5}
-                };
+                const std::string desc =
+                    "release bay '" + bay.key
+                    + "' (gripper instance " + std::to_string(bay.instance) + ")";
+                advert.action(bay.key.c_str(), de::comm::CCapAction()
+                    .desc(desc.c_str()).timeout_s(5));
             }
         }
-        actions["release"] = release;
+        advert.action(PAYLOAD_CAP_ACTION_RELEASE, release);
 
-        return
-        {
-            {"schema",  "de.cap/1"},
-            {"ns",      "payload"},
-            {"module",  "droneengage_mavlink"},
-            {"ver",     ver},
-            {"desc",    "facts: payload.released {t,bay?} and "
-                        "payload.<bay>.released {t,src} once per release; "
-                        "the payload namespace has no command events"},
-            {"actions", actions},
-            {"events", {
-                {"released", {
-                    {"desc", "payload released"},
-                    {"payload", {
-                        {"t",   {{"type", "number"}, {"desc", "unix time, seconds"}}},
-                        {"bay", {{"type", "string"}, {"optional", true},
-                                 {"desc", "released bay key"}}}
-                    }}
-                }}
-            }},
-            {"state", {
-                {"armed_pin", {{"type", "string"}, {"desc", "first bay's release pin name"}}}
-            }}
-        };
+        advert.event(PAYLOAD_CAP_EVENT_RELEASED, de::comm::CCapEvent()
+            .desc("payload released")
+            .param(PAYLOAD_CAP_T,   de::comm::CCapParam(de::comm::CAP_TYPE_NUMBER)
+                .desc("unix time, seconds"))
+            .param(PAYLOAD_CAP_BAY, de::comm::CCapParam(de::comm::CAP_TYPE_STRING)
+                .optional().desc("released bay key")));
+
+        advert.state(PAYLOAD_CAP_ARMED_PIN, de::comm::CCapParam(de::comm::CAP_TYPE_STRING)
+            .desc("first bay's release pin name"));
+
+        return advert.getJSON();
     }
 
 }

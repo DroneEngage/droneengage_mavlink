@@ -52,6 +52,36 @@ namespace fcio
 #define FCIO_PWM_MAX            1024
 
 
+// "fc_io" capability wire names (de.cap/1): one definition shared by the
+// advert, the invoke handler, the verb tables in fc_io_events.hpp and
+// the fireEvent() paths - a free-text typo would compile and break the
+// contract silently.
+constexpr const char* FCIO_CAP_NS             = "fc_io";
+constexpr const char* FCIO_CAP_ACTION_WRITE   = "write";
+constexpr const char* FCIO_CAP_ACTION_PULSE   = "pulse";
+constexpr const char* FCIO_CAP_PIN            = "pin";
+constexpr const char* FCIO_CAP_VALUE          = "value";
+constexpr const char* FCIO_CAP_LENGTH_MS      = "length_ms";
+constexpr const char* FCIO_CAP_ON             = "on";
+constexpr const char* FCIO_CAP_PULSE_MS       = "pulse_ms";
+constexpr const char* FCIO_CAP_PWM            = "pwm";
+constexpr const char* FCIO_CAP_VERB_WENT_ON   = "went_on";
+constexpr const char* FCIO_CAP_VERB_WENT_OFF  = "went_off";
+constexpr const char* FCIO_CAP_VERB_CHANGED   = "changed";
+constexpr const char* FCIO_CAP_VERB_ON        = "on";
+constexpr const char* FCIO_CAP_VERB_OFF       = "off";
+constexpr const char* FCIO_CAP_VERB_TOGGLE    = "toggle";
+constexpr const char* FCIO_CAP_VERB_PULSE     = "pulse";
+constexpr const char* FCIO_CAP_VERB_SET       = "set";
+constexpr const char* FCIO_CAP_V              = "v";
+constexpr const char* FCIO_CAP_SRC            = "src";
+constexpr const char* FCIO_CAP_MS             = "ms";
+constexpr const char* FCIO_CAP_RES_OUT        = "out";
+constexpr const char* FCIO_CAP_RES_PWM        = "pwm";
+constexpr const char* FCIO_CAP_RES_IN         = "in";
+constexpr const char* FCIO_CAP_RES_OTHER      = "other";
+
+
 /**
  * @brief one configured fc_io resource. key == "" marks a resource whose
  * state key collided with an earlier one: it is skipped everywhere.
@@ -112,7 +142,7 @@ inline bool fcioCfgUint (const Json_de& entry, const char* name,
  */
 inline bool fcioReservedKey (const std::string& key)
 {
-    return key == "write" || key == "pulse";
+    return key == FCIO_CAP_ACTION_WRITE || key == FCIO_CAP_ACTION_PULSE;
 }
 
 
@@ -352,10 +382,10 @@ inline const char* fcioResClass (const FCIO_SURFACE::Kind kind)
 {
     switch (kind)
     {
-        case FCIO_SURFACE::RELAY_OUT: return "out";
-        case FCIO_SURFACE::SERVO_PWM: return "pwm";
-        case FCIO_SURFACE::RC_IN:     return "in";
-        default:                      return "other";
+        case FCIO_SURFACE::RELAY_OUT: return FCIO_CAP_RES_OUT;
+        case FCIO_SURFACE::SERVO_PWM: return FCIO_CAP_RES_PWM;
+        case FCIO_SURFACE::RC_IN:     return FCIO_CAP_RES_IN;
+        default:                      return FCIO_CAP_RES_OTHER;
     }
 }
 
@@ -419,7 +449,7 @@ inline uint fcioAdvertShrink (Json_de& advert, const size_t max_bytes)
     {
         for (auto it = actions.begin(); it != actions.end();)
         {
-            if (it.key() == "write" || it.key() == "pulse") ++it;
+            if (it.key() == FCIO_CAP_ACTION_WRITE || it.key() == FCIO_CAP_ACTION_PULSE) ++it;
             else it = actions.erase(it);
         }
     }
@@ -441,78 +471,65 @@ inline Json_de fcioBuildAdvert (const std::vector<FCIO_SURFACE>& surfaces,
                                 const std::string& ver,
                                 std::vector<std::string>& warnings)
 {
-    Json_de state = Json_de::object();
+    de::comm::CCapAdvert advert;
+    advert.reset(FCIO_CAP_NS, "droneengage_mavlink", ver);
+    advert.desc("events: fc_io.<key>.went_on|went_off|changed {v,src}; commands: fc_io.<key>.on|off|toggle|pulse{ms}|set{v}");
+
+    const de::comm::CCapParam pin_param = de::comm::CCapParam(de::comm::CAP_TYPE_STRING)
+        .desc("resource key (relay_0, servo_9, rc_7, or a configured name)");
+
+    advert.action(FCIO_CAP_ACTION_WRITE, de::comm::CCapAction()
+        .desc("set a relay (value 0/1) or a servo (value = width 0..1024)")
+        .param(FCIO_CAP_PIN,   pin_param)
+        .param(FCIO_CAP_VALUE, de::comm::CCapParam(de::comm::CAP_TYPE_INT)
+            .min(0).max(FCIO_PWM_MAX)));
+    advert.action(FCIO_CAP_ACTION_PULSE, de::comm::CCapAction()
+        .desc("assert a relay, wait length_ms, restore")
+        .param(FCIO_CAP_PIN,       pin_param)
+        .param(FCIO_CAP_LENGTH_MS, de::comm::CCapParam(de::comm::CAP_TYPE_INT)
+            .min(1).max(FCIO_PULSE_MS_MAX)));
+
     for (const FCIO_SURFACE& surface : surfaces)
     {
-        state[surface.key] =
-        {
-            {"type", "int"},
-            {"desc", surface.kind == FCIO_SURFACE::SERVO_PWM
-                     ? "servo set width 0..1024" : "level"}
-        };
+        advert.state(surface.key.c_str(), de::comm::CCapParam(de::comm::CAP_TYPE_INT)
+            .desc(surface.kind == FCIO_SURFACE::SERVO_PWM
+                  ? "servo set width 0..1024" : "level"));
     }
-
-    const Json_de pin_param =
-        {{"type", "string"}, {"desc", "resource key (relay_0, servo_9, rc_7, or a configured name)"}};
-
-    Json_de advert =
-    {
-        {"schema",  "de.cap/1"},
-        {"ns",      "fc_io"},
-        {"module",  "droneengage_mavlink"},
-        {"ver",     ver},
-        {"desc",    "events: fc_io.<key>.went_on|went_off|changed {v,src}; commands: fc_io.<key>.on|off|toggle|pulse{ms}|set{v}"},
-        {"actions", {
-            {"write", {
-                {"desc", "set a relay (value 0/1) or a servo (value = width 0..1024)"},
-                {"params", {
-                    {"pin",   pin_param},
-                    {"value", {{"type", "int"}, {"min", 0}, {"max", FCIO_PWM_MAX}}}
-                }}
-            }},
-            {"pulse", {
-                {"desc", "assert a relay, wait length_ms, restore"},
-                {"params", {
-                    {"pin",       pin_param},
-                    {"length_ms", {{"type", "int"}, {"min", 1}, {"max", FCIO_PULSE_MS_MAX}}}
-                }}
-            }}
-        }}
-    };
-    if (!state.empty()) advert["state"] = state;
 
     // "event_patterns" mirrors the fcioPlanCommand / fcioEdgeEvents verb
     // tables - test_fc_io asserts they agree.
-    const Json_de fact_payload =
-    {
-        {"v",   {{"type", "int"},    {"desc", "level for relay/rc, width for servo"}}},
-        {"src", {{"type", "string"}, {"desc", "the change cause"}}}
+    const auto fact_pattern = []() {
+        return de::comm::CCapEvent().kind(de::comm::CAP_KIND_FACT)
+            .param(FCIO_CAP_V,   de::comm::CCapParam(de::comm::CAP_TYPE_INT)
+                .desc("level for relay/rc, width for servo"))
+            .param(FCIO_CAP_SRC, de::comm::CCapParam(de::comm::CAP_TYPE_STRING)
+                .desc("the change cause"));
     };
-    advert["event_patterns"] =
-    {
-        {"*.went_on",  {{"kind", "fact"}, {"payload", fact_payload}}},
-        {"*.went_off", {{"kind", "fact"}, {"payload", fact_payload}}},
-        {"*.changed",  {{"kind", "fact"}, {"res", {"pwm"}},
-                        {"payload", fact_payload}}},
-        {"*.on",       {{"kind", "command"}, {"res", {"out", "pwm"}}}},
-        {"*.off",      {{"kind", "command"}, {"res", {"out", "pwm"}}}},
-        {"*.toggle",   {{"kind", "command"}, {"res", {"out"}}}},
-        {"*.pulse",    {{"kind", "command"}, {"res", {"out"}},
-                        {"payload", {{"ms", {{"type", "int"}, {"optional", true},
-                                             {"min", 1}, {"max", FCIO_PULSE_MS_MAX},
-                                             {"desc", "assert, wait, restore"}}}}}}},
-        {"*.set",      {{"kind", "command"}, {"res", {"pwm"}},
-                        {"payload", {{"v", {{"type", "int"}, {"min", 0}, {"max", FCIO_PWM_MAX},
-                                            {"desc", "servo width, mapped onto min_us..max_us"}}}}}}},
-    };
+    advert.eventPattern(("*." + std::string(FCIO_CAP_VERB_WENT_ON)).c_str(),  fact_pattern());
+    advert.eventPattern(("*." + std::string(FCIO_CAP_VERB_WENT_OFF)).c_str(), fact_pattern());
+    advert.eventPattern(("*." + std::string(FCIO_CAP_VERB_CHANGED)).c_str(),  fact_pattern().res({FCIO_CAP_RES_PWM}));
+    advert.eventPattern(("*." + std::string(FCIO_CAP_VERB_ON)).c_str(),       de::comm::CCapEvent()
+        .kind(de::comm::CAP_KIND_COMMAND).res({FCIO_CAP_RES_OUT, FCIO_CAP_RES_PWM}));
+    advert.eventPattern(("*." + std::string(FCIO_CAP_VERB_OFF)).c_str(),      de::comm::CCapEvent()
+        .kind(de::comm::CAP_KIND_COMMAND).res({FCIO_CAP_RES_OUT, FCIO_CAP_RES_PWM}));
+    advert.eventPattern(("*." + std::string(FCIO_CAP_VERB_TOGGLE)).c_str(),   de::comm::CCapEvent()
+        .kind(de::comm::CAP_KIND_COMMAND).res({FCIO_CAP_RES_OUT}));
+    advert.eventPattern(("*." + std::string(FCIO_CAP_VERB_PULSE)).c_str(),    de::comm::CCapEvent()
+        .kind(de::comm::CAP_KIND_COMMAND).res({FCIO_CAP_RES_OUT})
+        .param(FCIO_CAP_MS, de::comm::CCapParam(de::comm::CAP_TYPE_INT)
+            .optional().min(1).max(FCIO_PULSE_MS_MAX)
+            .desc("assert, wait, restore")));
+    advert.eventPattern(("*." + std::string(FCIO_CAP_VERB_SET)).c_str(),      de::comm::CCapEvent()
+        .kind(de::comm::CAP_KIND_COMMAND).res({FCIO_CAP_RES_PWM})
+        .param(FCIO_CAP_V, de::comm::CCapParam(de::comm::CAP_TYPE_INT)
+            .min(0).max(FCIO_PWM_MAX)
+            .desc("servo width, mapped onto min_us..max_us")));
 
-    Json_de resources = Json_de::object();
     for (const FCIO_SURFACE& surface : surfaces)
     {
         if (!surface.events) continue;
-        resources[surface.key] = fcioResClass(surface.kind);
+        advert.resource(surface.key.c_str(), fcioResClass(surface.kind));
     }
-    if (!resources.empty()) advert["resources"] = resources;
 
     // one action per commandable surface; write/pulse keep the generic
     // actions, inputs get none
@@ -524,36 +541,36 @@ inline Json_de fcioBuildAdvert (const std::vector<FCIO_SURFACE>& surfaces,
 
         if (surface.kind == FCIO_SURFACE::RELAY_OUT)
         {
-            advert["actions"][surface.key] =
-            {
-                {"desc", "switch " + surface.label + " on/off, or pulse it"},
-                {"timeout_s", 5},
-                {"claim", "action"},
-                {"params", {
-                    {"on",       {{"type", "bool"}, {"desc", "logical level (active_low aware)"}}},
-                    {"pulse_ms", {{"type", "int"}, {"optional", true}, {"min", 1}, {"max", FCIO_PULSE_MS_MAX},
-                                  {"desc", "pulse instead: assert, wait, restore"}}}
-                }}
-            };
+            const std::string desc =
+                "switch " + surface.label + " on/off, or pulse it";
+            advert.action(surface.key.c_str(), de::comm::CCapAction()
+                .desc(desc.c_str())
+                .timeout_s(5)
+                .claim(de::comm::CAP_CLAIM_ACTION)
+                .param(FCIO_CAP_ON,       de::comm::CCapParam(de::comm::CAP_TYPE_BOOL)
+                    .desc("logical level (active_low aware)"))
+                .param(FCIO_CAP_PULSE_MS, de::comm::CCapParam(de::comm::CAP_TYPE_INT)
+                    .optional().min(1).max(FCIO_PULSE_MS_MAX)
+                    .desc("pulse instead: assert, wait, restore")));
         }
         else
         {
-            advert["actions"][surface.key] =
-            {
-                {"desc", "set servo width of " + surface.label
-                    + " (0.." + std::to_string(FCIO_PWM_MAX)
-                    + ", mapped onto " + std::to_string(surface.min_us)
-                    + ".." + std::to_string(surface.max_us) + " us)"},
-                {"claim", "action"},
-                {"params", {
-                    {"pwm", {{"type", "int"}, {"min", 0}, {"max", FCIO_PWM_MAX}}}
-                }}
-            };
+            const std::string desc =
+                "set servo width of " + surface.label
+                + " (0.." + std::to_string(FCIO_PWM_MAX)
+                + ", mapped onto " + std::to_string(surface.min_us)
+                + ".." + std::to_string(surface.max_us) + " us)";
+            advert.action(surface.key.c_str(), de::comm::CCapAction()
+                .desc(desc.c_str())
+                .claim(de::comm::CAP_CLAIM_ACTION)
+                .param(FCIO_CAP_PWM, de::comm::CCapParam(de::comm::CAP_TYPE_INT)
+                    .min(0).max(FCIO_PWM_MAX)));
         }
     }
 
-    fcioAdvertShrink(advert, CAP_ADVERT_MAX_BYTES);
-    return advert;
+    Json_de out = advert.getJSON();
+    fcioAdvertShrink(out, CAP_ADVERT_MAX_BYTES);
+    return out;
 }
 
 

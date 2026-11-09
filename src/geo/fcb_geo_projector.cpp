@@ -17,8 +17,8 @@ static constexpr uint64_t SAMPLE_PERIOD_US = 20000;
 CGeoProjector::CGeoProjector ()
 {
     m_core.fn_now_us        = []() { return get_time_usec_monotonic(); };
-    m_core.fn_publish_state = [](const Json_de& s) { CFCBFacade::getInstance().publishState("detect", s); };
-    m_core.fn_fire_event    = [](const Json_de& p) { CFCBFacade::getInstance().fireEvent("detect", "detected", p); };
+    m_core.fn_publish_state = [](const Json_de& s) { CFCBFacade::getInstance().publishState(de::geo::GEO_CAP_NS, s); };
+    m_core.fn_fire_event    = [](const Json_de& p) { CFCBFacade::getInstance().fireEvent(de::geo::GEO_CAP_NS, de::geo::GEO_CAP_EVENT_DETECTED, p); };
     m_core.fn_log_error     = [](const std::string& line)
     {
         std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << line << _NORMAL_CONSOLE_TEXT_ << std::endl;
