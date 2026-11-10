@@ -1,5 +1,6 @@
 #include "fcb_gnss_inject.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <plog/Log.h>
@@ -12,6 +13,7 @@
 #include "../de_common/helpers/colors.hpp"
 #include "../de_common/helpers/helpers.hpp"
 #include "../fcb_facade.hpp"
+#include "fcb_gnss_serial.hpp"
 
 using namespace de::fcb::gnss;
 
@@ -31,8 +33,75 @@ uint64_t nowUtcMs()
 }
 } // namespace
 
+void CGnssInjectManager::init(const Json_de &json_config)
+{
+    // gnss_source: {type: none|bus|serial, port, baud}
+    // only one source is ever active; a serial fix and a bus fix are
+    // never mixed
+    GNSS_SOURCE_TYPE source_type = GNSS_SOURCE_TYPE::NONE;
+    std::string port;
+    int baud = 38400;
+
+    if (json_config.contains("gnss_source") &&
+        json_config["gnss_source"].is_object())
+    {
+        const Json_de &gnss_source = json_config["gnss_source"];
+        if (validateField(gnss_source, "type", Json_de::value_t::string))
+        {
+            std::string type = gnss_source["type"].get<std::string>();
+            std::transform(type.begin(), type.end(), type.begin(),
+                           ::tolower);
+            if (type == "bus")
+                source_type = GNSS_SOURCE_TYPE::BUS;
+            else if (type == "serial")
+                source_type = GNSS_SOURCE_TYPE::SERIAL;
+        }
+        if (validateField(gnss_source, "port", Json_de::value_t::string))
+            port = gnss_source["port"].get<std::string>();
+        if (validateField(gnss_source, "baud",
+                          Json_de::value_t::number_unsigned) ||
+            validateField(gnss_source, "baud",
+                          Json_de::value_t::number_integer))
+            baud = gnss_source["baud"].get<int>();
+    }
+
+    m_source_type = source_type;
+    CGnssSerialSource &serial_source = CGnssSerialSource::getInstance();
+    if ((source_type == GNSS_SOURCE_TYPE::SERIAL) && !port.empty())
+        serial_source.start(port, baud);
+    else
+        serial_source.stop();
+
+    if (source_type == GNSS_SOURCE_TYPE::NONE)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_have_fix = false;
+    }
+
+    std::cout << _LOG_CONSOLE_BOLD_TEXT << "GNSS source: "
+              << _INFO_CONSOLE_TEXT
+              << (source_type == GNSS_SOURCE_TYPE::BUS ? "bus"
+                  : source_type == GNSS_SOURCE_TYPE::SERIAL
+                      ? (std::string("serial ") + port)
+                      : "none")
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+}
+
+void CGnssInjectManager::setSourceError(const std::string &error_text)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_source_error = error_text;
+    }
+    if (!error_text.empty()) setState(GNSS_INJECT_STATE::ERROR, error_text);
+}
+
 void CGnssInjectManager::onFixMessage(const Json_de &cmd)
 {
+    // never mix sources: a bus fix counts only when the bus is the
+    // configured source
+    if (m_source_type != GNSS_SOURCE_TYPE::BUS) return;
+
     GnssFix fix;
     if (!parseGnssFixJson(cmd, fix)) {
         std::cout << _INFO_CONSOLE_BOLD_TEXT << "GNSS inject: "
@@ -45,13 +114,23 @@ void CGnssInjectManager::onFixMessage(const Json_de &cmd)
 
     fix.received_mono_ms = nowMonotonicMs();
     fix.received_utc_ms = nowUtcMs();
+    onFix(fix);
+}
+
+void CGnssInjectManager::onFix(const GnssFix &fix)
+{
+    if (m_source_type == GNSS_SOURCE_TYPE::NONE) return;
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_latest_fix = fix;
         m_have_fix = true;
         m_fixes_in++;
-        m_source_tag = fix.source_tag.empty() ? "bus" : fix.source_tag;
+        m_source_tag = fix.source_tag.empty()
+                           ? (m_source_type == GNSS_SOURCE_TYPE::SERIAL
+                                  ? "serial"
+                                  : "bus")
+                           : fix.source_tag;
     }
 }
 
@@ -83,14 +162,20 @@ void CGnssInjectManager::onTick()
 {
     GnssFix fix;
     bool have_fix;
+    std::string source_error;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         fix = m_latest_fix;
         have_fix = m_have_fix;
+        source_error = m_source_error;
     }
 
     if (!have_fix) {
-        if (m_state != GNSS_INJECT_STATE::IDLE)
+        // a broken configured source (missing/busy serial port) keeps
+        // the error state until the port opens and a fix arrives
+        if (!source_error.empty())
+            setState(GNSS_INJECT_STATE::ERROR, source_error);
+        else if (m_state != GNSS_INJECT_STATE::IDLE)
             setState(GNSS_INJECT_STATE::IDLE);
         return;
     }
@@ -132,11 +217,21 @@ void CGnssInjectManager::onTick()
 
 void CGnssInjectManager::onStatusTick()
 {
-    if (!m_have_fix) return;
-
-    const uint64_t source_age_ms =
-        nowMonotonicMs() - m_latest_fix.received_mono_ms;
-    if (source_age_ms > GNSS_SOURCE_RECENT_MS) return;
+    // a fix under ~3 s old counts as a recent source; a configured
+    // serial source with a port error keeps reporting it at 1 Hz so
+    // the state stays visible in 6549
+    bool source_recent = false;
+    std::string source_error;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_have_fix) {
+            const uint64_t source_age_ms =
+                nowMonotonicMs() - m_latest_fix.received_mono_ms;
+            source_recent = source_age_ms <= GNSS_SOURCE_RECENT_MS;
+        }
+        source_error = m_source_error;
+    }
+    if (!source_recent && source_error.empty()) return;
 
     sendStatus(std::string());
 }
@@ -183,7 +278,13 @@ void CGnssInjectManager::sendStatus(const std::string &target_party_id)
     //   fin = fixes in, fout = GPS_INPUT frames out, age = last fix age ms
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        message["src"] = m_have_fix ? m_source_tag : "none";
+        message["src"] =
+            m_have_fix ? m_source_tag
+                       : (m_source_type == GNSS_SOURCE_TYPE::SERIAL
+                              ? "serial"
+                              : m_source_type == GNSS_SOURCE_TYPE::BUS
+                                    ? "bus"
+                                    : "none");
         message["fix"] = m_have_fix ? m_latest_fix.fix_type : 0;
         if (m_have_fix) message["ns"] = m_latest_fix.satellites_visible;
     }
@@ -201,7 +302,15 @@ void CGnssInjectManager::sendStatus(const std::string &target_party_id)
     message["fin"] = m_fixes_in;
     message["fout"] = m_frames_out;
     message["age"] = m_last_fix_age_ms;
-    if (!m_error_text.empty()) message["err"] = m_error_text;
+    // a source's own error (missing/busy serial port) wins over the
+    // injection state text - both land in "err"
+    std::string error_text;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        error_text =
+            !m_source_error.empty() ? m_source_error : m_error_text;
+    }
+    if (!error_text.empty()) message["err"] = error_text;
 
     CFCBFacade::getInstance().sendGnssInjectStatus(target_party_id, message);
 }

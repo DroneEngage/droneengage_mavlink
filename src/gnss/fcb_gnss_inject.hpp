@@ -39,6 +39,14 @@ enum class GNSS_INJECT_STATE
     ERROR     // a source feeds fixes but the FC cannot take them
 };
 
+/// the gnss_source.type config value
+enum class GNSS_SOURCE_TYPE
+{
+    NONE,    // no GNSS source: no injection at all (default)
+    BUS,     // fixes arrive as 9103 on the module bus (phone, stub)
+    SERIAL   // fixes come from a receiver on a local serial port
+};
+
 /// a bus/source fix still counts as "recent" for the 1 Hz 6549 report
 constexpr uint64_t GNSS_SOURCE_RECENT_MS = 3000;
 
@@ -60,9 +68,20 @@ class CGnssInjectManager
     public:
         ~CGnssInjectManager() {}
 
-        /// 9103 handler from the andruav parser (bus source); also the
-        /// entry point a serial source uses (MV-0027)
+        /// read the "gnss_source" config block; call at init and on
+        /// config reload. Starts/stops the serial source.
+        void init(const Json_de &json_config);
+
+        /// 9103 handler from the andruav parser (bus source)
         void onFixMessage(const Json_de &cmd);
+
+        /// the serial source's entry point (a decoded fix, stamped)
+        void onFix(const GnssFix &fix);
+
+        /// the serial source reports its port state here for the 6549
+        /// "err" field (empty text clears it)
+        void setSourceError(const std::string &error_text);
+        void clearSourceError() { setSourceError(std::string()); }
 
         /// 10 Hz resend + state machine - call each 100 ms scheduler tick
         void onTick();
@@ -90,7 +109,12 @@ class CGnssInjectManager
 
         GNSS_INJECT_STATE m_state = GNSS_INJECT_STATE::IDLE;
         std::string m_error_text;
-        std::string m_source_tag;   // "bus" while MV-0024 is bus-only
+        std::string m_source_tag;   // fix's own src field ("phone", ...)
+
+        /// the configured source (gnss_source.type); NONE ignores every fix
+        GNSS_SOURCE_TYPE m_source_type = GNSS_SOURCE_TYPE::NONE;
+        /// port error text a serial source reports; "" = healthy
+        std::string m_source_error;
 
         /// FC GPS slot types seen in the parameter list; -1 = not read yet
         int m_fc_gps1_type = -1;

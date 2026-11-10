@@ -139,3 +139,46 @@ All four returned no match. Each task that adds the ids must add them to all fou
 ## 7. Decision record
 
 Open for the human: the three ids, the `rtcm_sink` config key and the write-only credential rule. If they change, edit MV-0024, MV-0025, MV-0026 and MV-0027 before approval.
+
+## 8. Serial GNSS source (MV-0027, as built)
+
+`de_mavlink` reads the `gnss_source` block in `de_mavlink.config.module.json`:
+
+```jsonc
+"gnss_source": {
+    "type": "none",          // none | bus | serial (default none)
+    "port": "/dev/ttyUSB0",  // the receiver serial device
+    "baud": 38400
+}
+```
+
+- `none` (default): no injection at all. Existing units do not change.
+- `bus`: fixes arrive as 9103 on the module bus (phone app, a GNSS
+  module). This is the path MV-0024 built.
+- `serial`: a receiver wired to the unit (USB UART, `/dev/ttyAMA*`).
+  `src/gnss/fcb_gnss_serial.cpp` reads it on its own thread - the main
+  loop never blocks - and `src/gnss/gnss_nmea.cpp` parses the NMEA
+  stream: GGA (position, altitude, fix quality, satellites, HDOP), GSA
+  (VDOP, fix dimension), RMC and VTG (ground velocity). Every GGA
+  completes one fix epoch; the same GPS_INPUT sender feeds the FC, with
+  the same rules (10 Hz, 2 s stale gate, ignore flags, sysid 255 /
+  compid 190).
+
+Only one source is ever active: `type` picks it and the other feeds are
+ignored - a bus fix and a serial fix are never mixed.
+
+A missing or busy port is not fatal. The reader retries the open every
+2 s, logs the error, and the 6549 status carries it in `err`
+(`src: "serial", inj: "error"`). `de_mavlink` keeps running. When the
+port opens, the state clears on the next fix.
+
+Example: a u-blox receiver on the Pi's USB port
+
+```jsonc
+"gnss_source": { "type": "serial", "port": "/dev/ttyUSB0", "baud": 38400 }
+```
+
+plus `GPS1_TYPE = 14` (MAV) on the FC, exactly as for a bus source.
+
+Config reload is live: `applyRuntimeConfig` re-reads the block, so a
+type change or a port change takes effect without a restart.

@@ -45,6 +45,7 @@ UDP_PROXY_TOKEN_TARGET = test_udp_proxy_token
 FCIO_TARGET = test_fc_io
 PROXY_SIGNING_TARGET = test_udp_proxy_signing
 GNSS_INPUT_TARGET = test_gnss_input
+GNSS_NMEA_TARGET = test_gnss_nmea
 
 .PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic precland-gate
 
@@ -107,6 +108,12 @@ gnss-input: $(GNSS_INPUT_TARGET)
 
 $(GNSS_INPUT_TARGET): test_gnss_input.cpp ../gnss/gnss_fix.cpp ../gnss/gnss_fix.hpp
 	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 -o $@ test_gnss_input.cpp ../gnss/gnss_fix.cpp ../de_common/helpers/helpers.cpp -lpthread
+
+# serial GNSS source (MV-0027): NMEA 0183 parse -> the same internal fix
+gnss-nmea: $(GNSS_NMEA_TARGET)
+
+$(GNSS_NMEA_TARGET): test_gnss_nmea.cpp ../gnss/gnss_nmea.cpp ../gnss/gnss_nmea.hpp ../gnss/gnss_fix.cpp ../gnss/gnss_fix.hpp
+	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 -o $@ test_gnss_nmea.cpp ../gnss/gnss_nmea.cpp ../gnss/gnss_fix.cpp ../de_common/helpers/helpers.cpp -lpthread
 
 $(TARGET): $(PID_OBJECTS) $(TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
@@ -201,6 +208,9 @@ run-proxy-signing: $(PROXY_SIGNING_TARGET)
 
 run-gnss-input: $(GNSS_INPUT_TARGET)
 	./$(GNSS_INPUT_TARGET)
+
+run-gnss-nmea: $(GNSS_NMEA_TARGET)
+	./$(GNSS_NMEA_TARGET)
 
 run: test
 

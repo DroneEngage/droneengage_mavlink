@@ -2164,6 +2164,9 @@ void CFCBMain::applyRuntimeConfig() {
   // (e.g. read_only_mode) see the updated values too.
   m_jsonConfig = de::CConfigFile::getInstance().GetConfigJSON();
 
+  // gnss_source block may have changed: re-arm the GNSS source (MV-0027)
+  gnss::CGnssInjectManager::getInstance().init(m_jsonConfig);
+
   if (m_jsonConfig.contains("message_timeouts") &&
       m_jsonConfig["message_timeouts"].is_object()) {
     m_mavlink_optimizer.init(m_jsonConfig["message_timeouts"]);
