@@ -65,6 +65,8 @@ using namespace de;
         TYPE_AndruavMessage_NAV_ADAPTER_ACTION,                              \
         TYPE_AndruavMessage_AI_Recognition_STATUS,                           \
         TYPE_AndruavMessage_AI_OBSERVATIONS,                                 \
+        TYPE_AndruavModule_GNSS_Fix,                                         \
+        TYPE_AndruavMessage_GNSS_INJECT_STATUS,                              \
         TYPE_AndruavMessage_CONFIG_ACTION, TYPE_AndruavMessage_DUMMY           \
   }
 

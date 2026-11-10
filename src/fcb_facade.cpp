@@ -1379,6 +1379,14 @@ void CFCBFacade::sendUdpProxyStatus(const std::string&target_party_id, const boo
     m_module.sendJMSG (target_party_id, message, TYPE_AndruavMessage_UDPProxy_Info, false);
 }
 
+void CFCBFacade::sendGnssInjectStatus(const std::string&target_party_id, const Json_de& status_message) const
+{
+    // intermodule: modules on the same unit bus
+    m_module.sendJMSG (target_party_id, status_message, TYPE_AndruavMessage_GNSS_INJECT_STATUS, true);
+    // group route: forwarded to the server, reaches GCSs
+    m_module.sendJMSG (target_party_id, status_message, TYPE_AndruavMessage_GNSS_INJECT_STATUS, false);
+}
+
 /**
 /// @brief Instruct a unit to connect via P2P mesh to a given address.
 /// 

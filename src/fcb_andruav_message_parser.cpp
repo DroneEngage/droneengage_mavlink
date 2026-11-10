@@ -14,6 +14,7 @@
 #include "./mission/nav_adapter.hpp"
 #include "./geo/fcb_geo_projector.hpp"
 #include "./fc_io/fcb_fc_io.hpp"
+#include "./gnss/fcb_gnss_inject.hpp"
 #include "defines.hpp"
 #include "fcb_modes.hpp"
 #include "plog/Initializers/RollingFileInitializer.h"
@@ -1146,6 +1147,20 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       break;
 
     m_precland_manager.onPreclandStatus(cmd["a"].get<int>());
+  } break;
+
+  // MV-0024: a GNSS fix (9103) from a source module (phone app, GNSS
+  // module) - intermodule only; a GCS can never feed the injection path
+  case TYPE_AndruavModule_GNSS_Fix: {
+    if (m_is_inter_module == false)
+      break;
+
+    gnss::CGnssInjectManager::getInstance().onFixMessage(cmd);
+  } break;
+
+  // an incoming 6549 is a request for the injection status: answer it
+  case TYPE_AndruavMessage_GNSS_INJECT_STATUS: {
+    gnss::CGnssInjectManager::getInstance().sendStatus(std::string());
   } break;
   }
 }

@@ -31,3 +31,20 @@ target_include_directories(test_advanced_pid_controller_standalone PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${CMAKE_CURRENT_SOURCE_DIR}/../de_pilot
 )
+
+# GNSS injection (MV-0024): 9103 -> GPS_INPUT conversion unit test
+add_executable(test_gnss_input
+    test_gnss_input.cpp
+    ../gnss/gnss_fix.cpp
+    ../de_common/helpers/helpers.cpp
+)
+
+target_include_directories(test_gnss_input PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../mavlink_sdk/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../c_library_v2
+)
+
+target_compile_options(test_gnss_input PRIVATE -Wno-address-of-packed-member)
+
+find_package(Threads REQUIRED)
+target_link_libraries(test_gnss_input Threads::Threads)
