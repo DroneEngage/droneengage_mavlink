@@ -34,6 +34,7 @@
 #include "./geo/fcb_geo_projector.hpp"
 #include "./payload/fcb_gripper.hpp"
 #include "./fc_io/fcb_fc_io.hpp"
+#include "./gnss/fcb_gnss_inject.hpp"
 #include "./de_pilot/fcb_de_pilot_manager.hpp"
 
 using Json_de = nlohmann::json;
@@ -789,6 +790,10 @@ void CFCBMain::loopScheduler() {
       // P3-07: geo projector housekeeping (state refresh, ~1 Hz inside)
       geo::CGeoProjector::getInstance().tick();
 
+      // MV-0024: GPS_INPUT resend at 10 Hz (the FC GPS goes unhealthy
+      // below ~5 Hz, so the newest fix is re-sent, not sent once)
+      gnss::CGnssInjectManager::getInstance().onTick();
+
       // Update DRONEENGAGE_PILOT operations
       if (de::fcb::depilot::CDEPilotManager::getInstance().getActive()) {
         updateDEPilotOperations();
@@ -827,6 +832,9 @@ void CFCBMain::loopScheduler() {
       m_fcb_facade.sendWindInfo(std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS));
       m_fcb_facade.sendTerrainReport(
           std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS));
+
+      // MV-0024: 6549 injection status at 1 Hz while a source is recent
+      gnss::CGnssInjectManager::getInstance().onStatusTick();
     }
 
     if (m_counter % 500 == 0) { // 5 sec
@@ -2155,6 +2163,9 @@ void CFCBMain::applyRuntimeConfig() {
   // m_jsonConfig was copied at init(); refresh it so runtime reads
   // (e.g. read_only_mode) see the updated values too.
   m_jsonConfig = de::CConfigFile::getInstance().GetConfigJSON();
+
+  // gnss_source block may have changed: re-arm the GNSS source (MV-0027)
+  gnss::CGnssInjectManager::getInstance().init(m_jsonConfig);
 
   if (m_jsonConfig.contains("message_timeouts") &&
       m_jsonConfig["message_timeouts"].is_object()) {

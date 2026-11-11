@@ -24,6 +24,7 @@
 #include "fcb_facade.hpp"
 #include "fcb_main.hpp"
 #include "fcb_traffic_optimizer.hpp"
+#include "gnss/fcb_gnss_inject.hpp"
 #include "tracking/fcb_tracking_manager.hpp"
 #include "precland/fcb_precland_manager.hpp"
 #include "geo/fcb_geo_projector.hpp"
@@ -66,6 +67,8 @@ using namespace de;
         TYPE_AndruavMessage_NAV_ADAPTER_ACTION,                              \
         TYPE_AndruavMessage_AI_Recognition_STATUS,                           \
         TYPE_AndruavMessage_AI_OBSERVATIONS,                                 \
+        TYPE_AndruavModule_GNSS_Fix,                                         \
+        TYPE_AndruavMessage_GNSS_INJECT_STATUS,                              \
         TYPE_AndruavMessage_CONFIG_ACTION, TYPE_AndruavMessage_DUMMY           \
   }
 
@@ -413,6 +416,9 @@ void initDEModule(int argc, char *argv[]) {
 
   // P3-05: "payload" via the FC gripper (config "payload_provider")
   de::fcb::payload::CGripperProvider::getInstance().init(jsonConfig);
+
+  // GNSS injection: the gnss_source block picks none|bus|serial (MV-0027)
+  de::fcb::gnss::CGnssInjectManager::getInstance().init(jsonConfig);
 
   // B9: "fc_io" - FC relays/servos/RC-channel inputs (config "fc_io_pins")
   de::fcb::fcio::CFCIOProvider::getInstance().init(
