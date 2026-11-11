@@ -33,7 +33,41 @@ set(VERSION_FILE "${CMAKE_SOURCE_DIR}/.version")
 # Manually set major, minor, and bugfix versions (you can change these)
 set(MAJOR_VERSION 7)
 set(MINOR_VERSION 5)
-set(BUGFIX_VERSION 8)
+set(BUGFIX_VERSION 9)
+
+
+# de_common sync check: the vendored submodule must contain the commit
+# recorded by this module's gitlink, so an outdated de_common can never
+# build silently (e.g. module pulled without 'git submodule update').
+# Bypass with -DSKIP_DE_COMMON_CHECK=ON
+if (NOT SKIP_DE_COMMON_CHECK)
+    find_package(Git QUIET)
+    if (GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
+        execute_process(
+            COMMAND ${GIT_EXECUTABLE} ls-tree HEAD -- src/de_common
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            OUTPUT_VARIABLE DE_COMMON_GITLINK
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        string(REGEX MATCH "commit ([0-9a-f]+)" DE_COMMON_MATCH "${DE_COMMON_GITLINK}")
+        set(DE_COMMON_REQUIRED_COMMIT "${CMAKE_MATCH_1}")
+        if (DE_COMMON_REQUIRED_COMMIT)
+            execute_process(
+                COMMAND ${GIT_EXECUTABLE} -C ${CMAKE_SOURCE_DIR}/src/de_common
+                        merge-base --is-ancestor ${DE_COMMON_REQUIRED_COMMIT} HEAD
+                RESULT_VARIABLE DE_COMMON_SYNC_RESULT
+                OUTPUT_QUIET ERROR_QUIET)
+            if (DE_COMMON_SYNC_RESULT STREQUAL "0")
+                message(STATUS "${Green}de_common in sync (contains ${DE_COMMON_REQUIRED_COMMIT})${ColourReset}")
+            else()
+                message(FATAL_ERROR "${Red}src/de_common does not contain commit ${DE_COMMON_REQUIRED_COMMIT} recorded by this module. Run: git submodule update --init src/de_common  (or -DSKIP_DE_COMMON_CHECK=ON)${ColourReset}")
+            endif()
+        endif()
+    else()
+        message(STATUS "de_common sync check skipped (no git metadata)")
+    endif()
+endif()
+
 
 if(EXISTS ${VERSION_FILE})
     file(READ ${VERSION_FILE} CURRENT_VERSION)
