@@ -408,7 +408,15 @@ void CFCBFacade::sendLocationInfo () const
     mavlinksdk::CVehicle&  vehicle =  mavlinksdk::CVehicle::getInstance();
     const mavlink_global_position_int_t&  gpos = vehicle.getMsgGlobalPositionInt();
     const mavlink_gps_raw_int_t& gps = vehicle.getMSGGPSRaw();
-    
+
+    // No FC position to report: without a heartbeat the cached gpos is a
+    // stale (or never-set) value, and a (0,0) fix is not a real position.
+    // Emitting it anyway fights other location modules on the bus
+    // (e.g. andruav_phone) - de_comm is last-write-wins and this 300 ms
+    // stream wins. Silent module = the other source owns the unit position.
+    if (!vehicle.isFCBConnected()) return;
+    if ((gpos.lat == 0) && (gpos.lon == 0)) return;
+
     Json_de message=
     {
         {"la", gpos.lat},           // latitude   [degE7]
