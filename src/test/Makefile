@@ -17,6 +17,7 @@ NAV_ADAPTER_LOGIC_TEST_SOURCES = test_nav_adapter_logic.cpp
 GEO_PROJECTION_TEST_SOURCES = test_geo_projection.cpp
 PRECLAND_GATE_TEST_SOURCES = test_precland_gate_logic.cpp
 COMMAND_ACK_TEST_SOURCES = test_command_ack.cpp
+RTCM_FRAGMENTER_TEST_SOURCES = test_rtcm_fragmenter.cpp
 
 # Object files
 PID_OBJECTS = advanced_pid_controller.o
@@ -41,11 +42,12 @@ PRECLAND_GATE_TARGET = test_precland_gate_logic
 PAYLOAD_GRIPPER_TARGET = test_payload_gripper
 MISSION_MSG_FILTER_TARGET = test_mission_msg_filter
 COMMAND_ACK_TARGET = test_command_ack
+RTCM_FRAGMENTER_TARGET = test_rtcm_fragmenter
 UDP_PROXY_TOKEN_TARGET = test_udp_proxy_token
 FCIO_TARGET = test_fc_io
 PROXY_SIGNING_TARGET = test_udp_proxy_signing
 
-.PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic precland-gate
+.PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic precland-gate rtcm-fragmenter
 
 all: $(TARGET)
 
@@ -81,6 +83,12 @@ command-ack: $(COMMAND_ACK_TARGET)
 
 $(COMMAND_ACK_TARGET): test_command_ack.cpp ../../mavlink_sdk/src/mavlink_command_ack_route.h ../payload/ack_waiter.hpp
 	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 -o $@ test_command_ack.cpp -lpthread
+
+# RTCM3 stream parser + GPS_RTCM_DATA fragmenter (MV-0025), header-only
+rtcm-fragmenter: $(RTCM_FRAGMENTER_TARGET)
+
+$(RTCM_FRAGMENTER_TARGET): $(RTCM_FRAGMENTER_TEST_SOURCES)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $(RTCM_FRAGMENTER_TEST_SOURCES)
 
 # relay unit token: base64url decode + 'DEU1'+token hello (TASK-16 / MV-0017)
 udp-proxy-token: $(UDP_PROXY_TOKEN_TARGET)
@@ -183,6 +191,9 @@ run-payload-gripper: $(PAYLOAD_GRIPPER_TARGET)
 run-command-ack: $(COMMAND_ACK_TARGET)
 	./$(COMMAND_ACK_TARGET)
 
+run-rtcm-fragmenter: $(RTCM_FRAGMENTER_TARGET)
+	./$(RTCM_FRAGMENTER_TARGET)
+
 run-udp-proxy-token: $(UDP_PROXY_TOKEN_TARGET)
 	./$(UDP_PROXY_TOKEN_TARGET)
 
@@ -195,7 +206,7 @@ run-proxy-signing: $(PROXY_SIGNING_TARGET)
 run: test
 
 clean:
-	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET)
+	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET)
 
 # Help target
 help:
@@ -210,6 +221,7 @@ help:
 	@echo "  run-saved-mission-guard - Build and run saved-mission guard test"
 	@echo "  run-payload-gripper - Build and run FC gripper ack/advert test"
 	@echo "  run-command-ack - Build and run the COMMAND_ACK routing test"
+	@echo "  rtcm-fragmenter - Build the RTCM3 fragmenter test (MV-0025)"
 	@echo "  run-precland-gate - Build and run the precland LANDING_TARGET gate test"
 	@echo "  run          - Same as test"
 	@echo "  clean        - Remove built files"

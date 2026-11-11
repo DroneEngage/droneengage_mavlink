@@ -31,3 +31,12 @@ target_include_directories(test_advanced_pid_controller_standalone PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${CMAKE_CURRENT_SOURCE_DIR}/../de_pilot
 )
+
+# RTCM3 stream parser + GPS_RTCM_DATA fragmenter (MV-0025), header-only
+add_executable(test_rtcm_fragmenter
+    test_rtcm_fragmenter.cpp
+)
+
+target_include_directories(test_rtcm_fragmenter PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+)

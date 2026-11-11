@@ -14,6 +14,7 @@
 #include "./mission/nav_adapter.hpp"
 #include "./geo/fcb_geo_projector.hpp"
 #include "./fc_io/fcb_fc_io.hpp"
+#include "./gnss/rtcm_injector.hpp"
 #include "defines.hpp"
 #include "fcb_modes.hpp"
 #include "plog/Initializers/RollingFileInitializer.h"
@@ -850,7 +851,33 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
         }
       }
     }
-  }
+  } break;
+
+  case TYPE_AndruavMessage_RTCM_DATA: {
+    if (m_fcbMain.getAndruavVehicleInfo().is_gcs_blocked)
+      break;
+
+    const char *binary_message =
+        (char *)(memchr(full_message, 0x0, full_message_length));
+    const int binary_length =
+        binary_message == 0
+            ? 0
+            : (full_message_length - (binary_message - full_message + 1));
+
+    if ((binary_message == 0) || (binary_length <= 0)) break;
+
+    if ((!m_is_system) && (!m_is_inter_module) &&
+        ((permission & PERMISSION_ALLOW_GCS_FULL_CONTROL) !=
+         PERMISSION_ALLOW_GCS_FULL_CONTROL)) {
+      std::cout << _INFO_CONSOLE_BOLD_TEXT
+                << "RTCM: " << _ERROR_CONSOLE_BOLD_TEXT_
+                << "Permission Denied." << _NORMAL_CONSOLE_TEXT_ << std::endl;
+      break;
+    }
+
+    gnss::CRtcmInjector::getInstance().onBusData(
+        reinterpret_cast<const uint8_t *>(binary_message + 1), binary_length);
+  } break;
 
     /**
      * @brief P2P SECTION
