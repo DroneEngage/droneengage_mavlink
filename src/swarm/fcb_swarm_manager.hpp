@@ -4,6 +4,7 @@
 #include <iostream>
 #include <vector>
 #include <unordered_map>
+#include <mutex>
 
 #include "../de_common/helpers/json_nlohmann.hpp"
 using Json_de = nlohmann::json;
@@ -116,30 +117,43 @@ namespace swarm
             void publishSwarmState(const bool full = false);
 
         public:
-        
-            inline const std::vector<ANDRUAV_UNIT_FOLLOWER>& getFollowerUnits() const 
+
+            // MV-0028 review fix: state is touched from three threads -
+            // the UDP receive thread (1054/1056/1058/6503 handlers), the
+            // CAPABILITY_INVOKE worker and the 1 Hz scheduler via
+            // CSwarmLeader getters. m_lock guards every public entry
+            // point; it is recursive because the message handlers call
+            // followLeader/unFollowLeader/release*/publishSwarmState.
+            // getFollowerUnits() returns a snapshot - callers iterate it
+            // after the lock is released.
+
+            inline std::vector<ANDRUAV_UNIT_FOLLOWER> getFollowerUnits() const
             {
+                std::lock_guard<std::recursive_mutex> lock(m_lock);
                 return m_follower_units;
             }
 
             inline std::string getLeader() const
             {
+                std::lock_guard<std::recursive_mutex> lock(m_lock);
                 return m_leader_party_id;
             }
 
             inline bool isMyLeader(const std::string& leader_party_id) const
             {
+                std::lock_guard<std::recursive_mutex> lock(m_lock);
                 return  (m_leader_party_id.compare (leader_party_id)==0);
             }
-        
+
             /**
              * @brief a unit can be a follower and a leader at the same time
-             * 
-             * @return true 
-             * @return false 
+             *
+             * @return true
+             * @return false
              */
             inline bool isLeader() const
             {
+                std::lock_guard<std::recursive_mutex> lock(m_lock);
                 return m_is_leader;
             }
 
@@ -147,21 +161,25 @@ namespace swarm
              * @brief a unit can be a follower and a leader at the same time.
              * Note: m_follower_formation can be 0 ubtill leader confirms.
              * but m_follower_index can be set by GCS as initial request.
-             * @return true 
-             * @return false 
+             * @return true
+             * @return false
              */
             inline bool isFollower() const
             {
+                std::lock_guard<std::recursive_mutex> lock(m_lock);
                 return m_follower_index != -1;
             }
 
             inline int getFollowerIndex() const
             {
+                std::lock_guard<std::recursive_mutex> lock(m_lock);
                 return m_follower_index;
             }
 
-            
+
         private:
+            mutable std::recursive_mutex m_lock;
+
             ANDRUAV_SWARM_FORMATION m_formation_as_leader = FORMATION_NO_SWARM;
             bool m_is_leader = false;
 

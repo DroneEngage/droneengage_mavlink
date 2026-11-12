@@ -3,6 +3,7 @@
 #define FCB_SWARM_LEADER_H_
 
 #include <iostream>
+#include <atomic>
 #include <mavlink_sdk.h>
 #include "fcb_swarm_manager.hpp"
 
@@ -88,8 +89,10 @@ namespace swarm
             
             de::fcb::swarm::CSwarmManager& m_fcb_swarm_manager = de::fcb::swarm::CSwarmManager::getInstance();
           
-            int m_min_vertical_distance = KNODE_LENGTH;
-            int m_min_horizontal_distance = KNODE_LENGTH;
+            // MV-0028 review fix: written by the message/invoke threads,
+            // read by the 1 Hz scheduler - atomic, API unchanged
+            std::atomic<int> m_min_vertical_distance {KNODE_LENGTH};
+            std::atomic<int> m_min_horizontal_distance {KNODE_LENGTH};
         
     };
 }

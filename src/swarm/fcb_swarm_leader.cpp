@@ -20,12 +20,13 @@ void CSwarmLeader::updateFollowersThreadFormation()
     const mavlink_attitude_t& attitude = vehicle.getMsgAttitude();
     const mavlink_global_position_int_t&  my_gpos = vehicle.getMsgGlobalPositionInt();
 
-    // loop on followers unit
-    const std::vector<ANDRUAV_UNIT_FOLLOWER>& follower_units = m_fcb_swarm_manager.getFollowerUnits();
-    for (const auto& item : follower_units) 
+    // loop on followers unit - snapshot: the manager mutates the list on
+    // other threads (MV-0028 review fix)
+    const std::vector<ANDRUAV_UNIT_FOLLOWER> follower_units = m_fcb_swarm_manager.getFollowerUnits();
+    for (const auto& item : follower_units)
     {
         mavlink_message_t mavlink_message[2];
-        
+
         const int sys_id = vehicle.getSysId();
         const int comp_id = vehicle.getCompId();
 
@@ -33,11 +34,11 @@ void CSwarmLeader::updateFollowersThreadFormation()
         mavlink_msg_global_position_int_encode(sys_id, comp_id, &mavlink_message[0], &my_gpos);
         // roll - pitch - yaw - rollspeed - pitchspeed - yawspeed
         mavlink_msg_attitude_encode(sys_id, comp_id, &mavlink_message[1], &attitude);
-            
+
         // forward info to followers.
         de::fcb::CFCBFacade::getInstance().sendSWARM_M (item.party_id, mavlink_message, 2);
     }
-} 
+}
 
 
 void CSwarmLeader::updateFollowerInArrowFormation()
@@ -48,9 +49,9 @@ void CSwarmLeader::updateFollowerInArrowFormation()
     const mavlink_attitude_t& attitude = vehicle.getMsgAttitude();
     const mavlink_global_position_int_t&  my_gpos = vehicle.getMsgGlobalPositionInt();
 
-    // loop on followers unit
-    const std::vector<ANDRUAV_UNIT_FOLLOWER>& follower_units = m_fcb_swarm_manager.getFollowerUnits();
-    for (const auto& item : follower_units) 
+    // loop on followers unit - snapshot (MV-0028 review fix)
+    const std::vector<ANDRUAV_UNIT_FOLLOWER> follower_units = m_fcb_swarm_manager.getFollowerUnits();
+    for (const auto& item : follower_units)
     {
         mavlink_message_t mavlink_message[2];
         

@@ -25,7 +25,8 @@ using namespace de::fcb::swarm;
 */
 void CSwarmManager::followLeader(const std::string& leader_party_id, const int follower_index, const ANDRUAV_SWARM_FORMATION follower_formation, const std::string& party_id_request)
 {
-    
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
+
     if (leader_party_id.empty()) 
     {
         // you ask me to follow nothing. This is bad.
@@ -87,6 +88,8 @@ void CSwarmManager::followLeader(const std::string& leader_party_id, const int f
  **/
 void CSwarmManager::unFollowLeader(const std::string& party_id_leader_to_unfollow, const std::string& party_id_request)
 {
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
+
     std::cout << _INFO_CONSOLE_TEXT << "UnFollow " << _SUCCESS_CONSOLE_BOLD_TEXT_ << party_id_leader_to_unfollow << _INFO_CONSOLE_TEXT<< " requested by: " << party_id_request << _NORMAL_CONSOLE_TEXT_ << std::endl;
 
     if ((!party_id_leader_to_unfollow.empty())
@@ -139,11 +142,13 @@ void CSwarmManager::unFollowLeader(const std::string& party_id_leader_to_unfollo
 
 ANDRUAV_SWARM_FORMATION CSwarmManager::getFormationAsFollower() const
 {
-    return m_formation_as_follower;    
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
+    return m_formation_as_follower;
 }
 
 ANDRUAV_SWARM_FORMATION CSwarmManager::getFormationAsLeader() const
 {
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
     return m_formation_as_leader;
 }
 
@@ -158,6 +163,8 @@ ANDRUAV_SWARM_FORMATION CSwarmManager::getFormationAsLeader() const
  */
 void CSwarmManager::handleMakeSwarm(const Json_de& andruav_message, const char * full_message, const int & full_message_length)
 {
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
+
     // Become a leader drone.
     // a: formationID
     // b: partyID
@@ -257,6 +264,7 @@ void CSwarmManager::handleMakeSwarm(const Json_de& andruav_message, const char *
  * @return The index of the follower drone if it exists in the list, or -1 if it does not exist.
 */
 int CSwarmManager::followerExist(const std::string& party_id) const {
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
     auto it = std::find_if(m_follower_units.begin(), m_follower_units.end(),
                 [&](const ANDRUAV_UNIT_FOLLOWER& unit) { return unit.party_id == party_id; });
     if (it != m_follower_units.end()) {
@@ -274,6 +282,7 @@ int CSwarmManager::followerExist(const std::string& party_id) const {
  * @return int if you return (-1) then you reject adding.
  */
 int CSwarmManager::insertFollowerInSwarmFormation(const std::string& party_id) {
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
 
     // Collect and sort all used indices to correctly find the smallest missing one.
     // The previous sequential scan over an unsorted vector could return a duplicate
@@ -310,6 +319,8 @@ int CSwarmManager::insertFollowerInSwarmFormation(const std::string& party_id) {
  */
 void CSwarmManager::addFollower (const std::string& party_id)
 {
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
+
     int follower_idx = followerExist(party_id);
     if ( follower_idx == -1) 
     {
@@ -335,6 +346,8 @@ void CSwarmManager::addFollower (const std::string& party_id)
 
 void CSwarmManager::releaseFollowers ()
 {
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
+
     // Using a range-based for loop
     for (const auto& item : m_follower_units) {
         // Inform follower.
@@ -352,6 +365,7 @@ void CSwarmManager::releaseFollowers ()
 
 void CSwarmManager::releaseSingleFollower (const std::string& party_id)
 {
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
 
     if (party_id.empty()) return ;
 
@@ -377,6 +391,8 @@ void CSwarmManager::releaseSingleFollower (const std::string& party_id)
  */
 void CSwarmManager::handleFollowHimRequest(const Json_de& andruav_message, const char * full_message, const int & full_message_length)
 {
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
+
     Json_de cmd = andruav_message[ANDRUAV_PROTOCOL_MESSAGE_CMD];
         
     bool is_inter_module = false;
@@ -516,6 +532,8 @@ void CSwarmManager::handleFollowHimRequest(const Json_de& andruav_message, const
 
 void CSwarmManager::handleSwarmMavlink(const Json_de& andruav_message, const char * full_message, const int & full_message_length)
 {
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
+
     const std::string leader_sender = andruav_message[ANDRUAV_PROTOCOL_SENDER].get<std::string>();
     de::fcb::swarm::CSwarmFollower& swarm_follower = de::fcb::swarm::CSwarmFollower::getInstance();
     swarm_follower.handle_leader_traffic(leader_sender, full_message, full_message_length);
@@ -524,6 +542,8 @@ void CSwarmManager::handleSwarmMavlink(const Json_de& andruav_message, const cha
 
 void CSwarmManager::handleUpdateSwarm(const Json_de& andruav_message, const char * full_message, const int & full_message_length)
 {
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
+
     /**
      * @brief Handles the update of the swarm configuration.
      * This function processes messages related to updating the swarm, such as adding or removing followers.
@@ -584,6 +604,8 @@ void CSwarmManager::handleUpdateSwarm(const Json_de& andruav_message, const char
  */
 Json_de CSwarmManager::onCapabilityInvoke(const std::string& act, const Json_de& params, std::string& err)
 {
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
+
     de::fcb::CFCBMain& fcbMain = de::fcb::CFCBMain::getInstance();
 
     if (fcbMain.getAndruavVehicleInfo().is_gcs_blocked)
@@ -654,6 +676,8 @@ void CSwarmManager::onAdvertised()
  */
 void CSwarmManager::publishSwarmState(const bool full)
 {
+    std::lock_guard<std::recursive_mutex> lock(m_lock);
+
     de::fcb::CFCBFacade::getInstance().publishState(SWARM_CAP_NS,
         swarmStateJson((int) m_formation_as_leader,
                        (int) m_formation_as_follower,
