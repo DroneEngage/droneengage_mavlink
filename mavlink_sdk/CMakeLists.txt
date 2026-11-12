@@ -23,7 +23,7 @@ endif()
 
 if ( ${CMAKE_SOURCE_DIR} STREQUAL ${CMAKE_BINARY_DIR} )
 message ("${Red} In-source builds not allowed! Create a build directory and run CMake from there.  ${ColourReset}")
-message( FATAL_ERROR “In-source builds not allowed! Create a build directory and run CMake from there. ” )
+message( FATAL_ERROR "${Red}In-source builds not allowed! Create a build directory and run CMake from there.${ColourReset}" )
 exit(1)
 endif()
 
@@ -49,8 +49,8 @@ SET(CMAKE_BUILD_TYPE DEBUG)
 ENDIF()
 
 message ("${Yellow}=========================================================================${ColourReset}")
-message ("CMAKE_C_COMPILER: "  ${CMAKE_C_COMPILER})
-message ("CMAKE_CXX_COMPILER: " ${CMAKE_CXX_COMPILER})
+message ("${Yellow}CMAKE_C_COMPILER: ${Green}"  ${CMAKE_C_COMPILER} "${ColourReset}")
+message ("${Yellow}CMAKE_CXX_COMPILER: ${Green}" ${CMAKE_CXX_COMPILER} "${ColourReset}")
 
 #deceide debug or release
 IF(CMAKE_BUILD_TYPE MATCHES DEBUG)
