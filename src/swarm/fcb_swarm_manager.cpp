@@ -69,11 +69,12 @@ void CSwarmManager::followLeader(const std::string& leader_party_id, const int f
     // REQUEST_TO_FOLLOW & DO_FOLLOW
     
     de::fcb::CFCBFacade::getInstance().API_IC_sendID(std::string());
+    publishSwarmState();
 }
 
 
 /**
- * @brief: This function handles the request to stop following a leader drone. 
+ * @brief: This function handles the request to stop following a leader drone.
  * If the request is coming from a drone that is not following the specified leader, 
  * the function returns immediately without taking any action. 
  * If the request is coming from a drone that is following a different leader, 
@@ -132,9 +133,10 @@ void CSwarmManager::unFollowLeader(const std::string& party_id_leader_to_unfollo
         << _INFO_CONSOLE_TEXT << " DONE." << std::endl;
 
     de::fcb::CFCBFacade::getInstance().sendErrorMessage(std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0, ERROR_TYPE_LO7ETTA7AKOM, NOTIFICATION_TYPE_WARNING, event);
-    
+
+    publishSwarmState();
 }
-            
+
 ANDRUAV_SWARM_FORMATION CSwarmManager::getFormationAsFollower() const
 {
     return m_formation_as_follower;    
@@ -241,6 +243,7 @@ void CSwarmManager::handleMakeSwarm(const Json_de& andruav_message, const char *
     }
 
     de::fcb::CFCBFacade::getInstance().API_IC_sendID(std::string());
+    publishSwarmState();
 }
 
 
@@ -327,6 +330,7 @@ void CSwarmManager::addFollower (const std::string& party_id)
     }
     de::fcb::CFCBFacade::getInstance().requestFromUnitToFollowMe (party_id, follower_idx);
     de::fcb::CFCBFacade::getInstance().API_IC_P2P_accessMac(party_id);
+    publishSwarmState();
 }
 
 void CSwarmManager::releaseFollowers ()
@@ -342,7 +346,8 @@ void CSwarmManager::releaseFollowers ()
         
     m_follower_units.clear();
     std::cout << _INFO_CONSOLE_TEXT << "SWARM: " <<  "I have no followers now." << _NORMAL_CONSOLE_TEXT_ << std::endl;
-	
+
+    publishSwarmState();
 }
 
 void CSwarmManager::releaseSingleFollower (const std::string& party_id)
@@ -361,6 +366,7 @@ void CSwarmManager::releaseSingleFollower (const std::string& party_id)
         std::cout << _INFO_CONSOLE_TEXT << "SWARM: " << "Release Follower: " <<  it->party_id << _NORMAL_CONSOLE_TEXT_ << std::endl;
 	    de::fcb::CFCBFacade::getInstance().requestFromUnitToUnFollowMe (it->party_id);
         m_follower_units.erase(it);
+        publishSwarmState();
     }
 }
 
@@ -496,6 +502,7 @@ void CSwarmManager::handleFollowHimRequest(const Json_de& andruav_message, const
             swarm::ANDRUAV_SWARM_FORMATION follower_formation = (swarm::ANDRUAV_SWARM_FORMATION) cmd["d"].get<int>();
             m_formation_as_follower = follower_formation;
             de::fcb::CFCBFacade::getInstance().API_IC_sendID(std::string());
+            publishSwarmState();
 
             std::string event= "SWAM Formation changed to " + std::to_string(follower_formation);
             de::fcb::CFCBFacade::getInstance().sendErrorMessage(std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0, ERROR_TYPE_LO7ETTA7AKOM, NOTIFICATION_TYPE_WARNING, event);
@@ -562,6 +569,96 @@ void CSwarmManager::handleUpdateSwarm(const Json_de& andruav_message, const char
         // remove a swarm member
         releaseSingleFollower(follower_party_id);
 
-        return ;     
+        return ;
     }
+}
+
+
+/**
+ * @brief MV-0028: "swarm" CAPABILITY_INVOKE entry. Same behavior as the
+ * legacy 1054/1056 path: the invoke params are folded into the wire "ms"
+ * cmd object (swarmInvokeToMs), wrapped in the same intermodule envelope
+ * the mission bridge injects, and fed to the existing handlers. The same
+ * is_gcs_blocked gate the parser applies is kept. Result = immediate
+ * accept - the cross-unit join handshake stays asynchronous.
+ */
+Json_de CSwarmManager::onCapabilityInvoke(const std::string& act, const Json_de& params, std::string& err)
+{
+    de::fcb::CFCBMain& fcbMain = de::fcb::CFCBMain::getInstance();
+
+    if (fcbMain.getAndruavVehicleInfo().is_gcs_blocked)
+    {
+        err = "gcs commands are blocked (is_gcs_blocked)";
+        return Json_de::object();
+    }
+
+    Json_de ms;
+    if (!swarmInvokeToMs(act, params,
+                         fcbMain.getAndruavVehicleInfo().party_id, ms, err))
+    {
+        return Json_de::object();
+    }
+
+    // same envelope dispatchLegacyAction injects: ty:"uv" intermodule,
+    // sender = this unit
+    Json_de andruav_message = {
+        {INTERMODULE_ROUTING_TYPE, CMD_TYPE_INTERMODULE},
+        {ANDRUAV_PROTOCOL_SENDER, fcbMain.getAndruavVehicleInfo().party_id},
+        {ANDRUAV_PROTOCOL_MESSAGE_CMD, ms}
+    };
+
+    if (act == SWARM_CAP_ACTION_MAKE)
+    {
+        handleMakeSwarm(andruav_message, nullptr, 0);
+    }
+    else
+    {
+        handleFollowHimRequest(andruav_message, nullptr, 0);
+    }
+
+    publishSwarmState();
+
+    if (act == SWARM_CAP_ACTION_MAKE)
+    {
+        return {
+            {SWARM_CAP_RESULT_ROLE,
+             m_is_leader ? SWARM_CAP_ROLE_LEADER : SWARM_CAP_ROLE_NONE},
+            {SWARM_CAP_STATE_LEADER_FORMATION, (int) m_formation_as_leader},
+            {SWARM_CAP_STATE_FOLLOWER_COUNT, (int) m_follower_units.size()}
+        };
+    }
+
+    return {
+        {SWARM_CAP_RESULT_ROLE,
+         isFollower() ? SWARM_CAP_ROLE_FOLLOWER : SWARM_CAP_ROLE_NONE},
+        {SWARM_CAP_STATE_LEADER, m_leader_party_id},
+        {SWARM_CAP_STATE_FOLLOWER_INDEX, m_follower_index},
+        {SWARM_CAP_STATE_FOLLOWER_FORMATION, (int) m_formation_as_follower}
+    };
+}
+
+
+/**
+ * @brief called once the "swarm" advert is registered - publishes the
+ * initial full state so a GCS sees the keys before the first change.
+ */
+void CSwarmManager::onAdvertised()
+{
+    publishSwarmState(true);
+}
+
+
+/**
+ * @brief MODULE_STATE (6545) for ns "swarm" - the same fields the unit
+ * ID message already reports (n/o/q) plus the follower count.
+ */
+void CSwarmManager::publishSwarmState(const bool full)
+{
+    de::fcb::CFCBFacade::getInstance().publishState(SWARM_CAP_NS,
+        swarmStateJson((int) m_formation_as_leader,
+                       (int) m_formation_as_follower,
+                       m_leader_party_id,
+                       m_follower_index,
+                       (int) m_follower_units.size()),
+        full);
 }

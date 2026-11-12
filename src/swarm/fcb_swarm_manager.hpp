@@ -8,6 +8,8 @@
 #include "../de_common/helpers/json_nlohmann.hpp"
 using Json_de = nlohmann::json;
 
+#include "swarm_caps.hpp"
+
 const uint32_t KNODE_LENGTH = 100;
 
 
@@ -107,6 +109,13 @@ namespace swarm
             void handleUpdateSwarm(const Json_de& andruav_message, const char * full_message, const int & full_message_length);
 
         public:
+
+            // MV-0028: the "swarm" de.cap/1 surface
+            Json_de onCapabilityInvoke(const std::string& act, const Json_de& params, std::string& err);
+            void onAdvertised();
+            void publishSwarmState(const bool full = false);
+
+        public:
         
             inline const std::vector<ANDRUAV_UNIT_FOLLOWER>& getFollowerUnits() const 
             {
@@ -153,18 +162,18 @@ namespace swarm
 
             
         private:
-            ANDRUAV_SWARM_FORMATION m_formation_as_leader;
+            ANDRUAV_SWARM_FORMATION m_formation_as_leader = FORMATION_NO_SWARM;
             bool m_is_leader = false;
-            
+
             std::vector <ANDRUAV_UNIT_FOLLOWER> m_follower_units;
-            
+
             std::string m_leader_party_id;
             /**
              * @brief valid if I am a follower.
-             * 
+             *
              */
             int m_follower_index=-1;
-            ANDRUAV_SWARM_FORMATION m_formation_as_follower;
+            ANDRUAV_SWARM_FORMATION m_formation_as_follower = FORMATION_NO_SWARM;
             
             
     

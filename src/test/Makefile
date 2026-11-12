@@ -48,6 +48,7 @@ FCIO_TARGET = test_fc_io
 PROXY_SIGNING_TARGET = test_udp_proxy_signing
 GNSS_INPUT_TARGET = test_gnss_input
 GNSS_NMEA_TARGET = test_gnss_nmea
+SWARM_CAPS_TARGET = test_swarm_caps
 
 .PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic precland-gate rtcm-fragmenter
 
@@ -123,6 +124,13 @@ gnss-nmea: $(GNSS_NMEA_TARGET)
 $(GNSS_NMEA_TARGET): test_gnss_nmea.cpp ../gnss/gnss_nmea.cpp ../gnss/gnss_nmea.hpp ../gnss/gnss_fix.cpp ../gnss/gnss_fix.hpp
 	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 -o $@ test_gnss_nmea.cpp ../gnss/gnss_nmea.cpp ../gnss/gnss_fix.cpp ../de_common/helpers/helpers.cpp -lpthread
 
+# MV-0028 "swarm" surface: advert validation, make/follow param checks,
+# invoke params -> legacy "ms" mapping (pure, links de_common cap_schema)
+swarm-caps: $(SWARM_CAPS_TARGET)
+
+$(SWARM_CAPS_TARGET): test_swarm_caps.cpp ../swarm/swarm_caps.hpp ../de_common/de_databus/cap_schema.cpp
+	$(CXX) $(CXXFLAGS) -o $@ test_swarm_caps.cpp ../de_common/de_databus/cap_schema.cpp -lpthread
+
 $(TARGET): $(PID_OBJECTS) $(TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
 
@@ -174,9 +182,10 @@ $(GEO_PROJECTION_TEST_OBJECTS): $(GEO_PROJECTION_TEST_SOURCES)
 $(PRECLAND_GATE_TEST_OBJECTS): $(PRECLAND_GATE_TEST_SOURCES)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(PRECLAND_GATE_TEST_SOURCES)
 
-test: $(TARGET) $(FCIO_TARGET)
+test: $(TARGET) $(FCIO_TARGET) $(SWARM_CAPS_TARGET)
 	./$(TARGET)
 	./$(FCIO_TARGET)
+	./$(SWARM_CAPS_TARGET)
 
 run-integral: $(INTEGRAL_TARGET)
 	./$(INTEGRAL_TARGET)
@@ -223,10 +232,13 @@ run-gnss-input: $(GNSS_INPUT_TARGET)
 run-gnss-nmea: $(GNSS_NMEA_TARGET)
 	./$(GNSS_NMEA_TARGET)
 
+run-swarm-caps: $(SWARM_CAPS_TARGET)
+	./$(SWARM_CAPS_TARGET)
+
 run: test
 
 clean:
-	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET)
+	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET) $(SWARM_CAPS_TARGET)
 
 # Help target
 help:
@@ -243,6 +255,7 @@ help:
 	@echo "  run-command-ack - Build and run the COMMAND_ACK routing test"
 	@echo "  rtcm-fragmenter - Build the RTCM3 fragmenter test (MV-0025)"
 	@echo "  run-precland-gate - Build and run the precland LANDING_TARGET gate test"
+	@echo "  run-swarm-caps - Build and run the swarm capability advert/mapping test"
 	@echo "  run          - Same as test"
 	@echo "  clean        - Remove built files"
 	@echo "  help         - Show this help message"

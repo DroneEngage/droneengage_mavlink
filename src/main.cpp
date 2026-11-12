@@ -466,6 +466,8 @@ void setupCapabilities() {
       de::fcb::payload::CGripperProvider::getInstance();
   de::fcb::fcio::CFCIOProvider &fc_io =
       de::fcb::fcio::CFCIOProvider::getInstance();
+  de::fcb::swarm::CSwarmManager &swarm_manager =
+      de::fcb::swarm::CSwarmManager::getInstance();
 
   std::vector<std::string> adverts = {cGeoProjector.buildAdvert().dump()};
   if (gripper.isEnabled()) {
@@ -474,6 +476,9 @@ void setupCapabilities() {
   if (fc_io.isEnabled()) {
     adverts.push_back(fc_io.buildAdvert(std::string(version_string)).dump());
   }
+  // MV-0028: "swarm" - replaces the de_comm bridge stub on this unit
+  adverts.push_back(
+      de::fcb::swarm::swarmBuildAdvert(std::string(version_string)).dump());
 
   de::fcb::CFCBFacade &facade = de::fcb::CFCBFacade::getInstance();
   if (!facade.setCapabilities(adverts)) {
@@ -482,7 +487,7 @@ void setupCapabilities() {
     return;
   }
 
-  facade.onInvoke([&gripper, &fc_io](const std::string &id, const std::string &ns,
+  facade.onInvoke([&gripper, &fc_io, &swarm_manager](const std::string &id, const std::string &ns,
                              const std::string &act, const Json_de &params,
                              std::string &err) -> Json_de {
     if (ns == de::geo::GEO_CAP_NS)
@@ -491,12 +496,15 @@ void setupCapabilities() {
       return gripper.onCapabilityInvoke(act, params, err);
     if (ns == de::fcb::fcio::FCIO_CAP_NS && fc_io.isEnabled())
       return fc_io.onCapabilityInvoke(act, params, err);
+    if (ns == de::fcb::swarm::SWARM_CAP_NS)
+      return swarm_manager.onCapabilityInvoke(act, params, err);
     err = "unknown namespace " + ns;
     return Json_de::object();
   });
 
   cGeoProjector.onAdvertised();
   if (gripper.isEnabled()) gripper.onAdvertised();
+  swarm_manager.onAdvertised();
 }
 
 /**
