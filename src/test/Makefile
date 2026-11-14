@@ -48,6 +48,7 @@ FCIO_TARGET = test_fc_io
 PROXY_SIGNING_TARGET = test_udp_proxy_signing
 GNSS_INPUT_TARGET = test_gnss_input
 GNSS_NMEA_TARGET = test_gnss_nmea
+NTRIP_CLIENT_TARGET = test_ntrip_client
 SWARM_CAPS_TARGET = test_swarm_caps
 
 .PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic precland-gate rtcm-fragmenter
@@ -123,6 +124,12 @@ gnss-nmea: $(GNSS_NMEA_TARGET)
 
 $(GNSS_NMEA_TARGET): test_gnss_nmea.cpp ../gnss/gnss_nmea.cpp ../gnss/gnss_nmea.hpp ../gnss/gnss_fix.cpp ../gnss/gnss_fix.hpp
 	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 -o $@ test_gnss_nmea.cpp ../gnss/gnss_nmea.cpp ../gnss/gnss_fix.cpp ../de_common/helpers/helpers.cpp -lpthread
+
+# NTRIP client (MV-0026): fake caster - auth, reconnect waits, GGA, stop
+ntrip-client: $(NTRIP_CLIENT_TARGET)
+
+$(NTRIP_CLIENT_TARGET): test_ntrip_client.cpp ../gnss/ntrip_client.cpp ../gnss/ntrip_client.hpp ../gnss/gnss_nmea.cpp ../gnss/gnss_fix.cpp ../gnss/gnss_nmea.hpp ../gnss/gnss_fix.hpp
+	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 -o $@ test_ntrip_client.cpp ../gnss/ntrip_client.cpp ../gnss/gnss_nmea.cpp ../gnss/gnss_fix.cpp ../de_common/helpers/helpers.cpp -lpthread
 
 # MV-0028 "swarm" surface: advert validation, make/follow param checks,
 # invoke params -> legacy "ms" mapping (pure, links de_common cap_schema)
@@ -235,10 +242,13 @@ run-gnss-nmea: $(GNSS_NMEA_TARGET)
 run-swarm-caps: $(SWARM_CAPS_TARGET)
 	./$(SWARM_CAPS_TARGET)
 
+run-ntrip-client: $(NTRIP_CLIENT_TARGET)
+	./$(NTRIP_CLIENT_TARGET)
+
 run: test
 
 clean:
-	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET) $(SWARM_CAPS_TARGET)
+	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET) $(SWARM_CAPS_TARGET) $(NTRIP_CLIENT_TARGET)
 
 # Help target
 help:

@@ -254,6 +254,64 @@
         }
     },
     {
+        "name": "NTRIP RTK",
+        "template": {
+            "NTRIP client": {
+                "fieldName": "ntrip",
+                "type": "object",
+                "fields": {
+                    "enable": {
+                        "order": 1,
+                        "type": "checkbox",
+                        "defaultvalue": false,
+                        "desc": "Pull RTCM3 corrections from an NTRIP caster and inject them into the FC as GPS_RTCM_DATA. OFF is the safe default."
+                    },
+                    "host": {
+                        "order": 2,
+                        "type": "text",
+                        "defaultvalue": "",
+                        "desc": "caster hostname or IP"
+                    },
+                    "port": {
+                        "order": 3,
+                        "type": "number",
+                        "defaultvalue": 2101,
+                        "optional": true,
+                        "desc": "caster TCP port (NTRIP v1 default 2101)"
+                    },
+                    "mount": {
+                        "order": 4,
+                        "type": "text",
+                        "defaultvalue": "",
+                        "desc": "mountpoint name from the caster sourcetable"
+                    },
+                    "user": {
+                        "order": 5,
+                        "type": "text",
+                        "defaultvalue": "",
+                        "optional": true
+                    },
+                    "password": {
+                        "order": 6,
+                        "type": "password",
+                        "defaultvalue": "",
+                        "optional": true,
+                        "desc": "write-only: never shown in logs or status"
+                    },
+                    "send_gga": {
+                        "order": 7,
+                        "type": "checkbox",
+                        "defaultvalue": true,
+                        "optional": true,
+                        "desc": "upload a GGA from the FC GPS every 10 s (VRS casters need it)"
+                    }
+                },
+                "optional": true,
+                "desc": "NTRIP v1 client for RTK corrections; needs a host and a mountpoint. The same values are also read as flat ntrip_* keys."
+            }
+        }
+    },
+    {
         "name": "Telemetry Optimization",
         "template": {
             "optimization level": {

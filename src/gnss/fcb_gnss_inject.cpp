@@ -14,6 +14,7 @@
 #include "../de_common/helpers/helpers.hpp"
 #include "../fcb_facade.hpp"
 #include "fcb_gnss_serial.hpp"
+#include "ntrip_client.hpp"
 
 using namespace de::fcb::gnss;
 
@@ -311,6 +312,15 @@ void CGnssInjectManager::sendStatus(const std::string &target_party_id)
             !m_source_error.empty() ? m_source_error : m_error_text;
     }
     if (!error_text.empty()) message["err"] = error_text;
+
+    // MV-0026: the NTRIP chain rides the same 6549 status
+    CNtripClient &ntrip_client = CNtripClient::getInstance();
+    const CNtripClient::State ntrip_state = ntrip_client.state();
+    message["ntrip"] = CNtripClient::stateName(ntrip_state);
+    const std::string ntrip_error = ntrip_client.lastError();
+    if (!ntrip_error.empty()) message["ntrip_err"] = ntrip_error;
+    if (ntrip_state != CNtripClient::State::OFF)
+        message["ntrip_bps"] = ntrip_client.bytesPerSecond();
 
     CFCBFacade::getInstance().sendGnssInjectStatus(target_party_id, message);
 }

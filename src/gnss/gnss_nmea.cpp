@@ -1,8 +1,10 @@
 #include "gnss_nmea.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <sstream>
 #include <vector>
 
@@ -203,4 +205,69 @@ GnssFix CNmeaParser::takeFix()
 {
     m_fix_ready = false;
     return m_fix;
+}
+
+namespace
+{
+/// GPS_FIX_TYPE -> NMEA GGA quality indicator (inverse of the parser's
+/// qualityToFixType)
+int fixTypeToQuality(const int fix_type)
+{
+    switch (fix_type)
+    {
+    case 4:  return 2; // DGPS
+    case 5:  return 5; // RTK float
+    case 6:  return 4; // RTK fixed
+    case 3:
+    default: return 1; // 3D and 2D both read as GPS SPS
+    }
+}
+
+/// decimal degrees -> "ddmm.mmmm" + hemisphere letter
+void formatCoord(const double degrees_value, const bool is_latitude,
+                 std::string &field, std::string &hemi)
+{
+    const double absolute = std::fabs(degrees_value);
+    const int degrees = static_cast<int>(absolute);
+    const double minutes = (absolute - degrees) * 60.0;
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer),
+                  is_latitude ? "%02d%08.5f" : "%03d%08.5f",
+                  degrees, minutes);
+    field = buffer;
+    hemi = is_latitude ? (degrees_value >= 0.0 ? "N" : "S")
+                       : (degrees_value >= 0.0 ? "E" : "W");
+}
+} // namespace
+
+std::string de::fcb::gnss::buildGgaSentence(
+    const double latitude_deg, const double longitude_deg,
+    const double altitude_msl_m, const int fix_type, const int satellites,
+    const double hdop)
+{
+    if (fix_type < 3) return std::string();
+
+    std::string lat_field, lat_hemi, lon_field, lon_hemi;
+    formatCoord(latitude_deg, true, lat_field, lat_hemi);
+    formatCoord(longitude_deg, false, lon_field, lon_hemi);
+
+    const std::time_t now = std::time(nullptr);
+    struct tm utc;
+    gmtime_r(&now, &utc);
+
+    char body[160];
+    std::snprintf(
+        body, sizeof(body),
+        "GNGGA,%02d%02d%02d.00,%s,%s,%s,%s,%d,%02d,%.1f,%.1f,M,0.0,M,,",
+        utc.tm_hour, utc.tm_min, utc.tm_sec, lat_field.c_str(),
+        lat_hemi.c_str(), lon_field.c_str(), lon_hemi.c_str(),
+        fixTypeToQuality(fix_type), satellites, hdop, altitude_msl_m);
+
+    uint8_t sum = 0;
+    for (const char *p = body; *p != 0; ++p)
+        sum ^= static_cast<uint8_t>(*p);
+
+    char sentence[180];
+    std::snprintf(sentence, sizeof(sentence), "$%s*%02X\r\n", body, sum);
+    return sentence;
 }

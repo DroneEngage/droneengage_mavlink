@@ -988,6 +988,21 @@
         "port": "/dev/ttyUSB0",
         "baud": 38400
     },
+    // NTRIP client (MV-0026): pull RTCM3 corrections from a caster and
+    // feed the same injector the 6548 bus path uses - the FC gets them
+    // as GPS_RTCM_DATA. Off by default; needs a host and a mountpoint.
+    // ntrip_send_gga uploads a GGA built from the FC GPS every 10 s
+    // (a VRS caster needs it). The password is never logged or sent to
+    // a GCS. The same fields may also be written as a nested "ntrip"
+    // block (enable, host, port, mount|mountpoint, user, password,
+    // send_gga); block fields win over the flat keys.
+    "ntrip_enable": false,
+    "ntrip_host": "",
+    "ntrip_port": 2101,
+    "ntrip_mount": "",
+    "ntrip_user": "",
+    "ntrip_password": "",
+    "ntrip_send_gga": true,
     "s2s_udp_listening_ip": "127.0.0.1",
     "s2s_udp_listening_port": "61003",
     "s2s_udp_packet_size": "8192",

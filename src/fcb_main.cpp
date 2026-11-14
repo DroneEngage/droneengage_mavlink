@@ -35,6 +35,9 @@
 #include "./payload/fcb_gripper.hpp"
 #include "./fc_io/fcb_fc_io.hpp"
 #include "./gnss/fcb_gnss_inject.hpp"
+#include "./gnss/gnss_nmea.hpp"
+#include "./gnss/ntrip_client.hpp"
+#include "./gnss/rtcm_injector.hpp"
 #include "./de_pilot/fcb_de_pilot_manager.hpp"
 
 using Json_de = nlohmann::json;
@@ -67,6 +70,27 @@ static int commLostFailsafeModeFromName (const std::string &mode_name) {
   if (mode_name == "qloiter")    return VEHICLE_MODE_QLOITER;
   if (mode_name == "qstabilize") return VEHICLE_MODE_QSTABILIZE;
   return VEHICLE_MODE_RTL;
+}
+
+/**
+ * @brief MV-0026: the GGA sentence the NTRIP client uploads to the
+ *  caster - built from the FC's own GPS_RAW_INT (the RTK receiver
+ *  position). Empty string when the FC has no 3D fix.
+ */
+static std::string ntripGgaFromFc() {
+  const mavlinksdk::CVehicle &vehicle =
+      mavlinksdk::CVehicle::getInstance();
+  if (!vehicle.isFCBConnected()) return std::string();
+
+  const mavlink_gps_raw_int_t &gps = vehicle.getMSGGPSRaw();
+  if (gps.fix_type < 3) return std::string();
+
+  const double hdop =
+      (gps.eph == UINT16_MAX) ? 99.99 : static_cast<double>(gps.eph) / 100.0;
+  return de::fcb::gnss::buildGgaSentence(
+      gps.lat * 1e-7, gps.lon * 1e-7, gps.alt * 1e-3,
+      static_cast<int>(gps.fix_type),
+      static_cast<int>(gps.satellites_visible), hdop);
 }
 
 /**
@@ -447,9 +471,23 @@ bool CFCBMain::init() {
   }
 
   de::fcb::mission::CMissionManager::getInstance().getAndruavMission().clear();
-  
+
   // Initialize DE Pilot Manager
   de::fcb::depilot::CDEPilotManager::getInstance().init();
+
+  // NTRIP client (MV-0026): caster RTCM bytes feed the same injector
+  // the 6548 bus path uses; the client runs on its own thread so the
+  // main loop never blocks on it.
+  gnss::CNtripClient &ntrip_client = gnss::CNtripClient::getInstance();
+  ntrip_client.setDataSink([](const uint8_t *data, const int length) {
+    gnss::CRtcmInjector::getInstance().onBusData(data, length);
+  });
+  ntrip_client.setGgaProvider(&ntripGgaFromFc);
+  ntrip_client.setReadyProbe([]() {
+    return mavlinksdk::CVehicle::getInstance().isFCBConnected();
+  });
+  ntrip_client.apply(
+      gnss::CNtripClient::settingsFromConfig(m_jsonConfig));
   
   m_andruav_vehicle_info.rc_sub_action = RC_SUB_ACTION::RC_SUB_ACTION_RELEASED;
 
@@ -468,6 +506,10 @@ bool CFCBMain::uninit() {
   m_exit_thread = true;
 
   m_scheduler_thread.join();
+
+  // Stop the NTRIP client before the MAVLink SDK: its worker feeds the
+  // RTCM injector which sends on the FC link.
+  gnss::CNtripClient::getInstance().stop();
 
   // Stop the GCS UDP proxy before the MAVLink SDK: its receiver thread
   // forwards QGC/MP packets to the FCB via sendMavlinkMessage.
@@ -2166,6 +2208,11 @@ void CFCBMain::applyRuntimeConfig() {
 
   // gnss_source block may have changed: re-arm the GNSS source (MV-0027)
   gnss::CGnssInjectManager::getInstance().init(m_jsonConfig);
+
+  // ntrip keys may have changed: re-apply without a module restart
+  // (the client restarts itself only when the settings differ)
+  gnss::CNtripClient::getInstance().apply(
+      gnss::CNtripClient::settingsFromConfig(m_jsonConfig));
 
   if (m_jsonConfig.contains("message_timeouts") &&
       m_jsonConfig["message_timeouts"].is_object()) {

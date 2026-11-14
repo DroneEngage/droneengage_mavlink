@@ -15,6 +15,7 @@ using Json_de = nlohmann::json;
 #include "../de_common/de_databus/de_module.hpp"
 #include "../de_common/de_databus/messages.hpp"
 
+#include "ntrip_client.hpp"
 #include "rtcm3_stream.hpp"
 #include "rtcm_fragmenter.hpp"
 
@@ -122,6 +123,15 @@ private:
     }
     if (state == "error") message["err"] = "fc_link_down";
 
+    // MV-0026: the NTRIP chain rides the same 6549 status
+    CNtripClient &ntrip_client = CNtripClient::getInstance();
+    const CNtripClient::State ntrip_state = ntrip_client.state();
+    message["ntrip"] = CNtripClient::stateName(ntrip_state);
+    const std::string ntrip_error = ntrip_client.lastError();
+    if (!ntrip_error.empty()) message["ntrip_err"] = ntrip_error;
+    if (ntrip_state != CNtripClient::State::OFF)
+      message["ntrip_bps"] = ntrip_client.bytesPerSecond();
+
     de::comm::CModule::getInstance().sendJMSG(
         "", message, TYPE_AndruavMessage_GNSS_INJECT_STATUS, false);
 
@@ -133,6 +143,7 @@ private:
               << _INFO_CONSOLE_TEXT << "in=" << m_bytes_in
               << " frames=" << m_frames_out << " blocks=" << m_blocks_out
               << " drops=" << drops() << " state=" << state
+              << " ntrip=" << CNtripClient::stateName(ntrip_state)
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
   }
 

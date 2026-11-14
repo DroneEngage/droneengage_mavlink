@@ -73,3 +73,20 @@ target_include_directories(test_gnss_nmea PRIVATE
 
 target_compile_options(test_gnss_nmea PRIVATE -Wno-address-of-packed-member)
 target_link_libraries(test_gnss_nmea Threads::Threads)
+
+# NTRIP client (MV-0026): in-process fake caster - auth, backoff, GGA, stop
+add_executable(test_ntrip_client
+    test_ntrip_client.cpp
+    ../gnss/ntrip_client.cpp
+    ../gnss/gnss_nmea.cpp
+    ../gnss/gnss_fix.cpp
+    ../de_common/helpers/helpers.cpp
+)
+
+target_include_directories(test_ntrip_client PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../mavlink_sdk/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../c_library_v2
+)
+
+target_compile_options(test_ntrip_client PRIVATE -Wno-address-of-packed-member)
+target_link_libraries(test_ntrip_client Threads::Threads)

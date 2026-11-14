@@ -70,6 +70,21 @@ class CNmeaParser
         uint64_t m_dropped = 0;
 };
 
+/**
+ * @brief builds one checksum-valid GGA sentence (task MV-0026): the
+ *  NTRIP client uploads it to a VRS caster every GGA period. The fix
+ *  type maps to the NMEA quality indicator (3D->1, DGPS->2, RTK
+ *  float->5, RTK fixed->4). Altitude is MSL metres; the geoid
+ *  separation field is 0.0 (the FC does not report it).
+ * @return "$GNGGA,...*CS\r\n" or "" when fix_type is below 3.
+ */
+std::string buildGgaSentence(const double latitude_deg,
+                             const double longitude_deg,
+                             const double altitude_msl_m,
+                             const int fix_type,
+                             const int satellites,
+                             const double hdop);
+
 } // namespace gnss
 } // namespace fcb
 } // namespace de
