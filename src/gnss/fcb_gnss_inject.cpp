@@ -245,7 +245,17 @@ void CGnssInjectManager::onStatusTick()
         }
         source_error = m_source_error;
     }
-    if (!source_recent && source_error.empty()) return;
+    if (!source_recent && source_error.empty()) {
+        // while the FC link is up, keep 6549 alive at 0.1 Hz: fc_gps answers
+        // "is the FC set to receive injection?" and must stay fresh for the
+        // display even when no GNSS source feeds (AN-0169)
+        if (mavlinksdk::CVehicle::getInstance().isFCBConnected()
+                && (nowMonotonicMs() - m_last_status_emit_ms
+                        > GNSS_STATUS_HEARTBEAT_MS)) {
+            sendStatus(std::string());
+        }
+        return;
+    }
 
     sendStatus(std::string());
 }
@@ -285,6 +295,8 @@ void CGnssInjectManager::setState(const GNSS_INJECT_STATE state,
 
 void CGnssInjectManager::sendStatus(const std::string &target_party_id)
 {
+    m_last_status_emit_ms = nowMonotonicMs();
+
     Json_de message = Json_de::object();
 
     // 6549 wire fields (wiki/GNSS-Injection-Design.md):

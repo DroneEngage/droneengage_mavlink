@@ -51,6 +51,8 @@ enum class GNSS_SOURCE_TYPE
 
 /// a bus/source fix still counts as "recent" for the 1 Hz 6549 report
 constexpr uint64_t GNSS_SOURCE_RECENT_MS = 3000;
+/// 6549 keep-alive rate while the FC link is up with no fresh source
+constexpr uint64_t GNSS_STATUS_HEARTBEAT_MS = 10000;
 
 class CGnssInjectManager
 {
@@ -127,6 +129,9 @@ class CGnssInjectManager
         int m_fc_gps2_type = -1;
         /// resolved GPS_INPUT gps_id; -1 = FC cannot take MAVLink input
         int m_gps_id = -1;
+
+        /// monotonic ms of the last 6549 emit - drives the FC-link heartbeat
+        uint64_t m_last_status_emit_ms = 0;
 };
 
 } // namespace gnss
