@@ -18,6 +18,8 @@
 #include <mutex>
 #include <string>
 
+#include "ntrip_client.hpp"
+
 #include "../de_common/helpers/json_nlohmann.hpp"
 using Json_de = nlohmann::json;
 
@@ -110,6 +112,10 @@ class CGnssInjectManager
         GNSS_INJECT_STATE m_state = GNSS_INJECT_STATE::IDLE;
         std::string m_error_text;
         std::string m_source_tag;   // fix's own src field ("phone", ...)
+
+        /// last NTRIP state/error emitted in 6549 - onStatusTick emits on change
+        CNtripClient::State m_last_ntrip_state = CNtripClient::State::OFF;
+        std::string m_last_ntrip_error;
 
         /// the configured source (gnss_source.type); NONE ignores every fix
         GNSS_SOURCE_TYPE m_source_type = GNSS_SOURCE_TYPE::NONE;

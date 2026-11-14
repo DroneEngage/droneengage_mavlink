@@ -218,6 +218,19 @@ void CGnssInjectManager::onTick()
 
 void CGnssInjectManager::onStatusTick()
 {
+    // an NTRIP transition is a status change in its own right: without it,
+    // a unit with no recent fix would keep a stale ntrip= field in 6549
+    // until the next source update (AN-0169 display path)
+    CNtripClient &ntrip_client = CNtripClient::getInstance();
+    const CNtripClient::State ntrip_state = ntrip_client.state();
+    const std::string ntrip_error = ntrip_client.lastError();
+    if ((ntrip_state != m_last_ntrip_state) || (ntrip_error != m_last_ntrip_error)) {
+        m_last_ntrip_state = ntrip_state;
+        m_last_ntrip_error = ntrip_error;
+        sendStatus(std::string());
+        return;
+    }
+
     // a fix under ~3 s old counts as a recent source; a configured
     // serial source with a port error keeps reporting it at 1 Hz so
     // the state stays visible in 6549
