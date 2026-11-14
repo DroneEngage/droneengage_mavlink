@@ -1,8 +1,8 @@
 # GNSS and RTCM injection: design (spike AN-0165)
 
-Status: proposal for the human to record. Human decision 2026-11-11: the GPS
-injection, RTCM injection and NTRIP client live in `de_mavlink` (option B).
-The same code runs on the phone and on a Pi.
+Status: implemented and verified (AN-0171, 2026-11-14). Human decision
+2026-11-11: the GPS injection, RTCM injection and NTRIP client live in
+`de_mavlink` (option B). The same code runs on the phone and on a Pi.
 
 ## 1. Message types
 
