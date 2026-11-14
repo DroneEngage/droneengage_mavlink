@@ -71,3 +71,7 @@ src/test/test_advanced_pid_controller_standalone
 src/test/test_integral_increment
 src/test/test_integral_detailed
 __pycache__/
+src/test/test_gnss_input
+src/test/test_gnss_nmea
+src/test/test_ntrip_client
+src/test/test_rtcm_fragmenter
