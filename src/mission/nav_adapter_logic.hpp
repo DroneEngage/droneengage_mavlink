@@ -478,6 +478,11 @@ struct NavPreflightInput
     bool     depilot_operator = false;   // DE-Pilot runs an operator operation
     bool     guided_behaviour = false;   // a plan guided behaviour owns the FC
     bool     mission_transfer = false;
+    int      fs_gcs = -1;                // FS_GCS_ENABLE / FS_GCS_ENABL;
+                                         // -1 = the param is not read yet
+    int      fs_thr = -1;                // FS_THR_ENABLE / THR_FAILSAFE
+    int      fs_batt_low = -1;           // BATT_FS_LOW_ACT
+    int      fs_batt_crt = -1;           // BATT_FS_CRT_ACT
 };
 
 /**
@@ -511,7 +516,28 @@ inline std::vector<std::string> navPreflightReasons (const NavPreflightInput& in
     if (in.depilot_operator)          reasons.push_back("depilot active");
     if (in.guided_behaviour)          reasons.push_back("a guided plan behaviour is running");
     if (in.mission_transfer)          reasons.push_back("mission transfer in progress");
+    // D4: the paged-upload window leaves the vehicle with no mission
+    // backstop - ArduPilot's FS_GCS_ENABLE is the only protection, so a
+    // disabled GCS failsafe refuses the launch
+    if (in.fs_gcs == 0)               reasons.push_back("gcs failsafe disabled");
     return reasons;
+}
+
+/**
+ * @brief launch preflight warnings (D4): degraded but not refusing.
+ *  An unverified GCS failsafe, a disabled RC failsafe, or no battery
+ *  failsafe action at all. Reported next to the reasons.
+ */
+inline std::vector<std::string> navPreflightWarns (const NavPreflightInput& in)
+{
+    std::vector<std::string> warn;
+    if (in.fs_gcs < 0)
+        warn.push_back("gcs failsafe not verified");
+    if (in.fs_thr == 0)
+        warn.push_back("rc failsafe disabled");
+    if (in.fs_batt_low == 0 && in.fs_batt_crt == 0)
+        warn.push_back("battery failsafe disabled");
+    return warn;
 }
 
 // =============================================================== TASK-13

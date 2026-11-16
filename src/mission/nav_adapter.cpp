@@ -99,14 +99,67 @@ static Json_de navDefaultSpeedJson ()
 }
 
 
+/**
+ * @brief FC failsafe parameters (D4/MP-0431): the paged-upload window
+ *  leaves the vehicle with no mission backstop; FS_GCS_ENABLE is the
+ *  only protection. The object rides the hello and the preflight result
+ *  as "fs" {gcs, thr, bl, bc}; a field is null when the FC lacks the
+ *  param, the object itself is null while the param list is not in.
+ */
+static Json_de navFsParamsJson ()
+{
+    mavlinksdk::CMavlinkParameterManager& pm =
+        mavlinksdk::CMavlinkParameterManager::getInstance();
+    if (!pm.isParametersListAvailable()) return Json_de(nullptr);
+    auto get = [&pm](const char* primary,
+                     const char* alt) -> Json_de
+    {
+        if (pm.isParameterExistsByName(primary))
+            return Json_de((int) pm.getParameterByName(primary).param_value);
+        if (alt != nullptr && pm.isParameterExistsByName(alt))
+            return Json_de((int) pm.getParameterByName(alt).param_value);
+        return Json_de(nullptr);
+    };
+    return Json_de{
+        {"gcs", get("FS_GCS_ENABLE", "FS_GCS_ENABL")},   // copter / plane
+        {"thr", get("FS_THR_ENABLE", "THR_FAILSAFE")},   // copter / plane
+        {"bl",  get("BATT_FS_LOW_ACT", nullptr)},
+        {"bc",  get("BATT_FS_CRT_ACT", nullptr)}};
+}
+
+
+/// an "fs" field as int, -1 when absent/null (the doPreflight input +
+/// the hello warn read it the same way)
+static int navFsNum (const Json_de& fs, const char* key)
+{
+    return (fs.contains(key) && fs[key].is_number())
+           ? (int) fs[key].get<double>() : -1;
+}
+
+
 void CNavAdapter::sendHello ()
 {
     // MP-0212: "v2" tells de_comm whether this process still owns the
     // active package - a restarted module answers false and gets an
     // {a:"check"} that re-arms seq/reached/health reporting
-    sendStatusField({{"e", "hello"}, {"ver", 1},
+    Json_de hello = {{"e", "hello"}, {"ver", 1},
                      {"spd", navDefaultSpeedJson()},
-                     {"v2", m_v2_active}});
+                     {"fs", navFsParamsJson()},
+                     {"v2", m_v2_active}};
+    // D4: the preflight warnings ride the report so a degraded but
+    // launchable setup (no battery action, unverified gcs) is visible
+    // before any preflight runs
+    if (hello["fs"].is_object())
+    {
+        NavPreflightInput in;
+        in.fs_gcs      = navFsNum(hello["fs"], "gcs");
+        in.fs_thr      = navFsNum(hello["fs"], "thr");
+        in.fs_batt_low = navFsNum(hello["fs"], "bl");
+        in.fs_batt_crt = navFsNum(hello["fs"], "bc");
+        const std::vector<std::string> warn = navPreflightWarns(in);
+        if (!warn.empty()) hello["warn"] = warn;
+    }
+    sendStatusField(hello);
 }
 
 
@@ -1036,7 +1089,18 @@ void CNavAdapter::doPreflight (const Json_de& cmd)
         mavlinksdk::CMavlinkWayPointManager::getInstance().getState()
             != WAYPOINT_STATE_IDLE;
 
+    // D4: read the failsafe params for the verdict and the report
+    const Json_de fs = navFsParamsJson();
+    if (fs.is_object())
+    {
+        in.fs_gcs      = navFsNum(fs, "gcs");
+        in.fs_thr      = navFsNum(fs, "thr");
+        in.fs_batt_low = navFsNum(fs, "bl");
+        in.fs_batt_crt = navFsNum(fs, "bc");
+    }
+
     const std::vector<std::string> reasons = navPreflightReasons(in);
+    const std::vector<std::string> warn = navPreflightWarns(in);
     std::string joined;
     for (const std::string& r : reasons)
     {
@@ -1048,7 +1112,9 @@ void CNavAdapter::doPreflight (const Json_de& cmd)
         std::lock_guard<std::mutex> lock(m_mutex);
         m_busy = false;
     }
-    sendResult(id, reasons.empty(), joined, {{"reasons", reasons}});
+    sendResult(id, reasons.empty(), joined, {{"reasons", reasons},
+                                             {"fs", fs},
+                                             {"warn", warn}});
     startQueued();
 }
 
@@ -1712,6 +1778,15 @@ void CNavAdapter::onTick ()
                          dp, dop))
     {
         sendModeStatus();
+    }
+
+    // D4: the registration-ack hello fires before the FC param list is
+    // in, so spd/fs report null - resend it once when the list lands
+    if (!m_hello_refreshed && mavlinksdk::CMavlinkParameterManager::
+            getInstance().isParametersListAvailable())
+    {
+        m_hello_refreshed = true;
+        sendHello();
     }
 
     // P4A-07: on the v2 rising edge ask the FC for a 1 Hz SYSTEM_TIME

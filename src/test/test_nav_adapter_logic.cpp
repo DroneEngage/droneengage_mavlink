@@ -567,6 +567,47 @@ bool test_preflight_reasons ()
 }
 
 
+bool test_preflight_failsafe ()
+{
+    std::cout << "Testing: failsafe params (D4 refuse / warn)..." << std::endl;
+
+    // FS_GCS_ENABLE=0 refuses the launch - no mission backstop
+    NavPreflightInput in = goodPreflight();
+    in.fs_gcs = 0;
+    ASSERT_TRUE(hasReason(navPreflightReasons(in), "gcs failsafe disabled"));
+
+    // enabled -> no reason, no warn
+    in = goodPreflight(); in.fs_gcs = 1;
+    in.fs_thr = 1; in.fs_batt_low = 2; in.fs_batt_crt = 5;
+    ASSERT_TRUE(navPreflightReasons(in).empty());
+    ASSERT_TRUE(navPreflightWarns(in).empty());
+
+    // the param never arrived -> warn, do not refuse
+    in = goodPreflight(); in.fs_gcs = -1;
+    ASSERT_TRUE(navPreflightReasons(in).empty());
+    ASSERT_TRUE(hasReason(navPreflightWarns(in), "gcs failsafe not verified"));
+
+    // rc failsafe off -> warn
+    in = goodPreflight(); in.fs_gcs = 1; in.fs_thr = 0;
+    ASSERT_TRUE(hasReason(navPreflightWarns(in), "rc failsafe disabled"));
+
+    // no battery failsafe action at all -> warn
+    in = goodPreflight(); in.fs_gcs = 1;
+    in.fs_batt_low = 0; in.fs_batt_crt = 0;
+    ASSERT_TRUE(hasReason(navPreflightWarns(in), "battery failsafe disabled"));
+
+    // one battery action still configured -> no warn
+    in = goodPreflight(); in.fs_gcs = 1;
+    in.fs_batt_low = 2; in.fs_batt_crt = 0;
+    ASSERT_TRUE(navPreflightWarns(in).empty());
+    in.fs_batt_low = 0; in.fs_batt_crt = 4;
+    ASSERT_TRUE(navPreflightWarns(in).empty());
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 bool test_total_watch ()
 {
     std::cout << "Testing: MISSION_CURRENT.total watcher..." << std::endl;
@@ -811,6 +852,7 @@ int main()
     RUN_TEST(test_guided_end_reason);
     RUN_TEST(test_load_block_reason);
     RUN_TEST(test_preflight_reasons);
+    RUN_TEST(test_preflight_failsafe);
     RUN_TEST(test_total_watch);
     // TASK-14: the memset-zero MISSION_CURRENT is never learned
     RUN_TEST(test_total_watch_unseen);

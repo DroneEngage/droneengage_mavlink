@@ -256,6 +256,8 @@ class CNavAdapter
 
         bool m_v2_active = false;
         int  m_v2_count  = 0;    // FC items of the active package (seq 1..n)
+        bool m_hello_refreshed = false; // D4: re-sent hello once the param
+                                    // list landed (spd/fs were null)
 
         std::mutex           m_mutex;
         NavPendingAction     m_active;
