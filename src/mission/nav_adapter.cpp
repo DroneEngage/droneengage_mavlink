@@ -508,7 +508,9 @@ void CNavAdapter::doHold (const Json_de& cmd)
     }
 
     if (!enterHold(hold_mode))
-        rejectAction(id, "no hold mode for this vehicle type");
+        rejectAction(id, !m_hold_deny.empty()
+                       ? m_hold_deny
+                       : "no hold mode for this vehicle type");
 }
 
 
@@ -568,7 +570,9 @@ void CNavAdapter::doUploadStart (const Json_de& cmd)
             m_active.sub_deadline_us = now + 3000000ULL;
         }
         if (!enterHold(hold_mode))
-            rejectAction(id, "no hold mode for this vehicle type");
+            rejectAction(id, !m_hold_deny.empty()
+                           ? m_hold_deny
+                           : "no hold mode for this vehicle type");
         return;
     }
 
@@ -934,7 +938,10 @@ void CNavAdapter::endGuided (const char* why)
         }
         else if (g.on_end_hold)
         {
-            enterHold(navHoldMode());   // P4B-11: copter -> owned op-5 hold
+            // MP-0432 (D5): a hold that cannot arm its bounded exit must
+            // not stand - RTL is the bounded exit itself
+            if (!enterHold(navHoldMode()))
+                sendVehicleMode(VEHICLE_MODE_RTL);
         }
         else
         {
@@ -1041,7 +1048,9 @@ void CNavAdapter::doMode (const Json_de& cmd)
         return;
     }
     if (!(is_hold ? enterHold(target) : sendVehicleMode(target)))
-        rejectAction(id, "mode '" + m + "' unsupported on this vehicle");
+        rejectAction(id, !m_hold_deny.empty()
+                       ? m_hold_deny
+                       : "mode '" + m + "' unsupported on this vehicle");
 }
 
 
@@ -1236,6 +1245,33 @@ bool CNavAdapter::enterHold (const int hold_mode)
         // P4B-11: an owned copter hold. Record the request altitude NOW;
         // the pin lands at it once GUIDED is confirmed (confirmHold).
         // A re-request while already holding keeps the earlier req_alt_m.
+        m_hold_deny.clear();
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (!m_hold.active)
+            {
+                // MP-0432 (D5/B3 OD-2): an owned hold only starts while a
+                // bounded exit is armed - the FC's telemetry failsafe
+                // (FS_GCS_ENABLE) covers a silent de_mavlink or a dead
+                // FC link, the comm-loss failsafe covers a dead
+                // de_comm. No bound, no hold.
+                const NavHoldBoundInput bound_in {
+                    navFsNum(navFsParamsJson(), "gcs"),
+                    CFCBMain::getInstance().getFailsafeOnCommLost(),
+                };
+                const std::vector<std::string> bound_reasons =
+                    navHoldBoundReasons(bound_in);
+                if (!bound_reasons.empty())
+                {
+                    m_hold_deny = bound_reasons[0];
+                    sendStatusField({{"e", "hold"},
+                                     {"state", "refused"},
+                                     {"note", m_hold_deny}});
+                    return false;
+                }
+                m_hold_warns = navHoldBoundWarns(bound_in);
+            }
+        }
         bool hold_active;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -1323,7 +1359,12 @@ void CNavAdapter::confirmHold ()
     }
 
     pinHoldTarget(alt);
-    sendStatusField({{"e", "hold"}, {"state", "active"}, {"alt", alt}});
+    Json_de status = {{"e", "hold"}, {"state", "active"}, {"alt", alt}};
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_hold_warns.empty()) status["warn"] = m_hold_warns;
+    }
+    sendStatusField(status);
 }
 
 

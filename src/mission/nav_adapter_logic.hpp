@@ -753,6 +753,62 @@ inline bool navMissionTransferBusy (const NavActionKind kind,
     }
 }
 
+// =============================================================== MP-0432
+// D5 / B3 OD-2: the owned copter hold must always carry a bounded exit.
+// Once de_mavlink is silent no later command can reach the FC, so the
+// bound must already be armed when the hold starts:
+//  - FS_GCS_ENABLE drives the FC's own telemetry-loss exit - a dead
+//    de_mavlink or a dead FC link ends the hold inside the FC
+//    (B3 cases 2-3, handled by ArduPilot param settings alone);
+//  - the de_mavlink comm-loss failsafe (failsafe_on_comm_lost config)
+//    covers the remaining hop - a dead de_comm with de_mavlink alive
+//    (B3 case 1, de_mavlink drives the mode itself).
+
+struct NavHoldBoundInput
+{
+    int  fs_gcs = -1;             // FS_GCS_ENABLE / FS_GCS_ENABL;
+                                  // -1 = the param is not read yet
+    bool comm_failsafe = false;   // failsafe_on_comm_lost armed
+};
+
+/// ArduPilot FS_GCS_ENABLE values whose action reaches RTL without
+/// companion input: 1 RTL, 2/3 SmartRTL->RTL, 6 DO_LAND_START->RTL.
+/// 4/5/7 still end the flight (land/brake) - bounded, but not "RTL".
+inline bool navFsGcsRtl (const int fs_gcs)
+{
+    return (fs_gcs == 1) || (fs_gcs == 2) || (fs_gcs == 3) ||
+           (fs_gcs == 6);
+}
+
+/**
+ * @brief may an owned hold start? "" = a bounded exit is armed,
+ *  otherwise the refusal text. A disabled FC failsafe refuses: nothing
+ *  on the FC would end the hold once the companion goes silent.
+ */
+inline std::vector<std::string> navHoldBoundReasons (
+    const NavHoldBoundInput& in)
+{
+    std::vector<std::string> reasons;
+    if (in.fs_gcs == 0)
+        reasons.push_back("gcs failsafe disabled - no bounded exit");
+    return reasons;
+}
+
+/// bounded but degraded: reported next to the active status
+inline std::vector<std::string> navHoldBoundWarns (
+    const NavHoldBoundInput& in)
+{
+    std::vector<std::string> warn;
+    if (in.fs_gcs < 0)
+        warn.push_back("gcs failsafe not verified");
+    else if ((in.fs_gcs > 0) && !navFsGcsRtl(in.fs_gcs))
+        warn.push_back("gcs failsafe exit is not rtl");
+    if (!in.comm_failsafe)
+        warn.push_back("comm-loss failsafe off - a dead de_comm "
+                       "leaves the hold unbounded");
+    return warn;
+}
+
 }
 }
 }

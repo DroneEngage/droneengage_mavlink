@@ -266,6 +266,10 @@ class CNavAdapter
 
         NavGuidedState       m_guided;         // P2-09 persistent behaviour
         NavHoldState         m_hold;           // P4B-11 owned copter hold
+        std::string          m_hold_deny;      // MP-0432: last enterHold
+                                               // bound refusal (reject text)
+        std::vector<std::string> m_hold_warns; // MP-0432: degraded-bound
+                                               // warns for the active status
 
         // last mode tuple sent on the status stream (diff detection);
         // TASK-13: gated - nothing is sent before the first FC heartbeat

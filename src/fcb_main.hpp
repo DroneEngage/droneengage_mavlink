@@ -122,6 +122,13 @@ namespace fcb
              */
             void resetCommLostFailsafe ();
 
+            /// MP-0432: is the comm-loss flight failsafe armed in the
+            /// config - the owned hold's bound check reads it
+            bool getFailsafeOnCommLost () const
+            {
+                return m_failsafe_on_comm_lost;
+            }
+
             const ANDRUAV_VEHICLE_INFO& getAndruavVehicleInfo ()
             {
                 return m_andruav_vehicle_info;

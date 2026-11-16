@@ -830,6 +830,60 @@ bool test_mission_transfer_busy ()
 }
 
 
+// ---- MP-0432 (D5/B3 OD-2): the owned hold's bounded exit -------------
+
+bool test_hold_bound ()
+{
+    std::cout << "Testing: navHoldBoundReasons/Warns - D5 bounded exit..."
+              << std::endl;
+
+    // fully armed: FC failsafe to RTL + comm-loss failsafe -> allowed,
+    // no warn
+    NavHoldBoundInput in {1, true};
+    ASSERT_TRUE(navHoldBoundReasons(in).empty());
+    ASSERT_TRUE(navHoldBoundWarns(in).empty());
+
+    // every RTL-capable FS_GCS_ENABLE action counts as an RTL exit
+    for (const int v : {1, 2, 3, 6})
+    {
+        in = {v, true};
+        ASSERT_TRUE(navHoldBoundReasons(in).empty());
+        ASSERT_TRUE(navHoldBoundWarns(in).empty());
+    }
+    // land/brake exits are bounded but not rtl -> allowed with a warn
+    for (const int v : {4, 5, 7})
+    {
+        in = {v, true};
+        ASSERT_TRUE(navHoldBoundReasons(in).empty());
+        ASSERT_TRUE(hasReason(navHoldBoundWarns(in),
+                              "gcs failsafe exit is not rtl"));
+    }
+    // a disabled FC failsafe refuses the hold outright - nothing on the
+    // FC would end it once de_mavlink goes silent
+    in = {0, true};
+    ASSERT_TRUE(hasReason(navHoldBoundReasons(in),
+                          "gcs failsafe disabled - no bounded exit"));
+    in = {0, false};
+    ASSERT_TRUE(hasReason(navHoldBoundReasons(in),
+                          "gcs failsafe disabled - no bounded exit"));
+    // params not read yet -> warn, do not refuse (preflight precedent)
+    in = {-1, true};
+    ASSERT_TRUE(navHoldBoundReasons(in).empty());
+    ASSERT_TRUE(hasReason(navHoldBoundWarns(in),
+                          "gcs failsafe not verified"));
+    // the case-1 bound: no comm-loss failsafe -> warn, the hold still
+    // carries its FC-side exit
+    in = {1, false};
+    ASSERT_TRUE(navHoldBoundReasons(in).empty());
+    ASSERT_TRUE(hasReason(navHoldBoundWarns(in),
+                          "comm-loss failsafe off - a dead de_comm "
+                          "leaves the hold unbounded"));
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 int main()
 {
     int passed = 0;
@@ -866,6 +920,8 @@ int main()
     RUN_TEST(test_upload_start_takeover);
     // BUG-P4B11: hold pins are deferred while a mission transfer is open
     RUN_TEST(test_mission_transfer_busy);
+    // MP-0432 (D5): an owned hold only starts with a bounded exit armed
+    RUN_TEST(test_hold_bound);
 
     std::cout << "\n" << passed << "/" << total << " tests passed" << std::endl;
     return (passed == total) ? 0 : 1;
