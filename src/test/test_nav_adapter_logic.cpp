@@ -931,6 +931,32 @@ bool test_hold_entry_reply ()
     return true;
 }
 
+// DE-0193: the hello's "fs" snapshot decides whether a fresh hello is
+// due - the param list landing, or an operator editing FS_GCS_ENABLE
+bool test_hello_fs_due ()
+{
+    std::cout << "Testing: navHelloFsDue - DE-0193 hello refresh..."
+              << std::endl;
+
+    // params still not in: fs_now is null, never due
+    ASSERT_FALSE(navHelloFsDue(Json_de(nullptr), Json_de(nullptr)));
+
+    // the param list lands: null -> object, a hello is due
+    ASSERT_TRUE(navHelloFsDue(Json_de(nullptr),
+                              Json_de({{"gcs", 1}, {"thr", 1}})));
+
+    // the same snapshot went out: no resend
+    ASSERT_FALSE(navHelloFsDue(Json_de({{"gcs", 1}, {"thr", 1}}),
+                               Json_de({{"gcs", 1}, {"thr", 1}})));
+
+    // FS_GCS_ENABLE flips after connect: a new hello is due
+    ASSERT_TRUE(navHelloFsDue(Json_de({{"gcs", 1}, {"thr", 1}}),
+                              Json_de({{"gcs", 0}, {"thr", 1}})));
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
 
 int main()
 {
@@ -972,6 +998,8 @@ int main()
     RUN_TEST(test_hold_bound);
     // DE-0190: a refused owned hold rejects, it does not reply ok
     RUN_TEST(test_hold_entry_reply);
+    // DE-0193: a failsafe param change sends a fresh hello
+    RUN_TEST(test_hello_fs_due);
 
     std::cout << "\n" << passed << "/" << total << " tests passed" << std::endl;
     return (passed == total) ? 0 : 1;

@@ -159,6 +159,7 @@ void CNavAdapter::sendHello ()
         const std::vector<std::string> warn = navPreflightWarns(in);
         if (!warn.empty()) hello["warn"] = warn;
     }
+    m_hello_fs_sent = hello["fs"];   // DE-0193: the tick diffs this snapshot
     sendStatusField(hello);
 }
 
@@ -1843,12 +1844,13 @@ void CNavAdapter::onTick ()
         sendModeStatus();
     }
 
-    // D4: the registration-ack hello fires before the FC param list is
-    // in, so spd/fs report null - resend it once when the list lands
-    if (!m_hello_refreshed && mavlinksdk::CMavlinkParameterManager::
-            getInstance().isParametersListAvailable())
+    // D4/DE-0193: the hello's fs report rides the FC failsafe params -
+    // resend it when the param list lands and whenever a failsafe param
+    // changes (FS_GCS_ENABLE...) so READY never shows a stale fs.gcs
+    if (mavlinksdk::CMavlinkParameterManager::
+            getInstance().isParametersListAvailable()
+        && navHelloFsDue(m_hello_fs_sent, navFsParamsJson()))
     {
-        m_hello_refreshed = true;
         sendHello();
     }
 

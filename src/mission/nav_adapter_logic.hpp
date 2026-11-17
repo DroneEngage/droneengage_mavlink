@@ -826,6 +826,20 @@ inline std::string navHoldEntryReply (const bool hold_entered,
     return fallback;
 }
 
+/**
+ * @brief DE-0193: is a fresh "hello" due for the fs report? The hello's
+ *  "fs" object rides the FC failsafe params; once the param list is in,
+ *  resend whenever the object differs from the last sent snapshot so a
+ *  failsafe param edit (FS_GCS_ENABLE...) refreshes the READY surface.
+ *  hello_fs_sent: the "fs" the last sendHello carried (null until one
+ *  went out). fs_now: the current report - null while the param list is
+ *  not in, and never due then.
+ */
+inline bool navHelloFsDue (const Json_de& hello_fs_sent, const Json_de& fs_now)
+{
+    return fs_now.is_object() && fs_now != hello_fs_sent;
+}
+
 }
 }
 }
