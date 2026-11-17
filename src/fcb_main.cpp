@@ -1023,6 +1023,19 @@ void CFCBMain::OnConnected(const bool &connected) {
     Json_de mavlink_event_message = Json_de::object();
     if (connected) {
       m_fcb_facade.sendSyncFireEvent(std::string(), DRONE_CONNECTED, mavlink_event_message, false);
+      // DE-0187: armed/flying only fire on a state change, so a listener
+      // that failed closed on DRONE_DISCONNECTED (or restarted while the
+      // link stayed up) never re-learns the state - replay both now
+      mavlink_event_message["r"] = m_andruav_vehicle_info.is_ready_to_arm;
+      m_fcb_facade.sendSyncFireEvent(
+          std::string(),
+          m_andruav_vehicle_info.is_armed ? DRONE_ARMED : DRONE_DISARMED,
+          mavlink_event_message, false);
+      mavlink_event_message.erase("r");
+      m_fcb_facade.sendSyncFireEvent(
+          std::string(),
+          m_andruav_vehicle_info.is_flying ? DRONE_FLYING : DRONE_LANDED,
+          mavlink_event_message, false);
     } else {
       m_fcb_facade.sendSyncFireEvent(std::string(), DRONE_DISCONNECTED, mavlink_event_message, false);
     }
