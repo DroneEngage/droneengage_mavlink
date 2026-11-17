@@ -7,8 +7,8 @@
  *  (TASK-P2-04). Executes NAV_ADAPTER_ACTION (6540) intermodule commands
  *  from de_comm and reports NAV_ADAPTER_STATUS (6541).
  *
- *  One action is in flight at a time; further actions are queued (depth 1,
- *  then "busy"). Every action has a deadline; on timeout the waypoint
+ *  One action is in flight at a time; further actions are queued (depth 4,
+ *  NAV_QUEUE_MAX, then "busy"). Every action has a deadline; on timeout the waypoint
  *  manager is cancelled back to IDLE and a result ok:false is sent.
  *
  *  While m_v2_active the v1 servo-event gate logic in CMissionManager is
