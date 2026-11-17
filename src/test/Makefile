@@ -50,6 +50,7 @@ GNSS_INPUT_TARGET = test_gnss_input
 GNSS_NMEA_TARGET = test_gnss_nmea
 NTRIP_CLIENT_TARGET = test_ntrip_client
 SWARM_CAPS_TARGET = test_swarm_caps
+FCB_STATE_LOGIC_TARGET = test_fcb_state_logic
 
 .PHONY: all clean test run integral detailed wait-gate saved-mission-guard nav-adapter-logic precland-gate rtcm-fragmenter
 
@@ -87,6 +88,12 @@ command-ack: $(COMMAND_ACK_TARGET)
 
 $(COMMAND_ACK_TARGET): test_command_ack.cpp ../../mavlink_sdk/src/mavlink_command_ack_route.h ../payload/ack_waiter.hpp
 	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 -o $@ test_command_ack.cpp -lpthread
+
+# DE-0200: pure vehicle-state replay helpers (fcb_state_logic.hpp), header-only
+fcb-state-logic: $(FCB_STATE_LOGIC_TARGET)
+
+$(FCB_STATE_LOGIC_TARGET): test_fcb_state_logic.cpp ../fcb_state_logic.hpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ test_fcb_state_logic.cpp
 
 # RTCM3 stream parser + GPS_RTCM_DATA fragmenter (MV-0025), header-only
 rtcm-fragmenter: $(RTCM_FRAGMENTER_TARGET)
@@ -208,6 +215,9 @@ run-saved-mission-guard: $(SAVED_MISSION_GUARD_TARGET)
 
 run-nav-adapter-logic: $(NAV_ADAPTER_LOGIC_TARGET)
 	./$(NAV_ADAPTER_LOGIC_TARGET)
+
+run-fcb-state-logic: $(FCB_STATE_LOGIC_TARGET)
+	./$(FCB_STATE_LOGIC_TARGET)
 
 run-geo-projection: $(GEO_PROJECTION_TARGET)
 	./$(GEO_PROJECTION_TARGET)

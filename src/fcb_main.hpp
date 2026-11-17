@@ -291,6 +291,10 @@ namespace fcb
             void calculateChannels(const int16_t scaled_channels[MAX_RC_CHANNELS], const bool ignode_dead_band, uint16_t *output);
             void update_rcmap_info();
             void checkBlockedStatus();
+            /// sends the current armed/flying state as DRONE_* events -
+            /// shared by the DRONE_CONNECTED replay (DE-0187) and the
+            /// slow periodic replay (DE-0200)
+            void sendVehicleStateReplay();
             /**
              * @brief emulate a camera for ardupilot.
              * 

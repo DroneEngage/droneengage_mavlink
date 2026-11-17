@@ -18,6 +18,7 @@
 #include "./de_common/de_databus/sync_fire_events.hpp"
 
 #include "fcb_modes.hpp"
+#include "fcb_state_logic.hpp"
 
 #include "fcb_main.hpp"
 
@@ -881,6 +882,15 @@ void CFCBMain::loopScheduler() {
 
     if (m_counter % 500 == 0) { // 5 sec
 
+      // DE-0200: de_comm consumes module registrations, so no rejoin
+      // broadcast exists - replay the armed/flying state on this slow
+      // cadence and a module that restarts with the FC link up relearns
+      // it within one period (release gate reopens).
+      if (de::fcb::vehicleStateReplayDue(m_counter) &&
+          m_andruav_vehicle_info.use_fcb) {
+        sendVehicleStateReplay();
+      }
+
       // no need to send it faster as it is sent by an event  if there is an
       // important change in the values.
       m_fcb_facade.sendEKFInfo(std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS));
@@ -1026,22 +1036,33 @@ void CFCBMain::OnConnected(const bool &connected) {
       // DE-0187: armed/flying only fire on a state change, so a listener
       // that failed closed on DRONE_DISCONNECTED (or restarted while the
       // link stayed up) never re-learns the state - replay both now
-      mavlink_event_message["r"] = m_andruav_vehicle_info.is_ready_to_arm;
-      m_fcb_facade.sendSyncFireEvent(
-          std::string(),
-          m_andruav_vehicle_info.is_armed ? DRONE_ARMED : DRONE_DISARMED,
-          mavlink_event_message, false);
-      mavlink_event_message.erase("r");
-      m_fcb_facade.sendSyncFireEvent(
-          std::string(),
-          m_andruav_vehicle_info.is_flying ? DRONE_FLYING : DRONE_LANDED,
-          mavlink_event_message, false);
+      sendVehicleStateReplay();
     } else {
       m_fcb_facade.sendSyncFireEvent(std::string(), DRONE_DISCONNECTED, mavlink_event_message, false);
     }
   }
 
   return;
+}
+
+/**
+ * @brief replays the current armed/flying state as DRONE_* events.
+ * Covers DE-0187 (FC link reconnect) and DE-0200 (slow periodic replay
+ * so a module that rejoins the bus relearns the state - de_comm
+ * consumes module registrations, no rejoin broadcast exists).
+ *
+ */
+void CFCBMain::sendVehicleStateReplay() {
+  const auto event_names = de::fcb::vehicleStateEventNames(
+      m_andruav_vehicle_info.is_armed, m_andruav_vehicle_info.is_flying);
+
+  Json_de mavlink_event_message = Json_de::object();
+  mavlink_event_message["r"] = m_andruav_vehicle_info.is_ready_to_arm;
+  m_fcb_facade.sendSyncFireEvent(std::string(), event_names.first,
+                                 mavlink_event_message, false);
+  mavlink_event_message.erase("r");
+  m_fcb_facade.sendSyncFireEvent(std::string(), event_names.second,
+                                 mavlink_event_message, false);
 }
 
 /**
