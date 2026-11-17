@@ -809,6 +809,23 @@ inline std::vector<std::string> navHoldBoundWarns (
     return warn;
 }
 
+/**
+ * @brief DE-0190: the reply after a hold entry attempt. "" = the caller
+ *  finishes ok; otherwise the rejection text - the bound-gate refusal
+ *  (hold_deny) when this was a hold request, else the caller's
+ *  fallback. DE-0191: hold_deny applies only while is_hold, so a stale
+ *  refusal can never replace a mode error.
+ */
+inline std::string navHoldEntryReply (const bool hold_entered,
+                                      const bool is_hold,
+                                      const std::string& hold_deny,
+                                      const std::string& fallback)
+{
+    if (hold_entered) return "";
+    if (is_hold && !hold_deny.empty()) return hold_deny;
+    return fallback;
+}
+
 }
 }
 }

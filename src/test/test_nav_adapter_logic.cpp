@@ -884,6 +884,38 @@ bool test_hold_bound ()
 }
 
 
+// ---- DE-0190: a refused owned hold is a rejection, not an ok ---------
+
+bool test_hold_entry_reply ()
+{
+    std::cout << "Testing: navHoldEntryReply - DE-0190 refused hold..."
+              << std::endl;
+
+    // copter already in GUIDED, bound gate refuses (FS_GCS_ENABLE=0):
+    // the reply carries the refusal text, not an ok
+    ASSERT_EQ(navHoldEntryReply(false, true,
+                                "gcs failsafe disabled - no bounded exit",
+                                "no hold mode for this vehicle type"),
+              "gcs failsafe disabled - no bounded exit");
+    // doMode hold path, same refusal: the denial text wins over the
+    // mode-shaped fallback
+    ASSERT_EQ(navHoldEntryReply(false, true,
+                                "gcs failsafe disabled - no bounded exit",
+                                "mode 'loiter' unsupported on this vehicle"),
+              "gcs failsafe disabled - no bounded exit");
+    // refused without a recorded reason: the caller's fallback text
+    ASSERT_EQ(navHoldEntryReply(false, true, "",
+                                "no hold mode for this vehicle type"),
+              "no hold mode for this vehicle type");
+    // hold entered: empty reply - the caller finishes ok
+    ASSERT_TRUE(navHoldEntryReply(true, true, "", "x").empty());
+    ASSERT_TRUE(navHoldEntryReply(true, true, "stale", "x").empty());
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 int main()
 {
     int passed = 0;
@@ -922,6 +954,8 @@ int main()
     RUN_TEST(test_mission_transfer_busy);
     // MP-0432 (D5): an owned hold only starts with a bounded exit armed
     RUN_TEST(test_hold_bound);
+    // DE-0190: a refused owned hold rejects, it does not reply ok
+    RUN_TEST(test_hold_entry_reply);
 
     std::cout << "\n" << passed << "/" << total << " tests passed" << std::endl;
     return (passed == total) ? 0 : 1;

@@ -502,7 +502,16 @@ void CNavAdapter::doHold (const Json_de& cmd)
 
     if (vi.flying_mode == hold_mode)
     {
-        enterHold(hold_mode);           // GUIDED: pin the target here
+        // DE-0190: the bound gate can still refuse the owned hold -
+        // a failed enterHold rejects, it does not reply ok
+        const std::string reply =
+            navHoldEntryReply(enterHold(hold_mode), true, m_hold_deny,
+                              "no hold mode for this vehicle type");
+        if (!reply.empty())
+        {
+            rejectAction(id, reply);
+            return;
+        }
         finishAction(true, "");
         return;
     }
@@ -1043,7 +1052,19 @@ void CNavAdapter::doMode (const Json_de& cmd)
     if (!is_hold) endHold("cmd");      // P4B-11: rtl/land leaves the hold
     if (vi.flying_mode == target)
     {
-        if (is_hold) enterHold(target);     // GUIDED: pin the target here
+        if (is_hold)
+        {
+            // DE-0190: same refusal check as doHold - a refused owned
+            // hold rejects instead of reporting ok
+            const std::string reply =
+                navHoldEntryReply(enterHold(target), true, m_hold_deny,
+                                  "mode '" + m + "' unsupported on this vehicle");
+            if (!reply.empty())
+            {
+                rejectAction(id, reply);
+                return;
+            }
+        }
         finishAction(true, "");
         return;
     }
