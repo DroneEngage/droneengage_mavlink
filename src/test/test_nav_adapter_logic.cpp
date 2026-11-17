@@ -911,6 +911,22 @@ bool test_hold_entry_reply ()
     ASSERT_TRUE(navHoldEntryReply(true, true, "", "x").empty());
     ASSERT_TRUE(navHoldEntryReply(true, true, "stale", "x").empty());
 
+    // DE-0191: a hold was refused earlier, now a non-hold mode (rtl/land)
+    // fails - the reply is the mode text, not the stale hold refusal
+    ASSERT_EQ(navHoldEntryReply(false, false,
+                                "gcs failsafe disabled - no bounded exit",
+                                "mode 'rtl' unsupported on this vehicle"),
+              "mode 'rtl' unsupported on this vehicle");
+    ASSERT_EQ(navHoldEntryReply(false, false,
+                                "gcs failsafe disabled - no bounded exit",
+                                "mode 'land' unsupported on this vehicle"),
+              "mode 'land' unsupported on this vehicle");
+    // a hold failure still reports its own recorded refusal
+    ASSERT_EQ(navHoldEntryReply(false, true,
+                                "gcs failsafe disabled - no bounded exit",
+                                "mode 'loiter' unsupported on this vehicle"),
+              "gcs failsafe disabled - no bounded exit");
+
     std::cout << "passed" << std::endl;
     return true;
 }

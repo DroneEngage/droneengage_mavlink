@@ -1069,9 +1069,10 @@ void CNavAdapter::doMode (const Json_de& cmd)
         return;
     }
     if (!(is_hold ? enterHold(target) : sendVehicleMode(target)))
-        rejectAction(id, !m_hold_deny.empty()
-                       ? m_hold_deny
-                       : "mode '" + m + "' unsupported on this vehicle");
+        // DE-0191: the recorded hold refusal belongs to a hold request -
+        // a failed rtl/land reports its own text, not a stale denial
+        rejectAction(id, navHoldEntryReply(false, is_hold, m_hold_deny,
+                                           "mode '" + m + "' unsupported on this vehicle"));
 }
 
 
