@@ -1,6 +1,7 @@
 #include <iostream>
 #include <chrono>
 #include "./helpers/colors.h"
+#include "../../src/de_common/helpers/de_clock.hpp"
 #include "mavlink_helper.h"
 #include "mavlink_command.h"
 #include "mavlink_ftp_manager.h"
@@ -21,8 +22,9 @@ void CMavlinkWayPointManager::setCallbackWaypoint (mavlinksdk::CCallBack_WayPoin
 
 void CMavlinkWayPointManager::touch ()
 {
-    m_last_activity_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
+    // GL-0201: the mission upload timer rides the sim clock - a scaled or
+    // paused sim keeps the deadline on the fleet clock.
+    m_last_activity_ms = static_cast<int64_t>(de::clock::simNowUsec() / 1000);
 }
 
 

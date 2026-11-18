@@ -352,7 +352,7 @@ bool mavlinksdk::comm::SerialPort::_try_reopen()
 	{
 		const int shift = (_reopen_failures > 4) ? 4 : _reopen_failures;
 		const int delay_ms = std::min(500 << shift, 5000);
-		std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+		std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms)); // wall-clock: serial reopen back-off
 	}
 	
 	closePort();

@@ -36,7 +36,7 @@ void TCPClientPort::initialize_defaults() {
     sock_fd = -1;
     is_open = false;
     m_callback_communicator = nullptr;
-    last_attempt_time = std::chrono::steady_clock::now() - std::chrono::seconds(6); // Initialize to allow immediate retry
+    last_attempt_time = std::chrono::steady_clock::now() - std::chrono::seconds(6); // wall-clock: socket retry bookkeeping; initialize to allow immediate retry
     m_connecting = false;
     int result = pthread_mutex_init(&lockr, NULL);
     if (result != 0) {
@@ -63,12 +63,12 @@ void TCPClientPort::start() {
         bool connected = false;
 
         while (retry_count < max_retries && !connected) {
-            last_attempt_time = std::chrono::steady_clock::now(); // Update attempt time
+            last_attempt_time = std::chrono::steady_clock::now(); // wall-clock: socket retry bookkeeping; update attempt time
             sock_fd = socket(AF_INET, SOCK_STREAM, 0);
             if (sock_fd < 0) {
                 std::cerr << _ERROR_CONSOLE_BOLD_TEXT_ << "Error creating socket: " << strerror(errno) << _NORMAL_CONSOLE_TEXT_ << std::endl;
                 retry_count++;
-                std::this_thread::sleep_for(std::chrono::seconds(5));
+                std::this_thread::sleep_for(std::chrono::seconds(5)); // wall-clock: socket retry sleep
                 continue;
             }
 
@@ -82,7 +82,7 @@ void TCPClientPort::start() {
                 close(sock_fd);
                 sock_fd = -1;
                 retry_count++;
-                std::this_thread::sleep_for(std::chrono::seconds(5));
+                std::this_thread::sleep_for(std::chrono::seconds(5)); // wall-clock: socket retry sleep
                 continue;
             }
 
@@ -98,7 +98,7 @@ void TCPClientPort::start() {
                 sock_fd = -1;
                 retry_count++;
                 if (retry_count < max_retries) {
-                    std::this_thread::sleep_for(std::chrono::seconds(5));
+                    std::this_thread::sleep_for(std::chrono::seconds(5)); // wall-clock: socket retry sleep
                 }
                 continue;
             }
@@ -197,7 +197,7 @@ int TCPClientPort::_read_port(uint8_t& cp) {
     } else if (result < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
         // Timeout, no data
         //std::this_thread::sleep_for(500);
-		std::this_thread::sleep_for(std::chrono::milliseconds(200));
+		std::this_thread::sleep_for(std::chrono::milliseconds(200)); // wall-clock: socket read wait
         result = 0;
     }
 
@@ -208,7 +208,7 @@ int TCPClientPort::_read_port(uint8_t& cp) {
 int TCPClientPort::write_message(const mavlink_message_t& message) {
     // Check if port is not open and last attempt was more than 5 seconds ago
     if (!is_open) {
-        auto now = std::chrono::steady_clock::now();
+        auto now = std::chrono::steady_clock::now(); // wall-clock: socket retry elapsed check
         auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - last_attempt_time).count();
         if (elapsed >= 5) {
             std::cout << _INFO_CONSOLE_TEXT << "TCP port not open, attempting to reconnect..." << _NORMAL_CONSOLE_TEXT_ << std::endl;

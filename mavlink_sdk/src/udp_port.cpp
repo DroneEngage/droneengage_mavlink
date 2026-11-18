@@ -327,7 +327,7 @@ int UDPPort::_read_port(uint8_t &cp)
 		{
 			pthread_mutex_unlock(&lockr);
 			//std::this_thread::sleep_for(500);
-			std::this_thread::sleep_for(std::chrono::milliseconds(200));
+			std::this_thread::sleep_for(std::chrono::milliseconds(200)); // wall-clock: socket retry sleep
 
 			return result;
 		}
