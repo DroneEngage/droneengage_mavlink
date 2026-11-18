@@ -208,7 +208,7 @@ void de::comm::CUDPProxy::start()
     if (!m_token.empty())
     {
         sendKeepAlive();
-        m_last_keepalive = std::chrono::steady_clock::now();
+        m_last_keepalive = std::chrono::steady_clock::now(); // wall-clock: UDP keepalive
     }
     startReceiver ();
     m_starrted = true;
@@ -299,10 +299,10 @@ void de::comm::CUDPProxy::InternalReceiverEntry()
             {
                 m_callback_udp_proxy->OnMessageReceived(this, (const char *) buffer,n);
             } 
-            m_last_keepalive = std::chrono::steady_clock::now();
+            m_last_keepalive = std::chrono::steady_clock::now(); // wall-clock: UDP keepalive
         } else {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                auto now = std::chrono::steady_clock::now();
+                auto now = std::chrono::steady_clock::now(); // wall-clock: UDP keepalive
                 const long hello_ms = m_token.empty() ? UDP_KEEPALIVE_MS : UDP_HELLO_MS;
                 if (std::chrono::duration_cast<std::chrono::milliseconds>(now - m_last_keepalive).count() >= hello_ms) {
                     sendKeepAlive();
@@ -336,12 +336,12 @@ std::int64_t de::comm::CUDPProxy::sendMSG (const char * msg, const int length)
 
     try
     {
-        const auto t0 = std::chrono::steady_clock::now();
+        const auto t0 = std::chrono::steady_clock::now(); // wall-clock: relay latency measure
         const ssize_t sent = sendto(m_SocketFD, msg, length,
             MSG_CONFIRM, (const struct sockaddr *) m_udpProxyServer,
                 sizeof(struct sockaddr_in));
         const int err = errno;
-        const auto t1 = std::chrono::steady_clock::now();
+        const auto t1 = std::chrono::steady_clock::now(); // wall-clock: relay latency measure
         if (sent != (ssize_t)length)
         {
             return (std::int64_t)(-(err != 0 ? err : EIO));

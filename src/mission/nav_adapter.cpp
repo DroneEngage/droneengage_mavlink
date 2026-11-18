@@ -16,6 +16,7 @@
 #include <vehicle.h>
 
 #include "../de_common/helpers/colors.hpp"
+#include "../de_common/helpers/de_clock.hpp"
 #include "../de_common/helpers/helpers.hpp"
 #include "../de_common/de_databus/messages.hpp"
 #include "../de_common/de_databus/de_module.hpp"
@@ -1898,8 +1899,8 @@ void CNavAdapter::onTick ()
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             adapter_owns = (m_active.kind != NavActionKind::NONE);
-            const int64_t now_ms = (int64_t) std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
+            // sim clock: same base as CMavlinkWayPointManager::getLastActivityMs
+            const int64_t now_ms = (int64_t) (de::clock::simNowUsec() / 1000);
             if (!adapter_owns && wm.getState() != WAYPOINT_STATE_IDLE &&
                 now_ms - wm.getLastActivityMs() > 5000)
             {

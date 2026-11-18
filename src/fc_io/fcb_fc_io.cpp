@@ -8,6 +8,8 @@
 #include <chrono>
 #include <thread>
 
+#include "../de_common/helpers/de_clock.hpp"
+
 #include <all/mavlink.h>
 #include <mavlink_sdk.h>
 #include <mavlink_command.h>
@@ -155,7 +157,7 @@ void CFCIOProvider::fireFacts (const FCIO_SURFACE& surface,
 void CFCIOProvider::pulseWorker (const int surface_idx, const uint64_t gen_at_assert,
                                  const uint pulse_ms)
 {
-    std::this_thread::sleep_for(std::chrono::milliseconds(pulse_ms));
+    de::clock::sleepSimUsec(static_cast<uint64_t>(pulse_ms) * 1000); // pulse duration rides the sim clock
 
     FCIO_SURFACE surface;
     FCIO_CHANGE change;
@@ -405,8 +407,8 @@ void CFCIOProvider::onMavlinkMessage (const mavlink_message_t& message)
     mavlink_rc_channels_t rc;
     mavlink_msg_rc_channels_decode(&message, &rc);
 
-    const uint64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
+    // the RC debounce compare below uses this stamp - it rides the sim clock
+    const uint64_t now_ms = de::clock::simNowUsec() / 1000;
     const uint16_t channels[] = {
         rc.chan1_raw,  rc.chan2_raw,  rc.chan3_raw,  rc.chan4_raw,
         rc.chan5_raw,  rc.chan6_raw,  rc.chan7_raw,  rc.chan8_raw,
@@ -431,7 +433,7 @@ void CFCIOProvider::shutdown()
     // wait briefly so an in-flight restore still lands.
     for (int i = 0; i < 50 && m_pulse_workers.load() > 0; ++i)
     {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100)); // wall-clock: shutdown drain, not sim timing
     }
 }
 

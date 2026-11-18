@@ -94,7 +94,7 @@ class CUDPProxy
         static constexpr int UDP_KEEPALIVE_MS   = 15000;
         static constexpr int UDP_HELLO_MS       = 5000;
         static constexpr int UDP_BUF_SIZE       = 4 * 1024 * 1024;
-        std::chrono::steady_clock::time_point m_last_keepalive = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point m_last_keepalive = std::chrono::steady_clock::now(); // wall-clock: UDP keepalive
         bool m_dns_resolved = false;
         std::vector<uint8_t> m_token;
         bool setupSocketOptions();

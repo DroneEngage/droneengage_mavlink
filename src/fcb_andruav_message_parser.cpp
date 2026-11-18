@@ -4,6 +4,7 @@
 #include "./de_common/de_databus/messages.hpp"
 #include "./de_common/de_databus/sync_fire_events.hpp"
 #include "./de_common/helpers/colors.hpp"
+#include "./de_common/helpers/de_clock.hpp"
 #include "./de_common/helpers/helpers.hpp"
 #include "./de_pilot/fcb_de_pilot_change_altitude.hpp"
 #include "./de_pilot/fcb_de_pilot_manager.hpp"
@@ -518,8 +519,7 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
 
     // Send update back
     std::thread([&]() { // Use a lambda function for the thread
-      std::this_thread::sleep_for(std::chrono::milliseconds(
-          1000)); // Delay for 100 milliseconds (adjust as needed)
+      de::clock::sleepSimUsec(1000000); // servo readback delay rides the sim clock
       CFCBFacade::getInstance().sendServoReadings(
           std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS));
     })

@@ -113,7 +113,7 @@ void de::comm::CUDPProxySigning::countRejected ()
 {
     ++m_rejected_count;
 
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now(); // wall-clock: reject-log rate limit
     if (std::chrono::duration_cast<std::chrono::milliseconds>(
             now - m_last_reject_log).count() >= REJECT_LOG_INTERVAL_MS)
     {

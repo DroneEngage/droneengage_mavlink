@@ -41,7 +41,7 @@ static std::string fn_makeEventNonce ()
 {
     static uint64_t s_counter = 0;
     const uint64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
+        std::chrono::system_clock::now().time_since_epoch()).count(); // wall-clock: the nonce is a date stamp, not sim timing
     return std::to_string(ms) + "-" + std::to_string(++s_counter);
 }
 

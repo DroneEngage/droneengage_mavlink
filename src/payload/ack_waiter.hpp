@@ -13,6 +13,8 @@
 #include <condition_variable>
 #include <mutex>
 
+#include "../de_common/helpers/de_clock.hpp"
+
 namespace de
 {
 namespace fcb
@@ -52,7 +54,11 @@ namespace payload
             int wait (const std::chrono::milliseconds timeout)
             {
                 std::unique_lock<std::mutex> lock(m_lock);
-                if (!m_cv.wait_for(lock, timeout, [this]() { return m_has_result; }))
+                // GL-0202: an FC ack wait rides the sim clock - a paused or
+                // scaled sim keeps the timeout on the fleet clock.
+                if (!de::clock::waitSimFor(m_cv, lock,
+                        static_cast<uint64_t>(timeout.count()) * 1000,
+                        [this]() { return m_has_result; }))
                 {
                     m_armed = false;
                     return ACK_TIMEOUT;

@@ -1,4 +1,5 @@
 #include "../de_common/helpers/colors.hpp"
+#include "../de_common/helpers/de_clock.hpp"
 #include "../de_common/helpers/helpers.hpp"
 
 #include "fcb_precland_manager.hpp"
@@ -28,9 +29,8 @@ using namespace de::fcb::precland;
 // get_time_usec().
 static int64_t monotonicUsec()
 {
-  return std::chrono::duration_cast<std::chrono::microseconds>(
-             std::chrono::steady_clock::now().time_since_epoch())
-      .count();
+  // GL-0202: precland send pacing rides the sim clock
+  return (int64_t) de::clock::simNowUsec();
 }
 
 void CPreclandManager::init() { readConfigParameters(); }
