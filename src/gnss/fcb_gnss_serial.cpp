@@ -138,8 +138,8 @@ void CGnssSerialSource::readerLoop()
                 reportError("cannot open " + m_port + ": " +
                             std::strerror(errno));
                 for (int i = 0; i < REOPEN_PERIOD_S * 10 && !m_stop; ++i)
-                    std::this_thread::sleep_for(
-                        std::chrono::milliseconds(100));
+                    std::this_thread::sleep_for(  // wall-clock: serial
+                        std::chrono::milliseconds(100));  // reopen backoff
                 continue;
             }
             reportOk();

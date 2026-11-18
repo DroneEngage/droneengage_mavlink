@@ -232,7 +232,7 @@ void CNtripClient::sleepInterruptible(const double seconds)
         nowMono() + std::chrono::milliseconds(
                         static_cast<int>(seconds * 1000.0));
     while (!m_stop && msUntil(deadline) > 0)
-        std::this_thread::sleep_for(
+        std::this_thread::sleep_for(  // wall-clock: ntrip network wait,
             std::chrono::milliseconds(std::min(100, msUntil(deadline))));
 }
 
