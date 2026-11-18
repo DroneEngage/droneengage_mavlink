@@ -16,6 +16,11 @@
 #include "./de_common/helpers/helpers.hpp"
 #include "./de_common/helpers/util_rpi.hpp"
 #include "./de_common/helpers/de_sim_gate.hpp"
+// NB: de_sim_gate.hpp defines DE_SIM_BUILD=0 when unset, so use #if
+// DE_SIM_BUILD for sim-only code, not #ifdef.
+#if DE_SIM_BUILD
+#include "./de_common/de_sim/de_sim_context.hpp"
+#endif
 #include "./mission/mission_manager.hpp"
 #include "./mission/missions.hpp"
 #include "./mission/nav_adapter.hpp"
@@ -553,7 +558,18 @@ void init(int argc, char *argv[]) {
   cConfigFile.applyLocalOverrides(overrides);
 
   const Json_de &jsonConfig = cConfigFile.GetConfigJSON();
-  
+
+  // GL-0200: stop here when the build mode and the sim block disagree -
+  // a production de_ardupilot must not run with sim.enabled true, and a
+  // sim de_mavlink_sim must not run without it.
+  de::sim::verifyStartup(jsonConfig);
+
+#if DE_SIM_BUILD
+    // GL-0200: the one place that loads the "sim" block - every other
+    // component asks de::sim::context() for seed/unit/feed/truth_path
+    de::sim::context().load(jsonConfig);
+#endif
+
   // Retrieve or Create unique ModuleKey
   ModuleKey = cLocalConfigFile.getStringField("module_key");
   if (ModuleKey == "") {
@@ -616,7 +632,12 @@ void uninit() {
 }
 
 
+#if !DE_SIM_BUILD
+// The production marker exists in a production build only. In a sim
+// build this file still provides moduleMain(); main_sim.cpp holds
+// main() and its own DE_EXPECT_SIM(true).
 DE_EXPECT_SIM(false);
+#endif
 
 #ifdef DE_ANDROID
 extern "C" __attribute__((visibility("default"))) void de_module_request_stop(void)
@@ -627,7 +648,7 @@ extern "C" __attribute__((visibility("default"))) void de_module_request_stop(vo
 extern "C" __attribute__((visibility("default"))) int de_module_main(int argc,
                                                                     char *argv[])
 #else
-int main(int argc, char *argv[])
+int moduleMain(int argc, char *argv[])
 #endif
 {
 #ifdef DDEBUG
@@ -643,3 +664,12 @@ int main(int argc, char *argv[])
 
   uninit();
 }
+
+#if !DE_SIM_BUILD && !defined(DE_ANDROID)
+// GL-0200: main() lives here in the production build; the sim build's
+// main() is in main_sim.cpp - both reach this file's moduleMain().
+int main(int argc, char *argv[])
+{
+  return moduleMain(argc, argv);
+}
+#endif

@@ -33,7 +33,7 @@ set(VERSION_FILE "${CMAKE_SOURCE_DIR}/.version")
 # Manually set major, minor, and bugfix versions (you can change these)
 set(MAJOR_VERSION 7)
 set(MINOR_VERSION 5)
-set(BUGFIX_VERSION 20)
+set(BUGFIX_VERSION 21)
 
 
 # de_common sync check: the vendored submodule must contain the commit
@@ -148,6 +148,8 @@ find_package(OpenSSL REQUIRED)
 # Define an option for user control over DETAILED_DEBUG
 option(DDEBUG "Detailed Debug" OFF) # Default is OFF
 
+option(DE_SIM_BUILD "Also build de_mavlink_sim, the sim-mode mavlink module" OFF)
+
 
 #define default build
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -205,6 +207,12 @@ file(GLOB folder_sdk "./mavlink_sdk/src/*.cpp")
 file(GLOB folder_sdk_helper "./mavlink_sdk/src/helpers/*.cpp")
 file(GLOB folder_sdk_tlog "./mavlink_sdk/src/tlog/*.cpp")
 file(GLOB folder_src "./src/*.cpp")
+# main_sim.cpp is the sim-only entry point; the production file list must
+# not see it (its DE_EXPECT_SIM(true) marks the boundary if it is).
+# The glob may store the path in a form list(REMOVE_ITEM) does not match
+# literally, so filter on the file name suffix.
+list(FILTER folder_src EXCLUDE REGEX "main_sim\\.cpp$")
+file(GLOB folder_de_sim "./src/de_common/de_sim/*.cpp")
 file(GLOB folder_helpers "./src/helpers/*.cpp")
 file(GLOB folder_udpproxy "./src/udp_proxy/*.cpp")
 file(GLOB folder_uavos "./src/de_common/*.cpp")
@@ -264,6 +272,27 @@ target_compile_definitions(de_mavlink PRIVATE
     $<$<BOOL:${DDEBUG}>:DDEBUG>
     $<$<CONFIG:DEBUG>:DEBUG_UNIX>
 )
+
+# The sim build (GL-0200): same sources plus the sim entry point and the
+# de_common sim layer, with DE_SIM_BUILD=1 scoped to this target only.
+if(DE_SIM_BUILD)
+
+add_executable( de_mavlink_sim ${files} ${folder_de_sim} "${CMAKE_CURRENT_SOURCE_DIR}/src/main_sim.cpp")
+
+set_target_properties( de_mavlink_sim
+                PROPERTIES
+                    OUTPUT_NAME "de_mavlink_sim"
+                )
+
+target_link_libraries(de_mavlink_sim Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
+
+target_compile_definitions(de_mavlink_sim PRIVATE
+    DE_SIM_BUILD=1
+    $<$<BOOL:${DDEBUG}>:DDEBUG>
+    $<$<CONFIG:DEBUG>:DEBUG_UNIX>
+)
+
+endif()
 
 endif()
 
