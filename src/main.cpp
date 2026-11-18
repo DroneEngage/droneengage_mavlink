@@ -15,6 +15,7 @@
 #include "./de_common/helpers/getopt_cpp.hpp"
 #include "./de_common/helpers/helpers.hpp"
 #include "./de_common/helpers/util_rpi.hpp"
+#include "./de_common/helpers/de_sim_gate.hpp"
 #include "./mission/mission_manager.hpp"
 #include "./mission/missions.hpp"
 #include "./mission/nav_adapter.hpp"
@@ -614,6 +615,8 @@ void uninit() {
   exit(0);
 }
 
+
+DE_EXPECT_SIM(false);
 
 #ifdef DE_ANDROID
 extern "C" __attribute__((visibility("default"))) void de_module_request_stop(void)
