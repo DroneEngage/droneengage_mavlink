@@ -31,3 +31,16 @@ jobs:
       - name: compile-only gate
         working-directory: src/test
         run: make mission-msg-filter
+
+  clock-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: droneengage_mavlink
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.DE_COMMON_REPO || 'DroneEngage/droneengage_common' }}
+          path: droneengage_common
+      - name: check direct clock calls
+        run: droneengage_common/tools/check_clock_use.sh droneengage_mavlink
