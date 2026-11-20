@@ -198,8 +198,24 @@ void CMavlinkWayPointManager::saveWayPoints (std::map <int, mavlink_mission_item
     m_mavlink_mission = mavlink_mission;
     const int waypoint_count = mavlink_mission.size();
     m_mission_write_count = waypoint_count;
+    m_mission_write_type = mission_type;
     mavlinksdk::CMavlinkCommand::getInstance().setMissionCount (waypoint_count, mission_type);
     m_state = WAYPOINT_STATE_WRITING_ACK;
+}
+
+
+/**
+ * @brief re-send MISSION_COUNT while a DE write is in flight. A fresh
+ *  count makes the FC restart its upload - recovery for a dropped count
+ *  or an FC-side transfer that aborted after unanswered item requests.
+ *  touch() marks the resend as activity so the caller's watchdog paces
+ *  retries instead of bursting them.
+ */
+void CMavlinkWayPointManager::resendMissionCount ()
+{
+    if (!isWriting()) return;
+    touch();
+    mavlinksdk::CMavlinkCommand::getInstance().setMissionCount (m_mission_write_count, m_mission_write_type);
 }
 
 

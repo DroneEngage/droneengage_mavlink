@@ -127,6 +127,15 @@ class CMavlinkWayPointManager
              */
             void cancel();
 
+            /**
+             * @brief re-send MISSION_COUNT for a write that stopped making
+             *  progress - the FC restarts its upload on a fresh count, so a
+             *  dropped count or an aborted FC-side transfer recovers inside
+             *  the owning action's deadline instead of stalling until it.
+             *  No-op unless a DE write owns the transfer.
+             */
+            void resendMissionCount ();
+
             inline int getState () const { return m_state; }
             /// a DE upload is in flight (MISSION_COUNT sent, final ACK pending)
             inline bool isWriting () const
@@ -160,6 +169,7 @@ class CMavlinkWayPointManager
         mavlink_mission_count_t  m_mission_count;
         uint16_t  m_mission_write_count   = 0;
         uint16_t  m_mission_write_current   = 0;
+        MAV_MISSION_TYPE m_mission_write_type = MAV_MISSION_TYPE_MISSION;
         uint16_t  m_mission_waiting_for_seq   = 0;
         std::map <int, mavlink_mission_item_int_t> m_mavlink_mission;
 

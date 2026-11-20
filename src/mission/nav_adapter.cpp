@@ -1895,14 +1895,25 @@ void CNavAdapter::onTick ()
     {
         mavlinksdk::CMavlinkWayPointManager& wm =
             mavlinksdk::CMavlinkWayPointManager::getInstance();
-        bool adapter_owns, refresh_now = false, stalled = false;
+        bool adapter_owns, refresh_now = false, stalled = false,
+             write_retry = false;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             adapter_owns = (m_active.kind != NavActionKind::NONE);
             // sim clock: same base as CMavlinkWayPointManager::getLastActivityMs
             const int64_t now_ms = (int64_t) (de::clock::simNowUsec() / 1000);
-            if (!adapter_owns && wm.getState() != WAYPOINT_STATE_IDLE &&
-                now_ms - wm.getLastActivityMs() > 5000)
+            if (adapter_owns)
+            {
+                // DE-0228: a live write that hears nothing from the FC for
+                // 3 s is dead on the wire (count dropped, or the FC aborted
+                // its half after unanswered item requests) - a fresh
+                // MISSION_COUNT restarts the FC's upload inside the
+                // action's own deadline
+                write_retry = wm.isWriting() &&
+                              now_ms - wm.getLastActivityMs() > 3000;
+            }
+            else if (wm.getState() != WAYPOINT_STATE_IDLE &&
+                     now_ms - wm.getLastActivityMs() > 5000)
             {
                 stalled = true;
                 if (m_refresh_retries > 0)
@@ -1911,12 +1922,20 @@ void CNavAdapter::onTick ()
                     m_refresh_wanted = true;
                 }
             }
-            else if (!adapter_owns && m_refresh_wanted &&
+            else if (m_refresh_wanted &&
                      wm.getState() == WAYPOINT_STATE_IDLE)
             {
                 m_refresh_wanted = false;
                 refresh_now = true;
             }
+        }
+        if (write_retry)
+        {
+            wm.resendMissionCount();
+            std::cout << _ERROR_CONSOLE_BOLD_TEXT_
+                      << "NavAdapter: mission upload stalled (no progress 3 s) - MISSION_COUNT re-sent"
+                      << _NORMAL_CONSOLE_TEXT_ << std::endl;
+            PLOG(plog::warning) << "NavAdapter: mission upload stalled - MISSION_COUNT re-sent";
         }
         if (stalled)
         {
