@@ -92,7 +92,15 @@ void CDEPilotManager::OnFlightModeChanged() {
   
   switch (flying_mode) {
     case VEHICLE_MODE_LAND:
-      setOperation(DEPILOT_OP_IDLE);
+      // a plan operation (mission hold / guided) must not leave DE-Pilot
+      // enabled at op=IDLE: endMissionHold() would then early-return and
+      // navLoadBlockReason would refuse every later nav load. Release it.
+      if (m_de_pilot_operation == DEPILOT_OP_MISSION_HOLD ||
+          m_de_pilot_operation == DEPILOT_OP_MISSION_GUIDED) {
+        setActive(false);
+      } else {
+        setOperation(DEPILOT_OP_IDLE);
+      }
     break;
   
     case VEHICLE_MODE_STABILIZE:
