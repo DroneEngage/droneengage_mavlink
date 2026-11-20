@@ -196,6 +196,7 @@ void CMavlinkWayPointManager::saveWayPoints (std::map <int, mavlink_mission_item
     touch();
     m_state = WAYPOINT_STATE_WRITING_WP_COUNT;
     m_mavlink_mission = mavlink_mission;
+    m_write_served_seqs.clear();
     const int waypoint_count = mavlink_mission.size();
     m_mission_write_count = waypoint_count;
     m_mission_write_type = mission_type;
@@ -250,6 +251,12 @@ void CMavlinkWayPointManager::handle_mission_ack (const mavlink_mission_ack_t& m
         break;
 
         case WAYPOINT_STATE_WRITING_ACK:
+            // an ACK while the FC has not requested every item is not the
+            // end of this write - it belongs to another in-flight transfer
+            // (e.g. a bare MISSION_ITEM_INT answered to DE sysid). Without
+            // this gate the early ACK cleared the upload map and faked
+            // success before the FC had stored a single item (DE-0220).
+            if ((int)m_write_served_seqs.size() < (int)m_mission_write_count) return;
             // the write is over - back to IDLE first (the callback may start
             // a read-back), so a later foreign ACK is not taken for ours.
             // Drop the uploaded items: they must never answer a later
@@ -327,6 +334,7 @@ void CMavlinkWayPointManager::writeMissionItems ()
     const std::size_t length = m_mavlink_mission.size();
     for (int i=0; i<length; ++i)
     {
+        m_write_served_seqs.insert(i);
         writeMissionItem(m_mavlink_mission.at(i));
     }
 
@@ -439,6 +447,7 @@ void CMavlinkWayPointManager::handle_mission_item_request (const mavlink_mission
     if (!isMissionMsgForDE(mission_request_int.target_system, mission_request_int.target_component)) return;
     if (m_mavlink_mission.find(mission_request_int.seq) == m_mavlink_mission.end()) return ;
     
+    m_write_served_seqs.insert(mission_request_int.seq);
     mavlinksdk::CMavlinkCommand::getInstance().writeMissionItem(m_mavlink_mission.at(mission_request_int.seq));
 }
 
@@ -457,6 +466,7 @@ void CMavlinkWayPointManager::handle_mission_item_request (const mavlink_mission
     if (!isMissionMsgForDE(mission_request.target_system, mission_request.target_component)) return;
     if (m_mavlink_mission.find(mission_request.seq) == m_mavlink_mission.end()) return ;
     
+    m_write_served_seqs.insert(mission_request.seq);
     writeMissionItem(m_mavlink_mission.at(mission_request.seq));
     //mavlinksdk::CMavlinkCommand::getInstance().writeMissionItem(m_mavlink_mission.at(mission_request.seq+1));
 

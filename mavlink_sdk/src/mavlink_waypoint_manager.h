@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <set>
 #ifndef WAYPOINT_MANAGER_H_
 #define WAYPOINT_MANAGER_H_
 #include <map>
@@ -172,6 +173,7 @@ class CMavlinkWayPointManager
         MAV_MISSION_TYPE m_mission_write_type = MAV_MISSION_TYPE_MISSION;
         uint16_t  m_mission_waiting_for_seq   = 0;
         std::map <int, mavlink_mission_item_int_t> m_mavlink_mission;
+        std::set <int> m_write_served_seqs;   // seqs the FC requested and we served in the current write
 
         int m_state = WAYPOINT_STATE_IDLE;
         bool m_expect_clear_ack = false;   // our MISSION_CLEAR_ALL awaits its ACK
