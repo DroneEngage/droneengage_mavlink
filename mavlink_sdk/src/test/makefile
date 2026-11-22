@@ -55,6 +55,12 @@ ftp-test: directories
 	$(CXX) $(CXXFLAGS) $(INCLUDES) mavlink_ftp_test.cpp ../mavlink_ftp_wire.cpp $(LIBS) -o $(TEST_BIN)/mavlink_ftp_test
 	./$(TEST_BIN)/mavlink_ftp_test
 
+# Waypoint manager upload-gate self-check (DE-0269): error vs early
+# success ACK in WRITING_ACK, seq-gap rejection in saveWayPoints
+waypoint-test: directories
+	$(CXX) -std=c++17 -Wall -Wextra -g -O0 $(INCLUDES) mavlink_waypoint_manager_test.cpp ../mavlink_waypoint_manager.cpp ../mavlink_helper.cpp ../tlog/mavlink_tlog.cpp $(LIBS) -o $(TEST_BIN)/mavlink_waypoint_manager_test
+	./$(TEST_BIN)/mavlink_waypoint_manager_test
+
 # Run tests with valgrind (if available)
 test-memory: $(TEST_EXE)
 	@if command -v valgrind >/dev/null 2>&1; then \

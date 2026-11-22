@@ -194,6 +194,24 @@ void CMavlinkWayPointManager::cancel ()
 void CMavlinkWayPointManager::saveWayPoints (std::map <int, mavlink_mission_item_int_t> mavlink_mission, const MAV_MISSION_TYPE& mission_type)
 {
     touch();
+    // seq keys must run 0..n-1. A gap is a caller bug: the FC never
+    // requests the missing seq, so the served count never reaches the
+    // item count and even the success ACK would be dropped by the
+    // WRITING_ACK gate - and writeMissionItems() would throw on at(i).
+    // Reject the map and report the error instead of starting a write
+    // that cannot end (DE-0269).
+    int expected_seq = 0;
+    for (const auto& mission_pair : mavlink_mission)
+    {
+        if (mission_pair.first != expected_seq)
+        {
+            m_callback_waypoint->OnMissionSaveFinished (
+                MAV_MISSION_INVALID_SEQUENCE, mission_type,
+                "mission map rejected: seq keys are not 0..n-1");
+            return;
+        }
+        ++expected_seq;
+    }
     m_state = WAYPOINT_STATE_WRITING_WP_COUNT;
     m_mavlink_mission = mavlink_mission;
     m_write_served_seqs.clear();
@@ -251,12 +269,19 @@ void CMavlinkWayPointManager::handle_mission_ack (const mavlink_mission_ack_t& m
         break;
 
         case WAYPOINT_STATE_WRITING_ACK:
-            // an ACK while the FC has not requested every item is not the
-            // end of this write - it belongs to another in-flight transfer
-            // (e.g. a bare MISSION_ITEM_INT answered to DE sysid). Without
-            // this gate the early ACK cleared the upload map and faked
-            // success before the FC had stored a single item (DE-0220).
-            if ((int)m_write_served_seqs.size() < (int)m_mission_write_count) return;
+            // an early success ACK while the FC has not requested every
+            // item is not the end of this write - it belongs to another
+            // in-flight transfer (e.g. a bare MISSION_ITEM_INT answered to
+            // DE sysid). Without this gate the early ACK cleared the
+            // upload map and faked success before the FC had stored a
+            // single item (DE-0220).
+            // An error ACK is different: the FC can reject OUR upload (for
+            // example INVALID_SEQUENCE or NO_SPACE) before it requests
+            // every item, and that rejection must end the write at once -
+            // otherwise the user sees the failure only at the watchdog
+            // timeout (DE-0269).
+            if ((mission_ack.type == MAV_MISSION_ACCEPTED)
+                && ((int)m_write_served_seqs.size() < (int)m_mission_write_count)) return;
             // the write is over - back to IDLE first (the callback may start
             // a read-back), so a later foreign ACK is not taken for ours.
             // Drop the uploaded items: they must never answer a later
