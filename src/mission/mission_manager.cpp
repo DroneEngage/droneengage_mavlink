@@ -598,35 +598,24 @@ void CMissionManager::readFiredEventFromFCB(const mavlink_servo_output_raw_t &se
         return ;
     }
 
-    if (m_fire_channel_primed == false)
-    {   // first sample after start / clearMissionItems only initialises the
-        // last-seen value - it may be a stale servo state, never broadcast it.
-        m_fire_channel_primed = true;
-        m_event_fired_by_me = event_value;
+    const int decision = fireChannelEdge(m_event_fired_by_me, m_fire_channel_primed,
+                                         event_value);
+    if (decision != DE_FIRE_SAMPLE_FIRE)
+    {
         return ;
     }
 
-    if (event_value == AP_EVENT_DISABLED)
-    {   // 0 is "no event": never broadcast, just track the servo state
-        m_event_fired_by_me = event_value;
+    // SERVO_OUTPUT_RAW and MISSION_CURRENT arrive in either order: when the
+    // leg-start path already broadcast this leg's fire (a repeated value the
+    // channel already held), only track the servo level - never twice.
+    const int leg = findLegFiringValue(event_value);
+    if ((leg != -1) && (leg == m_fire_leg_seq))
+    {
         return ;
     }
 
-    if (m_event_fired_by_me != event_value)
-    {   // event is not in the list ... i.e. has not been fired yet....
-        // SERVO_OUTPUT_RAW and MISSION_CURRENT arrive in either order: if the
-        // leg-start path in handleMissionCurrentCount already broadcast this
-        // leg's fire, only track the servo value - never broadcast twice.
-        const int leg = findLegFiringValue(event_value);
-        if ((leg != -1) && (leg == m_fire_leg_seq))
-        {
-            m_event_fired_by_me = event_value;
-            return ;
-        }
-
-        broadcastFiredEvent(event_value);
-        if (leg != -1) m_fire_leg_seq = leg;
-    }
+    broadcastFiredEvent(event_value);
+    if (leg != -1) m_fire_leg_seq = leg;
 }
 
 
@@ -664,14 +653,14 @@ int CMissionManager::findLegFiringValue (const int event_value) const
  * @brief broadcast a fire event exactly as a servo edge does
  *  (GCS warning + Sync_EventFire + local latch).
  *  Used by readFiredEventFromFCB and by the leg-start re-fire for repeated
- *  event values that produce no PWM edge.
+ *  event values that produce no PWM edge. Does NOT touch the fire-channel
+ *  edge tracking - m_event_fired_by_me follows channel samples only, so a
+ *  leg-start broadcast can never desync it from the real servo level.
  * 
  * @param event_value event id
  */
 void CMissionManager::broadcastFiredEvent (const int event_value)
 {
-    m_event_fired_by_me = event_value;
-
     CFCBFacade::getInstance().sendErrorMessage(std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0, ERROR_TYPE_LO7ETTA7AKOM, NOTIFICATION_TYPE_WARNING, std::string("Trigger Event:") + std::to_string(event_value));
     const std::string de_event_sid = std::to_string(event_value);
 
@@ -798,8 +787,12 @@ void CMissionManager::handleMissionCurrentCount(const mavlink_mission_current_t 
         int wait_v;
         collectLegServoValues(leg, fire_v, wait_v);
 
-        if ((fire_v != -1) && (fire_v != AP_EVENT_DISABLED) && (m_fire_leg_seq != leg))
+        if (legStartFires(m_event_fired_by_me, m_fire_leg_seq, leg, fire_v))
         {
+            // a repeated value the channel already holds writes the same
+            // level - no edge will come - so the leg start is the only
+            // moment that can announce it. A fresh value waits for the
+            // FC's own servo write: the edge broadcast covers it.
             broadcastFiredEvent(fire_v);
             m_fire_leg_seq = leg;
         }

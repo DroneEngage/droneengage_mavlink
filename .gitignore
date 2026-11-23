@@ -77,3 +77,4 @@ src/test/test_ntrip_client
 src/test/test_rtcm_fragmenter
 src/test/test_fc_io
 src/test/test_swarm_caps
+src/test/test_fire_channel

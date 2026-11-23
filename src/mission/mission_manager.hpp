@@ -249,6 +249,9 @@ namespace mission
             
                 //event sent from Ardupilot-Board (RCOUT) to indicate that it is waiting for it.
                 int m_mavlink_event_waiting_for = 0;
+                // last value SAMPLED on the fire channel - the edge-tracking
+                // state. Leg-start broadcasts never touch it, so it cannot
+                // desync from the real servo level (DE-0301).
                 int m_event_fired_by_me = -1;   
                 uint16_t m_mavlink_mission_item_last_seq = 0;
                 // last MISSION_CURRENT.mission_mode (0 unknown, 1 mission, 2 suspended)
