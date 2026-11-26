@@ -945,11 +945,6 @@ void CFCBMain::loopScheduler() {
       m_fcb_facade.sendDistanceSensorInfo(
           std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS));
       m_fcb_facade.sendMissionCurrent(std::string());
-
-      const mavlink_mission_current_t mission_current =
-          mavlinksdk::CMavlinkWayPointManager::getInstance()
-              .getMissionCurrent();
-      m_fcb_facade.sendMissionItemSequence(std::to_string(mission_current.seq));
     }
 
     if (m_counter % 1500 == 0) { // 15 sec
@@ -1390,34 +1385,19 @@ void CFCBMain::OnWayPointsLoadingCompleted() {
 void CFCBMain::OnMissionSaveFinished(const int &result, const int &mission_type,
                                      const std::string &result_msg) {
   // P2-04: a v2 load owns this ACK - result goes to de_comm via 6541 and
-  // no v1 plan-hash echo / GCS broadcast is emitted
+  // no GCS broadcast is emitted
   if (mission::CNavAdapter::getInstance().onMissionSaveFinished(result,
                                                               result_msg)) {
     return;
   }
 
-  de::fcb::mission::CMissionManager::getInstance().onMissionSaveFinished(
-      result == MAV_MISSION_RESULT::MAV_MISSION_ACCEPTED);
-
   if (result == MAV_MISSION_RESULT::MAV_MISSION_ACCEPTED) {
-    // echo the plan_hash of the DE plan the FC just accepted so the GCS can
-    // verify it applied the same plan de_comm did. No hash -> legacy message.
-    const std::string plan_hash = de::fcb::mission::CMissionManager::getInstance().takePendingPlanHash();
-    if (plan_hash.empty() == false) {
-      m_fcb_facade.sendErrorMessageWithPlan(
-          std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0,
-          ERROR_TYPE_LO7ETTA7AKOM, NOTIFICATION_TYPE_INFO,
-          "mission saved successfully", plan_hash, "fcb");
-    } else {
-      m_fcb_facade.sendErrorMessage(std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS),
-                                    0, ERROR_TYPE_LO7ETTA7AKOM,
-                                    NOTIFICATION_TYPE_INFO,
-                                    "mission saved successfully");
-    }
+    m_fcb_facade.sendErrorMessage(std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS),
+                                  0, ERROR_TYPE_LO7ETTA7AKOM,
+                                  NOTIFICATION_TYPE_INFO,
+                                  "mission saved successfully");
     // reloadWayPoints();
   } else {
-    // the FC rejected the upload: no plan applied, drop the pending hash
-    de::fcb::mission::CMissionManager::getInstance().takePendingPlanHash();
     // broadcast error.
     OnMissionACK(result, mission_type, result_msg);
   }
@@ -1562,24 +1542,10 @@ void CFCBMain::OnHomePositionUpdated(
 void CFCBMain::OnServoOutputRaw(
     const mavlink_servo_output_raw_t &servo_output_raw, const bool& changed) {
 
-  m_event_time_divider = m_event_time_divider + 1;
-  m_event_time_divider = m_event_time_divider % EVENT_TIME_DIVIDER;
-  
   if (changed)
   {
     m_fcb_facade.sendServoReadings(std::string());
   }
- 
-
-  // Handle DroneEngage Events Stored AS Servo Status
-  if (m_event_time_divider == 0) {
-    de::fcb::mission::CMissionManager::getInstance().readFiredEventFromFCB(
-        servo_output_raw);
-  }
-
-  de::fcb::mission::CMissionManager::getInstance().readWaitingEventFromFCB(
-      servo_output_raw);
-
   return;
 }
 

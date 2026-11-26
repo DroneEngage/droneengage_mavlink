@@ -193,42 +193,6 @@ void CGeoFenceManager::clearGeoFences (const std::string& geo_fence_name)
 }
 
 
-void CGeoFenceManager::uploadFencesIntoSystem (const std::string& mission_text)
-{
-    auto fence_items = std::make_unique<std::map<int, std::unique_ptr<de::fcb::geofence::CGeoFenceBase>>>();
-    Json_de plan = Json_de::parse(mission_text);
-    uploadFencesIntoSystem (plan);
-}
-
-void CGeoFenceManager::uploadFencesIntoSystem (const Json_de& plan_object)
-{
-    try
-    {
-        if (std::string(plan_object["fileType"]).find("de_plan") != std::string::npos)
-        {
-            if (plan_object.contains("de_geoFence"))
-            {
-                // there is a fence data.
-                Json_de json_fences = plan_object["de_geoFence"];
-                // Iterate through the array
-                for (const auto& json_fence : json_fences) {
-                    // Access individual elements of the fence object
-                    std::cout << "Fence property: " << json_fence << std::endl;
-                    std::unique_ptr<geofence::CGeoFenceBase> fence = geofence::CGeoFenceFactory::getInstance().getGeoFenceObject(json_fence);
-                    addFence(std::move(fence));
-                    std::cout << m_fcbMain.getAndruavVehicleInfo().party_id << std::endl;
-                    attachToGeoFence(m_fcbMain.getAndruavVehicleInfo().party_id, json_fence["n"].get<std::string>());
-                }
-            }
-       }
-    }
-    catch(const std::exception& e)
-    {
-        std::cerr << e.what() << '\n';
-    }
-}
-
-
 /**
  * @brief review status of each attached geo fence
  * 

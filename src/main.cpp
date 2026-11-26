@@ -54,7 +54,6 @@ using namespace de;
         TYPE_AndruavMessage_TrackingTarget_ACTION,                             \
         TYPE_AndruavMessage_TrackingTargetLocation,                            \
         TYPE_AndruavMessage_TrackingTarget_STATUS,                             \
-        TYPE_AndruavMessage_UploadWayPoints,                                   \
         TYPE_AndruavMessage_RemoteControlSettings,                             \
         TYPE_AndruavMessage_SET_HOME_LOCATION,                                 \
         TYPE_AndruavMessage_RemoteControl2,                                    \
@@ -66,7 +65,6 @@ using namespace de;
         TYPE_AndruavMessage_FollowMe_Guided, TYPE_AndruavMessage_UpdateSwarm,  \
         TYPE_AndruavMessage_UDPProxy_Info, TYPE_AndruavSystem_UDPProxy,        \
         TYPE_AndruavMessage_P2P_ACTION, TYPE_AndruavMessage_P2P_STATUS,        \
-        TYPE_AndruavMessage_Upload_DE_Mission,                                 \
         TYPE_AndruavMessage_DEPilot_Control,                                   \
         TYPE_AndruavMessage_PRECLAND_TARGET,                                   \
         TYPE_AndruavMessage_PRECLAND_STATUS,                                   \
@@ -580,12 +578,6 @@ void init(int argc, char *argv[]) {
   }
 
 
-  if (jsonConfig.contains("event_fire_channel") &&
-      jsonConfig.contains("event_wait_channel")) {
-    de::fcb::mission::CMissionManager::getInstance().setEventChannel(
-        jsonConfig["event_fire_channel"].get<int>(),
-        jsonConfig["event_wait_channel"].get<int>());
-  }
 
   initLogger();
 

@@ -383,7 +383,7 @@ void CNavAdapter::doLoad (const Json_de& cmd)
                                (uint64_t) navActionDeadlineMs("load", cmd["items"].size()) * 1000ULL;
     }
 
-    // clear the v1 state; the v2 package owns the FC mission now
+    // the v2 package owns the FC mission now: drop the old read-back
     CMissionManager::getInstance().clearMissionItems();
     CMissionManager::getInstance().getAndruavMission().clear();
     m_v2_active = true;
@@ -600,7 +600,7 @@ void CNavAdapter::doUploadStart (const Json_de& cmd)
 
 void CNavAdapter::startSegmentUpload (const Json_de& items)
 {
-    // clear the v1 state; the v2 package owns the FC mission now
+    // the v2 package owns the FC mission now: drop the old read-back
     CMissionManager::getInstance().clearMissionItems();
     CMissionManager::getInstance().getAndruavMission().clear();
     m_v2_active = true;
@@ -1484,7 +1484,7 @@ bool CNavAdapter::sendVehicleMode (const int andruav_mode)
 std::map<int, mavlink_mission_item_int_t> CNavAdapter::navMissionMapFromWire (
     const Json_de& items) const
 {
-    // seq 0 = synthesized home (shared with the v1 loader), items[i] at i+1
+    // seq 0 = synthesized home, items[i] at i+1
     std::map<int, mavlink_mission_item_int_t> mission_map;
     mission_map.insert(std::make_pair(0, CMissionManager::makeHomeMissionItem()));
 
@@ -1750,18 +1750,16 @@ void CNavAdapter::onExternalMissionChange (const char* source)
         m_total_rebase_until_us = get_time_usec_monotonic() + 3000000ULL;
     }
 
-    const bool had_v1 = CMissionManager::getInstance().dropDePlanOnExternalChange();
-
     std::cout << _INFO_CONSOLE_BOLD_TEXT << "NavAdapter: FC mission changed by another GCS ("
               << source << ")" << (was_v2 ? " - v2 package released" : "")
-              << (had_v1 ? " - v1 DE plan dropped" : "") << _NORMAL_CONSOLE_TEXT_ << std::endl;
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
     PLOG(plog::warning) << "NavAdapter: external FC mission change (" << source << ")";
 
-    // de_comm decides for the supervisor (v2) and the v1 module plan
+    // de_comm decides for the supervisor (v2)
     sendStatusField({{"e", "fc_mission_changed"}, {"src", source},
-                     {"v2", was_v2}, {"v1", had_v1}});
+                     {"v2", was_v2}});
 
-    if (was_v2 || had_v1)
+    if (was_v2)
     {
         CFCBFacade::getInstance().sendErrorMessage(
             std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS), 0, ERROR_3DR,

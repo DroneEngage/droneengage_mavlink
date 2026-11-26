@@ -7,7 +7,7 @@
  *  (CPreclandManager::fn_isGateOpen). Primitives only - no MAVLink SDK, no
  *  module state; fcb_precland_manager.cpp reads the vehicle/mission/tracker
  *  snapshot at the boundary and static_asserts the literals below (same
- *  pattern as mission_event_logic.hpp).
+ *  pattern as nav_adapter_logic.hpp).
  */
 
 #include <cstdint>

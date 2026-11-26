@@ -142,8 +142,6 @@ namespace fcb
              * @return UDP send() duration in usec, or negative errno on failure.
              */
             std::int64_t sendUdpProxyMavlink(const mavlink_message_t& mavlink_message, de::comm::CUDPProxy& udp_client, de::comm::CUDPProxySigning * proxy_signer = nullptr) const;
-            void sendMissionItemSequence(const std::string event_sid) const;
-            void sendMissionItemSequence(const std::string event_sid, const bool restart) const;
             /**
              * @brief TYPE_AndruavMessage_GNSS_INJECT_STATUS (6549) - the
              *  GNSS injection state report. Goes on both routes: intermodule

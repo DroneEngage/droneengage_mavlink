@@ -10,9 +10,6 @@
  *  One action is in flight at a time; further actions are queued (depth 4,
  *  NAV_QUEUE_MAX, then "busy"). Every action has a deadline; on timeout the waypoint
  *  manager is cancelled back to IDLE and a result ok:false is sent.
- *
- *  While m_v2_active the v1 servo-event gate logic in CMissionManager is
- *  switched off (early returns installed there).
  */
 
 #include <cstdint>
@@ -141,7 +138,7 @@ class CNavAdapter
 
     public:
 
-        /// a v2 package owns the FC mission; v1 gate logic is off
+        /// a v2 package owns the FC mission
         inline bool isV2Active () const { return m_v2_active; }
         void setV2Active (const bool active);
 
@@ -177,7 +174,7 @@ class CNavAdapter
          * @brief the FC mission was changed by another GCS (Mission Planner
          *  over telemetry): an unsolicited MISSION_ACK (proxy path) or a
          *  MISSION_CURRENT.total change (separate telemetry radio). Drops
-         *  v2 ownership and the v1 DE plan, tells de_comm
+         *  v2 ownership, tells de_comm
          *  {e:"fc_mission_changed"} and refreshes the GCS map.
          */
         void onExternalMissionChange (const char* source);
@@ -232,7 +229,7 @@ class CNavAdapter
         /// wire items -> FC map (seq 0 = synthesized home, items[i] at i+1)
         std::map<int, mavlink_mission_item_int_t> navMissionMapFromWire (
             const Json_de& items) const;
-        /// upload_start: clear v1 mission state + write the segment
+        /// upload_start: drop the old read-back + write the segment
         void startSegmentUpload (const Json_de& items);
         /// shared hold mode for this vehicle type (copter/plane: LOITER)
         int navHoldMode () const;

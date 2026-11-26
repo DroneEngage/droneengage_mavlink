@@ -25,7 +25,6 @@ using Json_de = nlohmann::json;
 #include "defines.hpp"
 
 
-#define EVENT_TIME_DIVIDER      5
 namespace de
 {
 namespace fcb
@@ -359,7 +358,6 @@ namespace fcb
             * @brief servo channel used for sending events
             * 
             */
-            int m_event_time_divider=0; // wait
     
     };
 }

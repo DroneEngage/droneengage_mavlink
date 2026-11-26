@@ -11,9 +11,6 @@ PID_SOURCES = $(SRCDIR)/de_pilot/advanced_pid_controller.cpp
 TEST_SOURCES = test_advanced_pid_controller_standalone.cpp
 INTEGRAL_TEST_SOURCES = test_integral_increment.cpp
 DETAILED_TEST_SOURCES = test_integral_detailed.cpp
-WAIT_GATE_TEST_SOURCES = test_wait_gate.cpp
-FIRE_CHANNEL_TEST_SOURCES = test_fire_channel.cpp
-SAVED_MISSION_GUARD_TEST_SOURCES = test_saved_mission_guard.cpp
 NAV_ADAPTER_LOGIC_TEST_SOURCES = test_nav_adapter_logic.cpp
 GEO_PROJECTION_TEST_SOURCES = test_geo_projection.cpp
 PRECLAND_GATE_TEST_SOURCES = test_precland_gate_logic.cpp
@@ -25,9 +22,6 @@ PID_OBJECTS = advanced_pid_controller.o
 TEST_OBJECTS = test_advanced_pid_controller_standalone.o
 INTEGRAL_TEST_OBJECTS = test_integral_increment.o
 DETAILED_TEST_OBJECTS = test_integral_detailed.o
-WAIT_GATE_TEST_OBJECTS = test_wait_gate.o
-FIRE_CHANNEL_TEST_OBJECTS = test_fire_channel.o
-SAVED_MISSION_GUARD_TEST_OBJECTS = test_saved_mission_guard.o
 NAV_ADAPTER_LOGIC_TEST_OBJECTS = test_nav_adapter_logic.o
 GEO_PROJECTION_TEST_OBJECTS = test_geo_projection.o
 PRECLAND_GATE_TEST_OBJECTS = test_precland_gate_logic.o
@@ -36,9 +30,6 @@ PRECLAND_GATE_TEST_OBJECTS = test_precland_gate_logic.o
 TARGET = test_advanced_pid_controller_standalone
 INTEGRAL_TARGET = test_integral_increment
 DETAILED_TARGET = test_integral_detailed
-WAIT_GATE_TARGET = test_wait_gate
-FIRE_CHANNEL_TARGET = test_fire_channel
-SAVED_MISSION_GUARD_TARGET = test_saved_mission_guard
 NAV_ADAPTER_LOGIC_TARGET = test_nav_adapter_logic
 GEO_PROJECTION_TARGET = test_geo_projection
 PRECLAND_GATE_TARGET = test_precland_gate_logic
@@ -55,7 +46,8 @@ NTRIP_CLIENT_TARGET = test_ntrip_client
 SWARM_CAPS_TARGET = test_swarm_caps
 FCB_STATE_LOGIC_TARGET = test_fcb_state_logic
 
-.PHONY: all clean test run integral detailed wait-gate fire-channel saved-mission-guard nav-adapter-logic precland-gate rtcm-fragmenter
+
+.PHONY: all clean test run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter
 
 all: $(TARGET)
 
@@ -63,12 +55,8 @@ integral: $(INTEGRAL_TARGET)
 
 detailed: $(DETAILED_TARGET)
 
-wait-gate: $(WAIT_GATE_TARGET)
 
-# DE-0301: fire-channel edge + repeat-only leg-start broadcast (header-only)
-fire-channel: $(FIRE_CHANNEL_TARGET)
 
-saved-mission-guard: $(SAVED_MISSION_GUARD_TARGET)
 
 nav-adapter-logic: $(NAV_ADAPTER_LOGIC_TARGET)
 
@@ -160,13 +148,10 @@ $(INTEGRAL_TARGET): $(PID_OBJECTS) $(INTEGRAL_TEST_OBJECTS)
 $(DETAILED_TARGET): $(PID_OBJECTS) $(DETAILED_TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
 
-$(WAIT_GATE_TARGET): $(WAIT_GATE_TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
 
-$(FIRE_CHANNEL_TARGET): $(FIRE_CHANNEL_TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
 
-$(SAVED_MISSION_GUARD_TARGET): $(SAVED_MISSION_GUARD_TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^
 
 $(NAV_ADAPTER_LOGIC_TARGET): $(NAV_ADAPTER_LOGIC_TEST_OBJECTS)
@@ -190,14 +175,8 @@ $(INTEGRAL_TEST_OBJECTS): $(INTEGRAL_TEST_SOURCES)
 $(DETAILED_TEST_OBJECTS): $(DETAILED_TEST_SOURCES)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(DETAILED_TEST_SOURCES)
 
-$(WAIT_GATE_TEST_OBJECTS): $(WAIT_GATE_TEST_SOURCES)
-	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(WAIT_GATE_TEST_SOURCES)
 
-$(FIRE_CHANNEL_TEST_OBJECTS): $(FIRE_CHANNEL_TEST_SOURCES)
-	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(FIRE_CHANNEL_TEST_SOURCES)
 
-$(SAVED_MISSION_GUARD_TEST_OBJECTS): $(SAVED_MISSION_GUARD_TEST_SOURCES)
-	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(SAVED_MISSION_GUARD_TEST_SOURCES)
 
 $(NAV_ADAPTER_LOGIC_TEST_OBJECTS): $(NAV_ADAPTER_LOGIC_TEST_SOURCES)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(NAV_ADAPTER_LOGIC_TEST_SOURCES)
@@ -219,14 +198,8 @@ run-integral: $(INTEGRAL_TARGET)
 run-detailed: $(DETAILED_TARGET)
 	./$(DETAILED_TARGET)
 
-run-wait-gate: $(WAIT_GATE_TARGET)
-	./$(WAIT_GATE_TARGET)
 
-run-fire-channel: $(FIRE_CHANNEL_TARGET)
-	./$(FIRE_CHANNEL_TARGET)
 
-run-saved-mission-guard: $(SAVED_MISSION_GUARD_TARGET)
-	./$(SAVED_MISSION_GUARD_TARGET)
 
 run-nav-adapter-logic: $(NAV_ADAPTER_LOGIC_TARGET)
 	./$(NAV_ADAPTER_LOGIC_TARGET)
@@ -273,7 +246,7 @@ run-ntrip-client: $(NTRIP_CLIENT_TARGET)
 run: test
 
 clean:
-	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(WAIT_GATE_TEST_OBJECTS) $(FIRE_CHANNEL_TEST_OBJECTS) $(SAVED_MISSION_GUARD_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(WAIT_GATE_TARGET) $(FIRE_CHANNEL_TARGET) $(SAVED_MISSION_GUARD_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET) $(SWARM_CAPS_TARGET) $(NTRIP_CLIENT_TARGET)
+	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET) $(SWARM_CAPS_TARGET) $(NTRIP_CLIENT_TARGET)
 
 # Help target
 help:
@@ -284,9 +257,6 @@ help:
 	@echo "  test         - Build and run main tests"
 	@echo "  run-integral - Build and run integral increment test"
 	@echo "  run-detailed - Build and run detailed integral test"
-	@echo "  run-wait-gate - Build and run wait-gate release test"
-	@echo "  run-fire-channel - Build and run fire-channel edge test"
-	@echo "  run-saved-mission-guard - Build and run saved-mission guard test"
 	@echo "  run-payload-gripper - Build and run FC gripper ack/advert test"
 	@echo "  run-command-ack - Build and run the COMMAND_ACK routing test"
 	@echo "  rtcm-fragmenter - Build the RTCM3 fragmenter test (MV-0025)"

@@ -40,14 +40,6 @@
 }
 ```
 
-#### Event Channels
-```json
-{
-    "event_fire_channel": 16,     // Channel for firing events
-    "event_wait_channel": 15      // Channel for waiting events
-}
-```
-
 #### MAVLink Optimization
 ```json
 {

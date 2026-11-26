@@ -234,7 +234,7 @@ file(GLOB folder_gnss "./src/gnss/*.cpp")
 
 set(files ${folder_src} ${folder_udpproxy} ${folder_uavos} ${folder_uavos1} ${folder_uavos2} ${folder_helpers}
  ${folder_mission} ${folder_geofence}  ${folder_swarm}
- ${folder_sdk} ${folder_sdk_helper} ${folder_sdk_tlog} ${folder_tracking} ${folder_precland} ${folder_general_mission_planner} ${folder_de_pilot} ${folder_geo} ${folder_payload} ${folder_fcio} ${folder_gnss})
+ ${folder_sdk} ${folder_sdk_helper} ${folder_sdk_tlog} ${folder_tracking} ${folder_precland} ${folder_de_pilot} ${folder_geo} ${folder_payload} ${folder_fcio} ${folder_gnss})
 
 include_directories(${PROJECT_SOURCE_DIR}/3rdparty)
 include_directories (${PROJECT_SOURCE_DIR}/mavlink_sdk/src)

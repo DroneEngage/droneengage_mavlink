@@ -86,9 +86,6 @@ namespace geofence
                 int getIndexOfPartyInGeoFence (const std::string& party_id, const GEO_FENCE_STRUCT *geo_fence_struct) const;
                 
             public:
-            
-                void uploadFencesIntoSystem (const std::string& mission_text);
-                void uploadFencesIntoSystem (const Json_de& plan_object);
                 
                 void updateGeoFenceHitStatus();
                 
