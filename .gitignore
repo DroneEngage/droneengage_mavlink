@@ -79,3 +79,4 @@ src/test/test_swarm_caps
 src/test/test_fire_channel
 src/test/test_saved_mission_guard
 src/test/test_wait_gate
+src/test/test_tracking_safety_logic

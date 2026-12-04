@@ -64,9 +64,11 @@ private:
   TrackingPhase m_phase = PHASE_IDLE;
   
   // Configuration parameters
-  bool m_auto_enable_on_detection = true;
+  // GL-0404 A2: a detection must never start the motors on its own -
+  // auto-engage is off unless the operator enables it in the config
+  bool m_auto_enable_on_detection = false;
   uint64_t m_tracking_timeout_us = 5000000; // 5 seconds timeout
-  uint64_t m_last_tracking_update_time = 0;
+  uint64_t m_last_tracking_update_time_us = 0; // same monotonic us clock as the timeout
 };
 
 } // namespace depilot

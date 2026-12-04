@@ -1,4 +1,5 @@
 #include "fcb_de_pilot_tracking.hpp"
+#include "fcb_de_pilot_tracking_logic.hpp"
 #include "fcb_de_pilot_yaw_control.hpp"
 #include "../de_common/de_databus/configFile.hpp"
 #include "../de_common/helpers/colors.hpp"
@@ -25,7 +26,7 @@ void CDEPilotTracking::init() {
   m_phase_start_time = get_time_usec_monotonic() / 1000;
   m_last_update_time = m_phase_start_time;
   m_generic_phase = static_cast<int>(m_phase);
-  m_last_tracking_update_time = 0;
+  m_last_tracking_update_time_us = 0;
 
   // Initialize the tracking manager
   de::fcb::tracking::CTrackingManager::getInstance().init();
@@ -50,15 +51,16 @@ void CDEPilotTracking::update() {
   const uint64_t now = get_time_usec_monotonic();
 
   // Check for tracking timeout (no tracking updates for specified time)
-  if (m_last_tracking_update_time > 0) {
-    uint64_t current_time = get_time_usec_monotonic() / 1000;
-    if (current_time - m_last_tracking_update_time > m_tracking_timeout_us) {
-      std::cout << _INFO_CONSOLE_BOLD_TEXT 
-                << "DEPilotTracking: Timeout, stopping tracking" 
-                << _NORMAL_CONSOLE_TEXT_ << std::endl;
-      setActive(false);
-      return;
-    }
+  // GL-0404 A4: both values are microseconds on the same monotonic clock,
+  // so the configured timeout is really 5 s and not 5000 s
+  if (trackingTimedOut(static_cast<int64_t>(now),
+                       static_cast<int64_t>(m_last_tracking_update_time_us),
+                       static_cast<int64_t>(m_tracking_timeout_us))) {
+    std::cout << _INFO_CONSOLE_BOLD_TEXT 
+              << "DEPilotTracking: Timeout, stopping tracking" 
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    setActive(false);
+    return;
   }
 
   // Update phase based on tracking status and arm status
@@ -66,18 +68,20 @@ void CDEPilotTracking::update() {
   
   switch (m_phase) {
     case PHASE_ARM_CHECK: {
+      // GL-0404 A2: the tracking path never arms the vehicle. A start
+      // request is refused up front in startTracking(); this phase only
+      // survives as a safety net - a disarmed vehicle stops tracking.
       if (!vehicle_info.is_armed) {
-        std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPILOT: Auto-arming for tracking..." 
+        std::cout << _INFO_CONSOLE_BOLD_TEXT 
+                  << "DEPilotTracking: vehicle not armed, stopping tracking" 
                   << _NORMAL_CONSOLE_TEXT_ << std::endl;
-        // Auto-arm the drone when in DE_PILOT mode and receiving tracking command
-        const bool force_arm = !mavlinksdk::CVehicle::getInstance().isReadyToArm();
-        mavlinksdk::CMavlinkCommand::getInstance().doArmDisarm(true, force_arm);
-        return; // Wait for next update cycle to check arm status
+        setActive(false);
+        return;
       }
       std::cout << _SUCCESS_CONSOLE_TEXT_ << "DEPILOT: Armed, ready for tracking..." 
                 << _NORMAL_CONSOLE_TEXT_ << std::endl;
       
-      // After arming, move to ARMED state to initialize tracking in next cycle
+      // Move to ARMED state to initialize tracking in next cycle
       m_phase = PHASE_ARMED;
       m_phase_start_time = now;
       m_generic_phase = static_cast<int>(m_phase);
@@ -113,7 +117,7 @@ void CDEPilotTracking::update() {
         m_active = false;
         m_phase = PHASE_IDLE;
         m_generic_phase = static_cast<int>(m_phase);
-        m_last_tracking_update_time = 0;
+        m_last_tracking_update_time_us = 0;
         std::cout << _INFO_CONSOLE_BOLD_TEXT 
                   << "DEPilotTracking: Stopped" 
                   << _NORMAL_CONSOLE_TEXT_ << std::endl;
@@ -132,7 +136,7 @@ void CDEPilotTracking::uninit() {
   m_active = false;
   m_phase = PHASE_IDLE;
   m_generic_phase = static_cast<int>(m_phase);
-  m_last_tracking_update_time = 0;
+  m_last_tracking_update_time_us = 0;
 
   std::cout << _INFO_CONSOLE_BOLD_TEXT 
             << "DEPilotTracking: Uninitialized" 
@@ -196,16 +200,16 @@ bool CDEPilotTracking::getActive() const {
 }
 
 bool CDEPilotTracking::isCompleted() {
-  // Tracking operation is never "completed" in the traditional sense
-  // It's a continuous operation that can be stopped but doesn't have a completion state
-  return false;
+  // Tracking runs until it stops; a stopped (or refused) tracking reports
+  // completed so the manager can fall back to STABILIZATION
+  return !m_active && (m_phase == PHASE_IDLE);
 }
 
 // Class-specific interface
 void CDEPilotTracking::startTracking() {
   if (m_phase == PHASE_IDLE) {
     m_phase_start_time = get_time_usec_monotonic() / 1000;
-    m_last_tracking_update_time = 0;
+    m_last_tracking_update_time_us = 0;
     
     de::fcb::CFCBMain &fcbMain = de::fcb::CFCBMain::getInstance();
     const ANDRUAV_VEHICLE_INFO &vehicle_info = fcbMain.getAndruavVehicleInfo();
@@ -216,14 +220,24 @@ void CDEPilotTracking::startTracking() {
     std::cout << "  - Armed: " << (vehicle_info.is_armed ? "YES" : "NO") << std::endl;
     std::cout << "  - Flying: " << (vehicle_info.is_flying ? "YES" : "NO") << std::endl;
 
-    // Always start with arm check if not armed
-    if (!vehicle_info.is_armed) {
-      m_phase = PHASE_ARM_CHECK;
-      std::cout << "  - Starting with arm check phase" << std::endl;
-    } else {
-      m_phase = PHASE_ARMED;
-      std::cout << "  - Already armed, proceeding to initialization" << std::endl;
+    // GL-0404 A2: tracking only starts on a vehicle that is already armed
+    // and in the air - the tracking path never arms the motors
+    if (!trackingMayStart(vehicle_info.is_armed, vehicle_info.is_flying)) {
+      m_active = false;
+      std::cout << _INFO_CONSOLE_BOLD_TEXT 
+                << "DEPilotTracking: Refused - vehicle is not armed and flying" 
+                << _NORMAL_CONSOLE_TEXT_ << std::endl;
+      de::comm::CFacade_Base::getInstance().sendErrorMessage(
+          std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
+          ERROR_USER_DEFINED,
+          ERROR_TYPE_ERROR_MODULE,
+          NOTIFICATION_TYPE_INFO,
+          "DE-Pilot: Tracking refused - vehicle is not armed and in the air");
+      return;
     }
+
+    m_phase = PHASE_ARMED;
+    std::cout << "  - Armed and flying, proceeding to initialization" << std::endl;
     
     m_generic_phase = static_cast<int>(m_phase);
   }
@@ -235,7 +249,7 @@ void CDEPilotTracking::stopTracking() {
         TrackingTarget_STATUS_TRACKING_STOPPED, TRACKING_CAMERA_DIRECTION_FRONT, false);
     m_phase = PHASE_IDLE;
     m_generic_phase = static_cast<int>(m_phase);
-    m_last_tracking_update_time = 0;
+    m_last_tracking_update_time_us = 0;
     
     std::cout << _INFO_CONSOLE_BOLD_TEXT 
               << "DEPilotTracking: Stopping tracking" 
@@ -248,15 +262,21 @@ bool CDEPilotTracking::isTrackingActive() const {
 }
 
 void CDEPilotTracking::updateTrackingTimestamp() {
-  m_last_tracking_update_time = get_time_usec_monotonic() / 1000;
+  m_last_tracking_update_time_us = get_time_usec_monotonic();
 }
 
 void CDEPilotTracking::processTrackingData(double x_ratio, double yz_ratio) {
   // Update timestamp to indicate we received tracking data
   updateTrackingTimestamp();
   
-  // Auto-enable tracking if configured and currently idle
-  if (m_auto_enable_on_detection && m_phase == PHASE_IDLE && !m_active) {
+  // Auto-enable tracking if configured and currently idle - GL-0404 A2:
+  // a detection may only engage tracking on a vehicle that is already
+  // armed and in the air; it never arms the motors
+  const ANDRUAV_VEHICLE_INFO &vehicle_info = m_fcbMain.getAndruavVehicleInfo();
+  if (m_phase == PHASE_IDLE && !m_active &&
+      trackingDetectionMayAutoStart(m_auto_enable_on_detection,
+                                    vehicle_info.is_armed,
+                                    vehicle_info.is_flying)) {
     // Use pilot manager to properly select tracking operation
     CDEPilotManager::getInstance().do_Tracking();
   }

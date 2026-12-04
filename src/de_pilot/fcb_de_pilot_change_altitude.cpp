@@ -351,9 +351,9 @@ void CDEPilotChangeAltitude::updateTakeoff() {
             if (!vehicle_info.is_armed) {
                 std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPILOT: Auto-arming for climb..." 
                           << _NORMAL_CONSOLE_TEXT_ << std::endl;
-                // Auto-arm the drone when in DE_PILOT mode and receiving CLIMB command
-                const bool force_arm = !mavlinksdk::CVehicle::getInstance().isReadyToArm();
-                mavlinksdk::CMavlinkCommand::getInstance().doArmDisarm(true, force_arm);
+                // Arm the drone on an operator CLIMB command - GL-0404 A1:
+                // never force the arm; the FC pre-arm checks decide
+                mavlinksdk::CMavlinkCommand::getInstance().doArmDisarm(true, false);
                 return; // Wait for next update cycle to check arm status
             }
             std::cout << _SUCCESS_CONSOLE_TEXT_ << "DEPILOT: Armed, ready for altitude change..." 

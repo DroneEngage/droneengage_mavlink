@@ -1,4 +1,5 @@
 #include "fcb_de_pilot_manager.hpp"
+#include "fcb_de_pilot_tracking_logic.hpp"
 
 #include "../de_common/helpers/colors.hpp"
 #include "../de_common/de_databus/sync_fire_events.hpp"
@@ -17,6 +18,9 @@
 namespace de {
 namespace fcb {
 namespace depilot {
+
+// the pure tracking decisions share the DRONEENGAGE_PILOT_OPERATION enum
+static_assert(TRACKING_STOP_OP_STABILIZATION == DEPILOT_OP_STABILIZATION);
 
 void CDEPilotManager::init() {
   // Initialize all pilot operations
@@ -257,8 +261,14 @@ void CDEPilotManager::updateOperations() {
                   << "DEPilotManager: Operation " << operation->getName()
                   << " completed with no queue - checking fallback"
                   << _NORMAL_CONSOLE_TEXT_ << std::endl;
-        if (current_op == DEPILOT_OP_CHANGE_ALTITUDE ||
-            current_op == DEPILOT_OP_TRACKING) {
+        if (current_op == DEPILOT_OP_TRACKING) {
+          // GL-0404 A3: a stopped tracking hands control to a known owner -
+          // fall back to STABILIZATION and give RC control back
+          const TrackingStopDecision stop_decision = trackingStoppedFallback();
+          setOperation(
+              static_cast<DRONEENGAGE_PILOT_OPERATION>(stop_decision.next_operation));
+          m_allow_RCControl = stop_decision.allow_rc_control;
+        } else if (current_op == DEPILOT_OP_CHANGE_ALTITUDE) {
           setOperation(DEPILOT_OP_STABILIZATION);
         }
       }
