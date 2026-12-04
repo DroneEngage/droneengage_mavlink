@@ -471,10 +471,11 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
     const bool enqueue = (validateField(cmd, "q", Json_de::value_t::boolean))? cmd["q"].get<bool>():false;
     const int time_duration_ms = (validateField(cmd, "d", Json_de::value_t::number_unsigned))? cmd["d"].get<int>():0;
     const int de_mode = (validateField(cmd, "m", Json_de::value_t::number_unsigned))? cmd["m"].get<int>():static_cast<int>(DEPILOT_OP_DISABLED);
-    const double de_yaw_deg = (validateField(cmd, "y", Json_de::value_t::number_float)|| validateField(cmd, "y", Json_de::value_t::number_unsigned))? cmd["y"].get<double>():0.0f;
+    // B7: a yaw applies only when the "y" field was received - a yaw of
+    // 0 is a valid target, so field presence decides, not the value.
+    const bool de_yaw_received = (validateField(cmd, "y", Json_de::value_t::number_float)|| validateField(cmd, "y", Json_de::value_t::number_unsigned));
+    const double de_yaw_deg = de_yaw_received ? cmd["y"].get<double>() : 0.0f;
     const double target_altitude_m = (validateField(cmd, "l", Json_de::value_t::number_float) || validateField(cmd, "l", Json_de::value_t::number_unsigned))? cmd["l"].get<double>():0.0f;
-
-    UNUSED(de_yaw_deg);
 
     if (validateField(cmd, "e", Json_de::value_t::boolean))
     {
@@ -510,14 +511,15 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
           }
           break;
         }
-
-      if (de_yaw_deg!=0)
-      {
-          de::fcb::depilot::CDEPilotManager::getInstance().do_SetYaw(
-            de_yaw_deg, 30.0, false, false);
-      }
     }
-  
+
+    // B7: a yaw is accepted with or without a mode "m" in the message
+    if (de_yaw_received)
+    {
+        de::fcb::depilot::CDEPilotManager::getInstance().do_SetYaw(
+          de_yaw_deg, 30.0, false, false);
+    }
+
 
   } break;
 

@@ -53,7 +53,7 @@ private:
     // Class-specific interface
     
     void updateTakeoff();
-    void abortTakeoff();
+    void abortAltitudeChange();
     bool isTakeoffComplete() const;
     bool isTakeoffActive() const;
     bool isAltitudeReached() const;
@@ -105,6 +105,11 @@ private:
     uint64_t m_climb_rate_check_time = 0;
     double m_current_climb_rate = 0.0;
     uint64_t m_zero_climb_rate_start_time = 0;  // Track when climb rate became zero
+
+    // Guided altitude command dedup (B10): the command goes out once per
+    // target altitude, not on every 100 ms update cycle
+    bool m_guided_altitude_command_sent = false;
+    double m_guided_command_altitude = 0.0;
     
     int16_t calculateThrottleAdjustment(double current_altitude);
     float calculateClimbRate(double current_altitude);

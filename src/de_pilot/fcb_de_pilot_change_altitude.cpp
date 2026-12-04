@@ -5,6 +5,7 @@
 #include <mavlink_sdk.h>
 #include <vehicle.h>
 #include "fcb_de_pilot_change_altitude.hpp"
+#include "fcb_de_pilot_altitude_logic.hpp"
 #include "fcb_de_pilot_yaw_control.hpp"
 #include "../fcb_main.hpp"
 #include "../de_common/helpers/colors.hpp"
@@ -41,6 +42,10 @@ void CDEPilotChangeAltitude::init() {
     m_climb_rate_check_time = 0;
     m_current_climb_rate = 0.0;
     m_zero_climb_rate_start_time = 0;
+
+    // Reset guided command dedup
+    m_guided_altitude_command_sent = false;
+    m_guided_command_altitude = 0.0;
 }
 
 void CDEPilotChangeAltitude::update() {
@@ -51,7 +56,7 @@ void CDEPilotChangeAltitude::update() {
 }
 
 void CDEPilotChangeAltitude::uninit() {
-    abortTakeoff();
+    abortAltitudeChange();
     m_active = false;
     m_phase = PHASE_IDLE;
     m_generic_phase = static_cast<int>(m_phase);
@@ -227,7 +232,11 @@ void CDEPilotChangeAltitude::startAltitudeChange(double target_altitude) {
     
     // Reset advanced PID controller for new altitude change
     m_throttle_pid_controller.reset();
-    
+
+    // New target - the guided command is due again once (B10)
+    m_guided_altitude_command_sent = false;
+    m_guided_command_altitude = 0.0;
+
     m_active = true;
 
     de::fcb::CFCBMain &fcbMain = de::fcb::CFCBMain::getInstance();
@@ -254,6 +263,9 @@ void CDEPilotChangeAltitude::startAltitudeChange(double target_altitude) {
 }
 
 void CDEPilotChangeAltitude::updateTakeoff() {
+    static_assert(static_cast<int>(PHASE_ABORTED) == ALTITUDE_PHASE_ABORTED,
+                  "fcb_de_pilot_altitude_logic.hpp literal out of sync");
+
     if (m_phase == PHASE_COMPLETE || m_phase == PHASE_ABORTED) {
         return;
     }
@@ -394,7 +406,7 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                 std::string target;
                 target = "_GD_";
                 std::string error_msg;
-                error_msg = "DE-Pilot: Altitude control timeout - failed to descend for " + 
+                error_msg = "DE-Pilot: Altitude control timeout - failed to descend for " +
                            std::to_string((int)((now - m_zero_climb_rate_start_time) / 1000000.0)) + " seconds";
                 de::comm::CFacade_Base::getInstance().sendErrorMessage(
                     target,
@@ -402,8 +414,11 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                     ERROR_TYPE_ERROR_MODULE,
                     NOTIFICATION_TYPE_WARNING,
                     error_msg);
-                
-                stopAltitudeControl();
+
+                // B13: a timed-out descend is a failure - report ABORTED
+                static_assert(altitudePhaseAfterTimeout() == ALTITUDE_PHASE_ABORTED,
+                              "fcb_de_pilot_altitude_logic.hpp literal out of sync");
+                abortAltitudeChange();
                 return;
             }
 
@@ -426,18 +441,29 @@ void CDEPilotChangeAltitude::updateTakeoff() {
 
             // Send control command based on mode
             if (vehicle_info.flying_mode == VEHICLE_MODE_GUIDED) {
-                // In GUIDED mode, use direct MAVLink changeAltitude command
-#ifdef DEBUG                
-                std::cout << "  - GUIDED mode: Sending changeAltitude(" << m_target_altitude << ") command" << std::endl;
-#endif                
-                mavlinksdk::CMavlinkCommand::getInstance().changeAltitude(m_target_altitude);
+                // B10: changeAltitude goes out once per target, not on
+                // every 100 ms cycle
+                if (guidedAltitudeCommandDue(m_target_altitude,
+                                             m_guided_command_altitude,
+                                             m_guided_altitude_command_sent)) {
+#ifdef DEBUG
+                    std::cout << "  - GUIDED mode: Sending changeAltitude(" << m_target_altitude << ") command" << std::endl;
+#endif
+                    mavlinksdk::CMavlinkCommand::getInstance().changeAltitude(m_target_altitude);
+                    m_guided_command_altitude = m_target_altitude;
+                    m_guided_altitude_command_sent = true;
+                }
+                // B11: a yaw target during a guided descend goes out as
+                // one CONDITION_YAW through the yaw control service
+                CDEPilotYawControl::getInstance().applyYawToRCChannels(
+                    nullptr, vehicle_info.flying_mode);
             } else {
                 // ALT-HOLD or STABILIZE - use RC override
                 int16_t throttle_adj = calculateThrottleAdjustment(current_altitude);
-#ifdef DEBUG                
+#ifdef DEBUG
                 std::cout << "  - Manual mode: Calculated throttle adjustment: " << throttle_adj << std::endl;
                 std::cout << "  - Manual mode: Sending throttle PWM: " << (1500 + throttle_adj) << std::endl;
-#endif                
+#endif
                 uint16_t rc_channels[RC_CHANNELS_MAX];
                 std::fill_n(rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
                 const RCMAP_CHANNELS_MAP_INFO_STRUCT rc_map = fcbMain.getRCChannelsMapInfo();
@@ -446,6 +472,10 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                 rc_channels[rc_map.rcmap_roll] = 1500;
                 rc_channels[rc_map.rcmap_pitch] = 1500;
                 rc_channels[rc_map.rcmap_yaw] = 1500;
+                // B11: an active yaw target steers the yaw channel - the
+                // operation declares isYawSupported()
+                CDEPilotYawControl::getInstance().applyYawToRCChannels(
+                    rc_channels, vehicle_info.flying_mode);
                 mavlinksdk::CMavlinkCommand::getInstance().sendRCChannels2(
                     rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
             }
@@ -487,8 +517,8 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                     NOTIFICATION_TYPE_WARNING,
                     error_msg);
                 
-                // abortTakeoff() will send 1500 to maintain current altitude
-                abortTakeoff();
+                // abortAltitudeChange() will send 1500 to maintain current altitude
+                abortAltitudeChange();
                 return;
             }
 
@@ -537,15 +567,35 @@ void CDEPilotChangeAltitude::updateTakeoff() {
 
             // Send control command based on mode
             if (vehicle_info.flying_mode == VEHICLE_MODE_GUIDED) {
-                // In GUIDED mode, use direct MAVLink takeOff command
-#ifdef DEBUG                
-                std::cout << "  - GUIDED mode: Sending takeOff(" << m_target_altitude << ") command" << std::endl;
-#endif                
-                mavlinksdk::CMavlinkCommand::getInstance().takeOff(m_target_altitude);
+                // B10: NAV_TAKEOFF lifts off from the ground only - in the
+                // air the FC refuses it and the climb ends in a timeout.
+                // Send the command once per target, not every 100 ms.
+                if (guidedAltitudeCommandDue(m_target_altitude,
+                                             m_guided_command_altitude,
+                                             m_guided_altitude_command_sent)) {
+                    const GuidedAltitudeCommand guided_cmd =
+                        guidedAltitudeCommand(vehicle_info.is_flying);
+#ifdef DEBUG
+                    std::cout << "  - GUIDED mode: Sending "
+                              << (guided_cmd == GUIDED_ALTITUDE_CMD_CHANGE_ALTITUDE ? "changeAltitude" : "takeOff")
+                              << "(" << m_target_altitude << ") command" << std::endl;
+#endif
+                    if (guided_cmd == GUIDED_ALTITUDE_CMD_CHANGE_ALTITUDE) {
+                        mavlinksdk::CMavlinkCommand::getInstance().changeAltitude(m_target_altitude);
+                    } else {
+                        mavlinksdk::CMavlinkCommand::getInstance().takeOff(m_target_altitude);
+                    }
+                    m_guided_command_altitude = m_target_altitude;
+                    m_guided_altitude_command_sent = true;
+                }
+                // B11: a yaw target during a guided climb goes out as
+                // one CONDITION_YAW through the yaw control service
+                CDEPilotYawControl::getInstance().applyYawToRCChannels(
+                    nullptr, vehicle_info.flying_mode);
             } else {
                 // ALT-HOLD or STABILIZE - use RC override
                 int16_t throttle_adj = calculateThrottleAdjustment(current_altitude);
-#ifdef DEBUG                
+#ifdef DEBUG
                 std::cout << "  - Manual mode: Calculated throttle adjustment: " << throttle_adj << std::endl;
                 std::cout << "  - Manual mode: Sending throttle PWM: " << (1500 + throttle_adj) << std::endl;
 #endif
@@ -558,6 +608,10 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                 rc_channels[rc_map.rcmap_roll] = 1500;
                 rc_channels[rc_map.rcmap_pitch] = 1500;
                 rc_channels[rc_map.rcmap_yaw] = 1500;
+                // B11: an active yaw target steers the yaw channel - the
+                // operation declares isYawSupported()
+                CDEPilotYawControl::getInstance().applyYawToRCChannels(
+                    rc_channels, vehicle_info.flying_mode);
                 mavlinksdk::CMavlinkCommand::getInstance().sendRCChannels2(
                     rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
             }
@@ -574,10 +628,10 @@ void CDEPilotChangeAltitude::updateTakeoff() {
     }
 }
 
-void CDEPilotChangeAltitude::abortTakeoff() {
-    
-    
-    std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "DEPILOT: Aborting takeoff" 
+void CDEPilotChangeAltitude::abortAltitudeChange() {
+
+
+    std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "DEPILOT: Aborting altitude change"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
     
     m_phase = PHASE_ABORTED;

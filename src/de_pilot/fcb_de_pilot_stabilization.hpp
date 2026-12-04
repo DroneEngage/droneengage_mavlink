@@ -57,6 +57,7 @@ private:
   // m_generic_phase, m_phase_start_time, m_last_update_time)
   StabilizationPhase m_phase = PHASE_IDLE;
   uint64_t m_stabilize_duration_ms = 0; // 0 = infinite stabilization
+  uint64_t m_arm_wait_start_time = 0;   // us monotonic; 0 = not waiting
 };
 
 } // namespace depilot

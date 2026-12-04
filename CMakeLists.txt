@@ -33,7 +33,7 @@ set(VERSION_FILE "${CMAKE_SOURCE_DIR}/.version")
 # Manually set major, minor, and bugfix versions (you can change these)
 set(MAJOR_VERSION 7)
 set(MINOR_VERSION 5)
-set(BUGFIX_VERSION 37)
+set(BUGFIX_VERSION 38)
 
 
 # de_common sync check: the vendored submodule must contain the commit

@@ -1,4 +1,5 @@
 #include "fcb_de_pilot_yaw_control.hpp"
+#include "fcb_de_pilot_yaw_logic.hpp"
 #include "../de_common/de_databus/configFile.hpp"
 #include "../de_common/helpers/colors.hpp"
 #include "../de_common/helpers/helpers.hpp"
@@ -26,6 +27,8 @@ void CDEPilotYawControl::init() {
 
   m_yaw_control_enabled = false;
   m_target_yaw_angle = 0.0;
+  m_target_yaw_rate = 0.0;
+  m_yaw_command_sent = false;
 
   m_yaw_pid_controller.reset();
 
@@ -44,6 +47,8 @@ void CDEPilotYawControl::update() {
 void CDEPilotYawControl::uninit() {
   m_yaw_control_enabled = false;
   m_target_yaw_angle = 0.0;
+  m_target_yaw_rate = 0.0;
+  m_yaw_command_sent = false;
   m_active = false;
   m_phase = PHASE_IDLE;
   m_generic_phase = static_cast<int>(m_phase);
@@ -196,9 +201,21 @@ void CDEPilotYawControl::setYawTarget(double angle, double rate, bool is_clockwi
     return;
   }
   
-  m_target_yaw_angle = angle;
+  // B7: resolve a relative request to an absolute heading once, here -
+  // target = heading at request + angle (sign from is_clockwise). The
+  // GUIDED command and the RC loop then steer one fixed heading and the
+  // angle is never added again.
+  double heading_at_request_deg = 0.0;
+  if (is_relative) {
+    const auto &attitude = mavlinksdk::CVehicle::getInstance().getMsgAttitude();
+    heading_at_request_deg = wrapAngleRad(attitude.yaw) * 180.0 / M_PI;
+  }
+  m_target_yaw_angle = resolveYawTargetDeg(angle, heading_at_request_deg,
+                                           is_clockwise, is_relative);
+  m_target_yaw_rate = rate; // B7: the requested rate is the limit
   m_is_clockwise = is_clockwise;
   m_is_relative = is_relative;
+  m_yaw_command_sent = false; // B7: new target - send CONDITION_YAW once
   m_yaw_control_enabled = true;
   m_active = true;
   m_phase = PHASE_ACTIVE;
@@ -216,6 +233,8 @@ void CDEPilotYawControl::setYawTarget(double angle, double rate, bool is_clockwi
 void CDEPilotYawControl::clearYawTarget() {
   m_yaw_control_enabled = false;
   m_target_yaw_angle = 0.0;
+  m_target_yaw_rate = 0.0;
+  m_yaw_command_sent = false;
   m_active = false;
   m_phase = PHASE_IDLE;
   m_generic_phase = static_cast<int>(m_phase);
@@ -300,27 +319,13 @@ void CDEPilotYawControl::applyYawToRCChannels(uint16_t rc_channels[], int flying
 
   if (flying_mode != VEHICLE_MODE_GUIDED && flying_mode != VEHICLE_MODE_BRAKE) {
     const auto &attitude = mavlinksdk::CVehicle::getInstance().getMsgAttitude();
-    double current_heading = attitude.yaw;
+    const double current_heading = wrapAngleRad(attitude.yaw);
 
-    while (current_heading < 0)
-      current_heading += 2 * M_PI;
-    while (current_heading >= 2 * M_PI)
-      current_heading -= 2 * M_PI;
+    // B7: m_target_yaw_angle is already the resolved absolute heading -
+    // a relative request was folded into it in setYawTarget.
+    const double target_heading = wrapAngleRad(m_target_yaw_angle * M_PI / 180.0);
 
-    double target_angle_rad = m_target_yaw_angle * M_PI / 180.0;
-    double target_heading = target_angle_rad;
-
-    while (target_heading < 0)
-      target_heading += 2 * M_PI;
-    while (target_heading >= 2 * M_PI)
-      target_heading -= 2 * M_PI;
-
-    double angle_error = target_heading - current_heading;
-
-    while (angle_error > M_PI)
-      angle_error -= 2 * M_PI;
-    while (angle_error < -M_PI)
-      angle_error += 2 * M_PI;
+    const double angle_error = angleErrorRad(target_heading - current_heading);
 
     int16_t pwm = 1500;
     double pid_output = 0.0;
@@ -344,12 +349,7 @@ void CDEPilotYawControl::applyYawToRCChannels(uint16_t rc_channels[], int flying
       // The sqrt_controller already handles angle-to-rate conversion
       pid_output = m_yaw_pid_controller.calculate(rate_error, desired_yaw_rate);
 
-      pwm = 1500 + (int16_t)pid_output;
-
-      if (pwm > 1800)
-        pwm = 1800;
-      if (pwm < 1200)
-        pwm = 1200;
+      pwm = yawPwmFromPidOutput(pid_output);
     }
 
 #ifdef DEBUG
@@ -369,11 +369,18 @@ void CDEPilotYawControl::applyYawToRCChannels(uint16_t rc_channels[], int flying
 #ifdef DEBUG
     std::cout << "  - YAW Control (MAVLink): angle=" << m_target_yaw_angle << std::endl;
 #endif
-    double target_angle_rad = m_target_yaw_angle * M_PI / 180.0;
-    double turn_rate_rad = m_default_yaw_rate * M_PI / 180.0;
+    // B7: CONDITION_YAW goes out once per target - repeating it every
+    // cycle re-adds the angle and spins the drone. The target is already
+    // resolved to an absolute heading, and the command takes degrees.
+    if (yawCommandDue(m_yaw_command_sent)) {
+      const double target_angle_deg = m_target_yaw_angle;
+      const double turn_rate_deg =
+          effectiveYawRateDeg(m_target_yaw_rate, m_default_yaw_rate);
 
-    mavlinksdk::CMavlinkCommand::getInstance().setYawCondition(
-        target_angle_rad, turn_rate_rad, m_is_clockwise, m_is_relative);
+      mavlinksdk::CMavlinkCommand::getInstance().setYawCondition(
+          target_angle_deg, turn_rate_deg, m_is_clockwise, false);
+      m_yaw_command_sent = true;
+    }
   }
 }
 
@@ -381,7 +388,7 @@ std::string CDEPilotYawControl::getEventContext() const {
   std::ostringstream oss;
   oss << "{"
       << "\"angle\":" << m_target_yaw_angle << ","
-      << "\"rate\":" << m_default_yaw_rate << ","
+      << "\"rate\":" << effectiveYawRateDeg(m_target_yaw_rate, m_default_yaw_rate) << ","
       << "\"is_clockwise\":" << (m_is_clockwise ? "true" : "false") << ","
       << "\"is_relative\":" << (m_is_relative ? "true" : "false")
       << "}";
@@ -392,7 +399,8 @@ float CDEPilotYawControl::calculateDesiredYawRate(double angle_error_rad) const 
   const double error = angle_error_rad * 180.0 / M_PI;
   const double p_gain = m_yaw_p;
   const double max_accel = m_yaw_max_accel;
-  const double max_rate = m_default_yaw_rate;
+  // B7: the requested rate is the limit; 0 falls back to the default
+  const double max_rate = effectiveYawRateDeg(m_target_yaw_rate, m_default_yaw_rate);
       
   double desired_rate_deg = CAdvancedPIDController::sqrt_controller(
       error, p_gain, max_accel, max_rate);

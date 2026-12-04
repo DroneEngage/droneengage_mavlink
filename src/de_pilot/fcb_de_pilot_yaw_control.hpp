@@ -72,9 +72,11 @@ private:
 
   // Yaw control member variables
   bool m_yaw_control_enabled = false;
-  double m_target_yaw_angle = 0.0;
+  double m_target_yaw_angle = 0.0; // absolute target heading, deg - a relative request resolves at request time
+  double m_target_yaw_rate = 0.0;  // requested rate limit, deg/s (0 = use m_default_yaw_rate)
   bool m_is_clockwise = true;      // Direction: true = clockwise, false = counter-clockwise
   bool m_is_relative = false;      // Mode: true = relative, false = absolute
+  bool m_yaw_command_sent = false; // CONDITION_YAW already sent for the current target
 
   // Advanced PID controller for yaw control
   CAdvancedPIDController m_yaw_pid_controller;

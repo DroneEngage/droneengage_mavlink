@@ -1,4 +1,5 @@
 #include "fcb_de_pilot_stabilization.hpp"
+#include "fcb_de_pilot_altitude_logic.hpp"
 #include "fcb_de_pilot_yaw_control.hpp"
 #include "../de_common/de_databus/configFile.hpp"
 #include "../de_common/helpers/colors.hpp"
@@ -270,10 +271,9 @@ void CDEPilotStabilization::updateStabilization() {
     std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPILOT: Waiting for arm..."
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
     // Only send error message if we've been waiting for more than 10 seconds
-    static uint64_t arm_wait_start_time = 0;
-    if (arm_wait_start_time == 0) {
-      arm_wait_start_time = now;
-    } else if ((now - arm_wait_start_time) > 20000000) { // 10 seconds
+    if (m_arm_wait_start_time == 0) {
+      m_arm_wait_start_time = now;
+    } else if (armWaitWarnDue(now, m_arm_wait_start_time)) { // 10 seconds
       std::string target;
       target = "_GD_";
       std::string error_msg;
@@ -284,17 +284,14 @@ void CDEPilotStabilization::updateStabilization() {
           ERROR_TYPE_ERROR_MODULE,
           NOTIFICATION_TYPE_INFO,
           error_msg);
-      arm_wait_start_time = now; // Reset timer to avoid spam
+      m_arm_wait_start_time = now; // Reset timer to avoid spam
     }
     return;
-  } else {
-    // Reset arm wait timer when armed
-    static uint64_t *arm_wait_start_time = nullptr;
-    if (arm_wait_start_time == nullptr) {
-      arm_wait_start_time = new uint64_t(0);
-    }
-    *arm_wait_start_time = 0;
   }
+
+  // Armed again - reset the arm-wait timer (B12: the old else branch
+  // reset a leaked heap variable, not the timer)
+  m_arm_wait_start_time = 0;
 
   
   switch (m_phase) {
