@@ -47,6 +47,7 @@ NTRIP_CLIENT_TARGET = test_ntrip_client
 SWARM_CAPS_TARGET = test_swarm_caps
 FCB_STATE_LOGIC_TARGET = test_fcb_state_logic
 TRACKING_SAFETY_TARGET = test_tracking_safety_logic
+TRACKING_GEOMETRY_TARGET = test_tracking_geometry
 
 
 .PHONY: all clean test run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter
@@ -97,6 +98,13 @@ tracking-safety: $(TRACKING_SAFETY_TARGET)
 
 $(TRACKING_SAFETY_TARGET): test_tracking_safety_logic.cpp ../de_pilot/fcb_de_pilot_tracking_logic.hpp
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ test_tracking_safety_logic.cpp
+
+# MV-0032: image offset -> level-frame bearing
+# (tracking/fcb_tracking_geometry.hpp), header-only
+tracking-geometry: $(TRACKING_GEOMETRY_TARGET)
+
+$(TRACKING_GEOMETRY_TARGET): test_tracking_geometry.cpp ../tracking/fcb_tracking_geometry.hpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ test_tracking_geometry.cpp
 
 # RTCM3 stream parser + GPS_RTCM_DATA fragmenter (MV-0025), header-only
 rtcm-fragmenter: $(RTCM_FRAGMENTER_TARGET)
@@ -204,11 +212,12 @@ $(GEO_PROJECTION_TEST_OBJECTS): $(GEO_PROJECTION_TEST_SOURCES)
 $(PRECLAND_GATE_TEST_OBJECTS): $(PRECLAND_GATE_TEST_SOURCES)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(PRECLAND_GATE_TEST_SOURCES)
 
-test: $(TARGET) $(FCIO_TARGET) $(SWARM_CAPS_TARGET) $(TRACKING_SAFETY_TARGET)
+test: $(TARGET) $(FCIO_TARGET) $(SWARM_CAPS_TARGET) $(TRACKING_SAFETY_TARGET) $(TRACKING_GEOMETRY_TARGET)
 	./$(TARGET)
 	./$(FCIO_TARGET)
 	./$(SWARM_CAPS_TARGET)
 	./$(TRACKING_SAFETY_TARGET)
+	./$(TRACKING_GEOMETRY_TARGET)
 
 run-integral: $(INTEGRAL_TARGET)
 	./$(INTEGRAL_TARGET)
