@@ -131,6 +131,12 @@ void CFCBMain::OnMessageReceived(const de::comm::CUDPProxy *udp_proxy,
       continue;
     }
     noteProxyMissionWrite(mavlink_message, now);
+    if (m_fc_signer.isReady()) {
+      // FC-leg signing: the parsed GCS frame is not repacked on send, so
+      // it is re-stamped here - an unsigned or GCS-keyed frame would be
+      // dropped by the FC.
+      m_fc_signer.signMessage(mavlink_message);
+    }
     mavlinksdk::CMavlinkCommand::getInstance().sendNative(mavlink_message);
   }
 }
@@ -196,6 +202,83 @@ int CFCBMain::getConnectionType() const {
     return CONNECTION_TYPE_TCP;
 
   return CONNECTION_TYPE_UNKNOWN;
+}
+
+/**
+ * @brief MP-0460: install/remove the FC-leg signing context.
+ * @details mavlink channel-status storage is per translation unit, so the
+ *  gate cannot live on mavlink_get_channel_status(). The communicator
+ *  applies the installed context at its send/receive choke points: every
+ *  outbound frame is signed in place and every inbound frame is
+ *  signature-checked before dispatch. A zeroed context (invalid key)
+ *  fails closed - unsigned frames are rejected, signed frames never match
+ *  the zero key, and outbound frames are dropped because
+ *  MAVLINK_SIGNING_FLAG_SIGN_OUTGOING is clear.
+ */
+void CFCBMain::applyFCSigning() {
+  if (m_fc_signing_wanted && m_fc_signer.isReady()) {
+    mavlinksdk::comm::CMavlinkCommunicator::installLinkSigning(
+        m_fc_signer.signing(), m_fc_signer.streams());
+  } else if (m_fc_signing_blocked) {
+    mavlinksdk::comm::CMavlinkCommunicator::installLinkSigning(
+        &m_fc_signing_drop, &m_fc_signing_drop_streams);
+  } else {
+    mavlinksdk::comm::CMavlinkCommunicator::installLinkSigning(nullptr,
+                                                             nullptr);
+  }
+}
+
+/**
+ * @brief sends SETUP_SIGNING so the FC loads our key and starts signing.
+ * @details With the signer installed the communicator signs the frame at
+ *  send; a FC without signing configured ignores the signature block, so
+ *  this is safe to send in both cases. The FC persists the key, so
+ *  resends only matter while the link is down (fresh FC boot).
+ */
+void CFCBMain::sendFCSetupSigning() {
+  if (!m_fc_signing_wanted || !m_fc_signer.isReady()) return;
+
+  // the FC may have restarted; relearn its stream so the first signed
+  // frame after reboot is not rejected as a replay.
+  m_fc_signer.resetStreams();
+
+  mavlink_message_t mavlink_message;
+  // sender sysid/compid match the GCS identity used by CMavlinkCommand
+  // (255/190); target 0/0 = broadcast so the FC applies it on any sysid.
+  mavlink_msg_setup_signing_pack(255, MAV_COMP_ID_MISSIONPLANNER,
+                                 &mavlink_message, 0, 0,
+                                 m_fc_signer.secretKey(),
+                                 m_fc_signer.signingTimestamp());
+  m_mavlink_sdk.sendMavlinkMessage(mavlink_message);
+  m_fc_last_setup_signing_us = get_time_usec_monotonic();
+}
+
+/**
+ * @brief per-second maintenance for the FC-leg signing: resend
+ *  SETUP_SIGNING while no heartbeat is seen and report how many frames
+ *  the signature check dropped.
+ */
+void CFCBMain::updateFCSigning() {
+  if (!m_fc_signing_wanted && !m_fc_signing_blocked) return;
+
+  if (m_fc_signing_wanted &&
+      !mavlinksdk::CVehicle::getInstance().isFCBConnected()) {
+    sendFCSetupSigning();
+  }
+
+  const uint32_t dropped_total =
+      mavlinksdk::comm::CMavlinkCommunicator::linkSigningDroppedCount();
+  if (dropped_total != m_fc_last_parse_errors) {
+    const uint32_t dropped = dropped_total - m_fc_last_parse_errors;
+    m_fc_last_parse_errors = dropped_total;
+    std::cout << _ERROR_CONSOLE_BOLD_TEXT_
+              << "FC link signing: dropped " << dropped
+              << " unsigned/bad-signature frame(s)"
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    PLOG(plog::warning)
+        << "FC link signing: dropped " << dropped
+        << " unsigned/bad-signature frame(s)";
+  }
 }
 
 /**
@@ -322,6 +405,37 @@ bool CFCBMain::init() {
     proxy_status->signing = m_udp_proxy_signer.signing();
     proxy_status->signing_streams = m_udp_proxy_signer.streams();
   }
+
+  // MP-0460: MAVLink2 signing on the FC link. fc_signing_key: 64 hex chars
+  // enables it; absent/empty keeps the unsigned link. A malformed key fails
+  // closed (all inbound FC-link frames dropped).
+  m_fc_signing_wanted = false;
+  m_fc_signing_blocked = false;
+  {
+    std::string fc_signing_key;
+    if (validateField(m_jsonConfig, "fc_signing_key",
+                      Json_de::value_t::string)) {
+      fc_signing_key = m_jsonConfig["fc_signing_key"].get<std::string>();
+    }
+    if (!fc_signing_key.empty()) {
+      if (m_fc_signer.init(fc_signing_key, MAVLINK_CHANNEL_SERIAL)) {
+        m_fc_signing_wanted = true;
+        std::cout << _SUCCESS_CONSOLE_BOLD_TEXT_
+                  << "FC link: MAVLink2 signing enabled"
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        PLOG(plog::info) << "FC link: MAVLink2 signing enabled";
+      } else {
+        m_fc_signing_blocked = true;
+        std::cout << _ERROR_CONSOLE_BOLD_TEXT_
+                  << "FC link: fc_signing_key is invalid (need 64 hex chars) "
+                     "- ALL FC link frames will be dropped"
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        PLOG(plog::error)
+            << "FC link: fc_signing_key invalid; link dropped (fail closed)";
+      }
+    }
+  }
+  applyFCSigning();
 
   if (m_jsonConfig.contains("reload_tasks_on_every_reconnect") &&
       m_jsonConfig["reload_tasks_on_every_reconnect"].is_boolean()) {
@@ -469,6 +583,7 @@ bool CFCBMain::init() {
 
   if (connectToFCB() == true) {
     m_mavlink_sdk.start(this);
+    sendFCSetupSigning();
   }
 
   de::fcb::mission::CMissionManager::getInstance().getAndruavMission().clear();
@@ -871,7 +986,8 @@ void CFCBMain::loopScheduler() {
     }
 
     // .................
-    if (m_counter % 100 == 0) {
+    if (m_counter % 100 == 0) { // 1 sec
+      updateFCSigning();
       m_fcb_facade.sendWindInfo(std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS));
       m_fcb_facade.sendTerrainReport(
           std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS));
@@ -922,6 +1038,7 @@ void CFCBMain::loopScheduler() {
 
         if (connectToFCB() == true) {
           m_mavlink_sdk.start(this);
+          sendFCSetupSigning();
         }
 
         initVehicleChannelLimits();

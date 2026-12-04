@@ -1012,6 +1012,12 @@
     // 64 hex chars = SHA-256 of the GCS passphrase. Without a valid key the
     // module fails closed and drops all inbound proxy frames.
     "udp_proxy_require_signing": false,
+    // MAVLink2 signing on the FC link (serial/UDP/TCP to the flight controller):
+    // 64 hex chars enables it - de_mavlink sends SETUP_SIGNING to the FC, signs
+    // every outbound frame and accepts inbound frames only with a valid
+    // signature. Empty/absent keeps the unsigned link. A malformed key fails
+    // closed and drops all FC-link frames. The key is never logged.
+    "fc_signing_key": "",
     "use_unix_socket": true,
     // Base dir for the unix-socket module bus (empty = DE_UNIX_SOCKET_DIR
     // env, else /run/de_comm -> /tmp/de_comm). When multiple DE_COMM

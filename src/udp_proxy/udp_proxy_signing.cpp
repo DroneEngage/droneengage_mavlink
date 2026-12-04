@@ -21,7 +21,7 @@ static int hexNibble (const char c)
 }
 
 
-bool de::comm::CUDPProxySigning::init (const std::string& hex_key)
+bool de::comm::CUDPProxySigning::init (const std::string& hex_key, const uint8_t link_id)
 {
     m_ready = false;
 
@@ -48,7 +48,7 @@ bool de::comm::CUDPProxySigning::init (const std::string& hex_key)
     memset(key, 0, sizeof(key));
 
     m_signing.flags = MAVLINK_SIGNING_FLAG_SIGN_OUTGOING;
-    m_signing.link_id = MAVLINK_CHANNEL_TELEMETRY;
+    m_signing.link_id = link_id;
     const uint64_t now_us = get_time_usec();
     m_signing.timestamp = (now_us > MAVLINK_SIGNING_EPOCH_UNIX * 1000000ULL)
         ? (now_us - MAVLINK_SIGNING_EPOCH_UNIX * 1000000ULL) / 10ULL : 0;
@@ -106,6 +106,59 @@ int de::comm::CUDPProxySigning::signToBuffer (const mavlink_message_t& msg,
                         &buf[header_len], (uint8_t)payload_len, ck);
 
     return frame_len;
+}
+
+
+bool de::comm::CUDPProxySigning::signMessage (mavlink_message_t& msg)
+{
+    if (!m_ready)
+    {
+        return false;
+    }
+    if (msg.magic == MAVLINK_STX_MAVLINK1)
+    {
+        // MAVLink1 has no signature field.
+        return false;
+    }
+
+    msg.incompat_flags |= MAVLINK_IFLAG_SIGNED;
+    // mirror the trim mavlink_msg_to_send_buffer() applies at emit so the
+    // checksum covers the exact bytes that go on the wire.
+    msg.len = _mav_trim_payload(_MAV_PAYLOAD(&msg), msg.len);
+
+    uint8_t header[MAVLINK_CORE_HEADER_LEN + 1];
+    header[0] = msg.magic;
+    header[1] = msg.len;
+    header[2] = msg.incompat_flags;
+    header[3] = msg.compat_flags;
+    header[4] = msg.seq;
+    header[5] = msg.sysid;
+    header[6] = msg.compid;
+    header[7] = (uint8_t)(msg.msgid & 0xFF);
+    header[8] = (uint8_t)((msg.msgid >> 8) & 0xFF);
+    header[9] = (uint8_t)((msg.msgid >> 16) & 0xFF);
+
+    const mavlink_msg_entry_t *entry = mavlink_get_msg_entry(msg.msgid);
+    if (entry == nullptr)
+    {
+        return false;
+    }
+
+    uint16_t checksum = crc_calculate(&header[1], MAVLINK_CORE_HEADER_LEN);
+    crc_accumulate_buffer(&checksum, _MAV_PAYLOAD(&msg), msg.len);
+    crc_accumulate(entry->crc_extra, &checksum);
+    msg.checksum = checksum;
+    uint8_t ck[MAVLINK_NUM_CHECKSUM_BYTES] =
+    {
+        (uint8_t)(checksum & 0xFF),
+        (uint8_t)(checksum >> 8)
+    };
+
+    mavlink_sign_packet(&m_signing, msg.signature,
+                        header, (uint8_t)sizeof(header),
+                        (const uint8_t *)_MAV_PAYLOAD(&msg), msg.len, ck);
+
+    return true;
 }
 
 

@@ -40,6 +40,7 @@ RTCM_FRAGMENTER_TARGET = test_rtcm_fragmenter
 UDP_PROXY_TOKEN_TARGET = test_udp_proxy_token
 FCIO_TARGET = test_fc_io
 PROXY_SIGNING_TARGET = test_udp_proxy_signing
+FC_SIGNING_TARGET = test_fc_signing
 GNSS_INPUT_TARGET = test_gnss_input
 GNSS_NMEA_TARGET = test_gnss_nmea
 NTRIP_CLIENT_TARGET = test_ntrip_client
@@ -113,6 +114,14 @@ proxy-signing: $(PROXY_SIGNING_TARGET)
 
 $(PROXY_SIGNING_TARGET): test_udp_proxy_signing.cpp ../udp_proxy/udp_proxy_signing.cpp ../udp_proxy/udp_proxy_signing.hpp
 	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 -o $@ test_udp_proxy_signing.cpp ../udp_proxy/udp_proxy_signing.cpp ../de_common/helpers/helpers.cpp -lpthread
+
+# FC-leg MAVLink2 signing (MP-0460): send-time in-place signing, inbound
+# signed/unsigned/wrong-key message gate, re-sign for forwarded frames,
+# SETUP_SIGNING payload, fail-closed drop context
+fc-signing: $(FC_SIGNING_TARGET)
+
+$(FC_SIGNING_TARGET): test_fc_signing.cpp ../udp_proxy/udp_proxy_signing.cpp ../udp_proxy/udp_proxy_signing.hpp
+	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 -o $@ test_fc_signing.cpp ../udp_proxy/udp_proxy_signing.cpp ../de_common/helpers/helpers.cpp -lpthread
 
 # GNSS injection (MV-0024): 9103 decode, ignore flags, gps_id, sender ids
 gnss-input: $(GNSS_INPUT_TARGET)
@@ -230,6 +239,9 @@ run-fc-io: $(FCIO_TARGET)
 
 run-proxy-signing: $(PROXY_SIGNING_TARGET)
 	./$(PROXY_SIGNING_TARGET)
+
+run-fc-signing: $(FC_SIGNING_TARGET)
+	./$(FC_SIGNING_TARGET)
 
 run-gnss-input: $(GNSS_INPUT_TARGET)
 	./$(GNSS_INPUT_TARGET)

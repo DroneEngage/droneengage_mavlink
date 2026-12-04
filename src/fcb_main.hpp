@@ -275,6 +275,19 @@ namespace fcb
             /// reads failsafe_on_comm_lost / failsafe_on_comm_lost_mode from
             /// m_jsonConfig (init() and applyRuntimeConfig() share it)
             void applyCommLostFailsafeConfig();
+            /// MP-0460: attaches/detaches the FC-leg signing context on the
+            /// MAVLink channel statuses (COMM_0..COMM_2). COMM_0 is also the
+            /// channel every mavlink_msg_*_pack()/encode() finalizes on, so
+            /// attaching there signs all packed outbound frames; the parse
+            /// side verifies inbound frames.
+            void applyFCSigning();
+            /// sends SETUP_SIGNING to the FC - idempotent; resent while the
+            /// link reports no heartbeat so a restarted FC re-arms signing
+            void sendFCSetupSigning();
+            /// per-second tick from loopScheduler: resend SETUP_SIGNING
+            /// while disconnected and report frames the signature check
+            /// dropped.
+            void updateFCSigning();
      
         private:
             mavlinksdk::CMavlinkSDK& m_mavlink_sdk = mavlinksdk::CMavlinkSDK::getInstance();
@@ -329,6 +342,23 @@ namespace fcb
             /// forwarded from the UDP proxy to the FC.
             bool m_udp_proxy_signing_required = false;
             de::comm::CUDPProxySigning m_udp_proxy_signer;
+            /// MP-0460: MAVLink2 signing on the FC link itself. Set by a
+            /// valid 64-hex fc_signing_key in the config; absent key keeps
+            /// the unsigned link as today.
+            bool m_fc_signing_wanted = false;
+            /// fc_signing_key present but not a valid 64-hex key - fail
+            /// closed: a never-matching signing context is installed on the
+            /// communicator so it drops every FC-link frame both ways.
+            bool m_fc_signing_blocked = false;
+            de::comm::CUDPProxySigning m_fc_signer;
+            /// all-zero contexts installed when m_fc_signing_blocked is set
+            mavlink_signing_t m_fc_signing_drop {};
+            mavlink_signing_streams_t m_fc_signing_drop_streams {};
+            /// last SETUP_SIGNING send (monotonic) - resent while the link
+            /// is down so a rebooted FC re-arms its side of the signing
+            uint64_t m_fc_last_setup_signing_us = 0;
+            /// running total of FC-link signing drops at last report
+            uint32_t m_fc_last_parse_errors = 0;
             bool m_saved_tasks_reloaded = false;
             bool m_reload_tasks_on_every_reconnect = false; // defined in config file.
             bool m_failsafe_on_comm_lost = false; // defined in config file.

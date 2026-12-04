@@ -58,11 +58,34 @@ namespace comm
             void readThread ();
             //void writeThread ();
 
+        public:
+            /**
+             * @brief MP-0460: installs the FC-link MAVLink2 signing context.
+             * @details mavlink channel-status storage is per translation unit
+             *  (mavlink_get_channel_status holds a function-local static
+             *  array), so signing cannot be armed from the module TU. This
+             *  static context is consulted at this communicator's send /
+             *  receive choke points instead: every outbound message is signed
+             *  and every inbound message is signature-checked here. nullptr
+             *  disables gating; a zeroed context fails closed (drops all
+             *  frames in both directions). Survives reconnects because a new
+             *  communicator instance shares the same statics.
+             */
+            static void installLinkSigning (mavlink_signing_t *signing,
+                        mavlink_signing_streams_t *signing_streams);
+            /// frames dropped by the FC-link signing gate (in + out).
+            static uint32_t linkSigningDroppedCount ();
+
         protected:
             void read_messages ();
+            /// in-place signature of a finalized MAVLink2 message.
+            static void signOutgoingMessage (mavlink_message_t &mavlink_message);
+            static mavlink_signing_t *s_link_signing;
+            static mavlink_signing_streams_t *s_link_signing_streams;
+            static uint32_t s_dropped_frames;
             std::thread m_threadRead;
             std::thread m_threadWrite;
-        
+
     };
 
 }
