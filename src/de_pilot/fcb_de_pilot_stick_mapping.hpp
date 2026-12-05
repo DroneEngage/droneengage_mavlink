@@ -8,7 +8,8 @@
  *  rate (PILOT_SPD_UP / PILOT_SPD_DN - PILOT_SPEED_UP / PILOT_SPEED_DN
  *  on older firmware - around the THR_DZ dead zone), the yaw stick a
  *  yaw rate (PILOT_Y_RATE) and the roll and pitch sticks a lean angle
- *  (ANGLE_MAX). This unit is the inverse of that mapping: it takes a
+ *  (ATC_ANGLE_MAX, ANGLE_MAX on older firmware). This unit is the
+ *  inverse of that mapping: it takes a
  *  desired climb rate, yaw rate, roll angle and pitch angle and returns
  *  the RC PWM per channel that ArduPilot maps back to exactly that
  *  demand, so the DE-Pilot rate controller and the ArduPilot rate
@@ -85,7 +86,7 @@ struct AltHoldStickParams
     double throttle_deadzone;      // THR_DZ in throttle-control units 0..1000
     double pilot_yaw_rate_degs;    // PILOT_Y_RATE, deg/s
     double pilot_yaw_expo;         // PILOT_Y_EXPO 0..1 (0 = linear; >= 0.95 is linear on the FC)
-    double angle_max_deg;          // ANGLE_MAX (param cdeg) -> deg
+    double angle_max_deg;          // ATC_ANGLE_MAX (param deg; legacy ANGLE_MAX cdeg) -> deg
 
     uint16_t throttle_min_pwm;
     uint16_t throttle_max_pwm;     // neutral is the midpoint, ArduPilot get_throttle_mid() = 500
@@ -116,7 +117,7 @@ constexpr AltHoldStickParams ALT_HOLD_STICK_DEFAULTS = {
     100.0,   // THR_DZ default 100 (+-10 % dead zone)
     202.5,   // PILOT_Y_RATE default 202.5 deg/s
     0.0,     // PILOT_Y_EXPO default 0 (linear yaw stick)
-    30.0,    // ANGLE_MAX default 3000 cdeg
+    30.0,    // ATC_ANGLE_MAX default 30 deg (ANGLE_MAX 3000 cdeg)
     1000, 2000,
     30,      // RCn_DZ stock 30 us on the throttle channel
     false,

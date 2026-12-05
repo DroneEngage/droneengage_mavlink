@@ -141,9 +141,17 @@ void overlayFcParameters (AltHoldStickConfig &config)
     // yaw stick expo - 0 (the stock default) is a linear stick
     if (pm.isParameterExistsByName("PILOT_Y_EXPO"))
         p.pilot_yaw_expo = pm.getParameterByName("PILOT_Y_EXPO").param_value;
-    // ANGLE_MAX is centidegrees on the FC
-    if (pm.isParameterExistsByName("ANGLE_MAX"))
-        p.angle_max_deg = pm.getParameterByName("ANGLE_MAX").param_value / 100.0;
+    // lean-angle limit: ATC_ANGLE_MAX is degrees on ArduPilot 4.8+
+    // (the AC_AttitudeControl group parameter); the legacy ANGLE_MAX
+    // top-level name on older firmware is centidegrees
+    const bool has_atc_angle_max = pm.isParameterExistsByName("ATC_ANGLE_MAX");
+    const bool has_angle_max = pm.isParameterExistsByName("ANGLE_MAX");
+    p.angle_max_deg = angleMaxDegFromFcParams(
+        has_atc_angle_max,
+        has_atc_angle_max ? pm.getParameterByName("ATC_ANGLE_MAX").param_value : 0.0,
+        has_angle_max,
+        has_angle_max ? pm.getParameterByName("ANGLE_MAX").param_value : 0.0,
+        p.angle_max_deg);
 
     // per-channel RC ranges through the RCMAP function->channel map
     const RCMAP_CHANNELS_MAP_INFO_STRUCT rc_map =

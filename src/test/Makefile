@@ -127,7 +127,7 @@ $(DEPILOT_CMD_LOGIC_TARGET): test_depilot_command_logic.cpp ../de_pilot/fcb_de_p
 # PID dt (de_pilot/fcb_de_pilot_stick_mapping.hpp, links the PID cpp)
 stick-mapping: $(STICK_MAPPING_TARGET)
 
-$(STICK_MAPPING_TARGET): test_stick_mapping.cpp ../de_pilot/fcb_de_pilot_stick_mapping.hpp $(PID_OBJECTS)
+$(STICK_MAPPING_TARGET): test_stick_mapping.cpp ../de_pilot/fcb_de_pilot_stick_mapping.hpp ../de_pilot/fcb_de_pilot_stick_params.hpp $(PID_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ test_stick_mapping.cpp $(PID_OBJECTS)
 
 # RTCM3 stream parser + GPS_RTCM_DATA fragmenter (MV-0025), header-only

@@ -31,6 +31,24 @@ struct AltHoldStickConfig
     double yaw_trim_max;             // bound on the yaw PID trim term, PWM
 };
 
+/**
+ * @brief resolves the lean-angle limit from the FC parameters
+ *  (MV-0054). ArduPilot 4.8 moved the limit under AC_AttitudeControl
+ *  as ATC_ANGLE_MAX in degrees; the legacy top-level ANGLE_MAX on
+ *  older firmware is centidegrees. A parameter the FC does not
+ *  publish passes has=false and its value is ignored.
+ */
+inline double angleMaxDegFromFcParams (const bool has_atc_angle_max_deg,
+                                       const double atc_angle_max_deg,
+                                       const bool has_angle_max_cdeg,
+                                       const double angle_max_cdeg,
+                                       const double fallback_deg)
+{
+    if (has_atc_angle_max_deg) return atc_angle_max_deg;
+    if (has_angle_max_cdeg) return angle_max_cdeg / 100.0;
+    return fallback_deg;
+}
+
 AltHoldStickConfig altHoldStickConfig ();
 
 } // namespace depilot

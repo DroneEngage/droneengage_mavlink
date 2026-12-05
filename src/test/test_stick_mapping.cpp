@@ -15,12 +15,17 @@
  *  rc_input_to_roll_pitch_rad - the two axes couple in the FC, so the
  *  readback runs the real ArduPilot transform on the PWM pair, and a
  *  nonzero PILOT_Y_EXPO inverts input_expo on the yaw stick.
+ *
+ *  MV-0054: ArduPilot 4.8 renamed ANGLE_MAX (centidegrees) to
+ *  ATC_ANGLE_MAX (degrees). The boundary resolver
+ *  angleMaxDegFromFcParams is covered for both parameter names.
  */
 #include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <string>
 #include "../de_pilot/fcb_de_pilot_stick_mapping.hpp"
+#include "../de_pilot/fcb_de_pilot_stick_params.hpp"
 #include "../de_pilot/advanced_pid_controller.hpp"
 
 using namespace de::fcb::depilot;
@@ -369,6 +374,52 @@ bool test_reversed_channels_mirror_the_demand ()
 }
 
 
+// MV-0054: ArduPilot 4.8 moved the lean-angle limit to
+// ATC_ANGLE_MAX in degrees (AC_AttitudeControl "ANGLE_MAX" group
+// entry, _angle_max_deg); the legacy ANGLE_MAX top-level parameter on
+// older firmware is centidegrees. The boundary must prefer the new
+// name, keep the legacy name, and hold the fallback when neither
+// exists.
+bool test_angle_max_parameter_names_resolve ()
+{
+    std::cout << "Testing: ATC_ANGLE_MAX=45 deg wins on new firmware, ANGLE_MAX=4500 cdeg still works on old firmware..." << std::endl;
+
+    // reproduce the bug first: the overlay used to ask only for the
+    // legacy name, so on 4.8+ firmware (only ATC_ANGLE_MAX present)
+    // no branch fired and the 30 deg fallback stood - every nonzero
+    // lean demand was mapped against the wrong limit
+    const auto buggy_overlay = [](const bool has_atc_angle_max_deg,
+                                  const double atc_angle_max_deg,
+                                  const bool has_angle_max_cdeg,
+                                  const double angle_max_cdeg,
+                                  const double fallback_deg) -> double {
+        (void)has_atc_angle_max_deg;
+        (void)atc_angle_max_deg; // never consulted - this is the bug
+        if (has_angle_max_cdeg) return angle_max_cdeg / 100.0;
+        return fallback_deg;
+    };
+    ASSERT_NEAR(30.0, buggy_overlay(true, 45.0, false, 0.0, 30.0), 1e-9);
+
+    // only ATC_ANGLE_MAX=45 deg present (4.8+): the limit is 45 deg
+    ASSERT_NEAR(45.0, angleMaxDegFromFcParams(true, 45.0, false, 0.0, 30.0), 1e-9);
+    // only legacy ANGLE_MAX=4500 cdeg present: still resolves to 45 deg
+    ASSERT_NEAR(45.0, angleMaxDegFromFcParams(false, 0.0, true, 4500.0, 30.0), 1e-9);
+    // both names published: the new name wins
+    ASSERT_NEAR(45.0, angleMaxDegFromFcParams(true, 45.0, true, 2000.0, 30.0), 1e-9);
+    // neither name: the compiled fallback stands
+    ASSERT_NEAR(30.0, angleMaxDegFromFcParams(false, 0.0, false, 0.0, 30.0), 1e-9);
+
+    // and the resolved limit flows into the mapping: at ANGLE_MAX=45
+    // a 22.5 deg roll demand is half stick, not the 30 deg-scale share
+    AltHoldStickParams p = stockParams();
+    p.angle_max_deg = angleMaxDegFromFcParams(true, 45.0, false, 0.0, 30.0);
+    ASSERT_EQ(1760, rollPwmForRollAngle(p, 22.5));
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 bool test_pid_integral_uses_measured_dt ()
 {
     std::cout << "Testing: the PID integral after 1 s at 10 Hz equals Ki * error * 1 s..." << std::endl;
@@ -444,6 +495,7 @@ int main ()
     RUN_TEST(test_yaw_expo_inverts_the_fc_curve);
     RUN_TEST(test_rc_dead_zone_moves_the_usable_span);
     RUN_TEST(test_reversed_channels_mirror_the_demand);
+    RUN_TEST(test_angle_max_parameter_names_resolve);
     RUN_TEST(test_pid_integral_uses_measured_dt);
     RUN_TEST(test_trim_stays_bounded);
 
