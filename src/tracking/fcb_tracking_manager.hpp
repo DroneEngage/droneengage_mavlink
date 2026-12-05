@@ -11,6 +11,7 @@
 #include "fcb_tracker_logic_quad.hpp"
 #include "fcb_tracking_camera.hpp"
 #include "fcb_tracking_camera_store.hpp"
+#include "fcb_tracking_run_state.hpp"
 
 #include "../de_common/helpers/json_nlohmann.hpp"
 using Json_de = nlohmann::json;
@@ -65,9 +66,6 @@ private:
   CTrackerLogic &getTracker();
 
 private:
-  bool m_tracking_running = false;
-  bool m_object_detected = false;
-
   TRACKING_TYPE m_tracking_type = TRACKING_STANDING;
 
   // MV-0033: camera resolution state. The registry path and the default
@@ -78,12 +76,11 @@ private:
   // while the bus thread resolves cameras from them.
   CTrackingCameraStore m_camera_state;
 
-  int m_tracking_status = TrackingTarget_STATUS_TRACKING_STOPPED;
   // first tick of a still-unconfirmed LOST (0 = none pending); the
   // tracker itself sees every loss at once - only the published status
-  // waits for TRACKING_LOST_HOLD_US, so a one-frame flicker cannot end
+  // waits for CTrackingRunState::LOST_HOLD_US, so a one-frame flicker cannot end
   // the tracking session
-  uint64_t m_tracking_lost_since_us = 0;
+  CTrackingRunState m_run_state;
   CTrackerPlanLogic &m_tracker_plan_logic = CTrackerPlanLogic::getInstance();
   CTrackerQuadLogic &m_tracker_quad_logic = CTrackerQuadLogic::getInstance();
   // MV-0031: inert logic for vehicle types with no tracker behaviour
