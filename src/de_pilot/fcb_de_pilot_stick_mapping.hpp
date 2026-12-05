@@ -160,17 +160,34 @@ inline uint16_t throttlePwmFromControl (const AltHoldStickParams &params,
     return clampPwmToRange(pwm, params.throttle_min_pwm, params.throttle_max_pwm);
 }
 
+// the mid-stick position in throttle-control units -
+// RC_Channel::get_control_mid: the control value of
+// (RCn_MIN + RCn_MAX) / 2 after the channel dead zone, not a fixed 500
+// when RCn_DZ is not zero
+inline double throttleControlMid (const AltHoldStickParams &params)
+{
+    const double span = static_cast<double>(params.throttle_max_pwm) -
+                        static_cast<double>(params.throttle_min_pwm);
+    const double dz = std::clamp(static_cast<double>(params.throttle_dz_pwm),
+                                 0.0, std::max(span, 0.0));
+    const double usable = span - dz;
+    if (usable <= 0.0) return 500.0;
+    const int32_t mid_pwm = (static_cast<int32_t>(params.throttle_min_pwm) +
+                             static_cast<int32_t>(params.throttle_max_pwm)) / 2;
+    return (mid_pwm - (params.throttle_min_pwm + dz)) * 1000.0 / usable;
+}
+
 /**
  * @brief inverse of ArduPilot get_pilot_desired_climb_rate_ms: inside
  *  the THR_DZ dead zone around the mid stick the demand is 0; above it
- *  the deflection scales to PILOT_SPEED_UP, below it to
- *  PILOT_SPEED_DN. A demand at the speed limit lands at the channel
+ *  the deflection scales to PILOT_SPD_UP, below it to
+ *  PILOT_SPD_DN. A demand at the speed limit lands at the channel
  *  end point.
  */
 inline uint16_t throttlePwmForClimbRate (const AltHoldStickParams &params,
                                          const double climb_rate_ms)
 {
-    const double mid_stick = 500.0; // ArduPilot control mid
+    const double mid_stick = throttleControlMid(params);
     const double deadzone = std::clamp(params.throttle_deadzone, 0.0, 400.0);
     const double deadband_top = mid_stick + deadzone;
     const double deadband_bottom = mid_stick - deadzone;
@@ -194,7 +211,7 @@ inline double climbRateFromThrottlePwm (const AltHoldStickParams &params,
                                         const uint16_t pwm)
 {
     const double control = throttleControlFromPwm(params, pwm);
-    const double mid_stick = 500.0;
+    const double mid_stick = throttleControlMid(params);
     const double deadzone = std::clamp(params.throttle_deadzone, 0.0, 400.0);
     const double deadband_top = mid_stick + deadzone;
     const double deadband_bottom = mid_stick - deadzone;

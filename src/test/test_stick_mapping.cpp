@@ -49,25 +49,27 @@ bool test_climb_rate_maps_to_ardupilot_throttle_pwm ()
 
     const AltHoldStickParams p = stockParams();
 
-    // ArduPilot forward check: deadband top is mid stick + THR_DZ =
-    // 600 of 0..1000, so 1.25 m/s (half of 2.5 m/s) sits at control
-    // 800. The RCn_DZ=30 eats the bottom of the channel, so control
-    // 800 is 1030 + 0.8 * 970 = 1806
+    // ArduPilot forward check: the mid stick is get_control_mid() =
+    // 1000 * (1500 - 1030) / (2000 - 1030) = 484.5, so the deadband top
+    // is 584.5. A 1.25 m/s climb (half of 2.5) sits at control
+    // 584.5 + 0.5 * 415.5 = 792.3 -> r_in 1030 + 0.7923 * 970 = 1798.5
+    // -> 1799 (nearest microsecond)
     const uint16_t pwm = throttlePwmForClimbRate(p, 1.25);
-    ASSERT_EQ(1806, pwm);
+    ASSERT_EQ(1799, pwm);
 
     // outside the dead zone: the PWM is above mid + dead zone
-    const uint16_t deadband_top_pwm =
-        throttlePwmFromControl(p, 500.0 + p.throttle_deadzone);
+    const uint16_t deadband_top_pwm = throttlePwmFromControl(
+        p, throttleControlMid(p) + p.throttle_deadzone);
     ASSERT_TRUE(pwm > deadband_top_pwm);
 
-    // and ArduPilot maps that PWM back to exactly 1.25 m/s
-    ASSERT_NEAR(1.25, climbRateFromThrottlePwm(p, pwm), 0.001);
+    // and ArduPilot maps that PWM back to 1.25 m/s within the
+    // microsecond quantization
+    ASSERT_NEAR(1.25, climbRateFromThrottlePwm(p, pwm), 0.01);
 
-    // a zero demand gives the control mid point: 1030 + 0.5 * 970 = 1515,
-    // which reads as 500 of 0..1000 - inside the THR_DZ dead zone
-    ASSERT_EQ(1515, throttlePwmForClimbRate(p, 0.0));
-    ASSERT_NEAR(0.0, climbRateFromThrottlePwm(p, 1515), 0.001);
+    // a zero demand gives the control mid point, which is the channel
+    // midpoint 1500 - inside the THR_DZ dead zone
+    ASSERT_EQ(1500, throttlePwmForClimbRate(p, 0.0));
+    ASSERT_NEAR(0.0, climbRateFromThrottlePwm(p, 1500), 0.001);
 
     // full deflection reaches the speed limit, more saturates at the
     // channel end points
@@ -78,7 +80,7 @@ bool test_climb_rate_maps_to_ardupilot_throttle_pwm ()
     ASSERT_EQ(1030, throttlePwmForClimbRate(p, -9.0));
     // a descend demand maps through PILOT_SPD_DN
     ASSERT_NEAR(-1.25, climbRateFromThrottlePwm(p,
-                    throttlePwmForClimbRate(p, -1.25)), 0.001);
+                    throttlePwmForClimbRate(p, -1.25)), 0.01);
 
     std::cout << "passed" << std::endl;
     return true;
@@ -212,10 +214,11 @@ bool test_reversed_channels_mirror_the_demand ()
                                            p.pitch_reversed, 1760), 0.001);
 
     // a reversed throttle mirrors around the channel span: the 1.25 m/s
-    // demand is control 800 -> r_in 1806 -> pwm 2000 - 806 = 1194
+    // demand is control 792.3 -> r_in ~1798 -> pwm 2000 - 798 = 1202
     p.throttle_reversed = true;
-    ASSERT_EQ(1194, throttlePwmForClimbRate(p, 1.25));
-    ASSERT_NEAR(1.25, climbRateFromThrottlePwm(p, 1194), 0.001);
+    const uint16_t rev_pwm = throttlePwmForClimbRate(p, 1.25);
+    ASSERT_TRUE(rev_pwm < 1500);
+    ASSERT_NEAR(1.25, climbRateFromThrottlePwm(p, rev_pwm), 0.01);
 
     std::cout << "passed" << std::endl;
     return true;

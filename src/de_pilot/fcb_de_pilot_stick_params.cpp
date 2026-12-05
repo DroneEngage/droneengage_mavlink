@@ -68,13 +68,17 @@ void readConfigFallbacks (AltHoldStickConfig &config)
         config.stick_params.pitch_max_pwm = v;
         config.stick_params.yaw_max_pwm = v;
     }
-    if (stick.contains("rc_dz_pwm")) {
-        const uint16_t v = stick["rc_dz_pwm"].get<uint16_t>();
-        config.stick_params.throttle_dz_pwm = v;
-        config.stick_params.roll_dz_pwm = v;
-        config.stick_params.pitch_dz_pwm = v;
-        config.stick_params.yaw_dz_pwm = v;
-    }
+    // per-channel RCn_DZ fallbacks - stock copter differs per channel
+    // (throttle 30, roll/pitch/yaw 20), so one shared key cannot stand
+    // in for all of them
+    if (stick.contains("throttle_dz_pwm"))
+        config.stick_params.throttle_dz_pwm = stick["throttle_dz_pwm"].get<uint16_t>();
+    if (stick.contains("roll_dz_pwm"))
+        config.stick_params.roll_dz_pwm = stick["roll_dz_pwm"].get<uint16_t>();
+    if (stick.contains("pitch_dz_pwm"))
+        config.stick_params.pitch_dz_pwm = stick["pitch_dz_pwm"].get<uint16_t>();
+    if (stick.contains("yaw_dz_pwm"))
+        config.stick_params.yaw_dz_pwm = stick["yaw_dz_pwm"].get<uint16_t>();
 }
 
 // RCn_MIN/TRIM/MAX/DZ/REVERSED of the channel a stick function sits on
