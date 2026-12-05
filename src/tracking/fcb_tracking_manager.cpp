@@ -167,6 +167,16 @@ int CTrackingManager::getTrackingStatus() {
   return m_run_state.trackingStatus(get_time_usec_monotonic());
 }
 
+/**
+ * The operator's aim + setpoint command (MV-0036). Only the
+ * DEPilot_Control message calls this - the detection paths never
+ * carry an aim, so FLY_TO can engage only from the GCS.
+ */
+void CTrackingManager::onTrackingAimCommand(const int aim, const int setpoint_steps) {
+  m_run_state.runExclusive(
+      [&] { getTracker().onTrackingAimCommand(aim, setpoint_steps); });
+}
+
 void CTrackingManager::onTrack(const double x, const double yz) {
   m_run_state.applyTrack(
       [] {},

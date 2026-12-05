@@ -3,6 +3,7 @@
 
 #include "fcb_tracker_logic.hpp"
 #include "fcb_tracking_down_logic.hpp"
+#include "fcb_tracking_front_logic.hpp"
 #include "../de_pilot/advanced_pid_controller.hpp"
 #include <cstdint>
 
@@ -24,9 +25,7 @@ public:
 private:
   CTrackerQuadLogic()
     : m_standing_pid_x(0.5, 0.0, 0.0, 0.01, 100.0, 500.0, 200.0, false, 0.2),
-      m_standing_pid_yz(0.5, 0.0, 0.0, 0.01, 100.0, 500.0, 200.0, false, 0.2),
-      m_forward_pid_x(0.5, 0.0, 0.0, 0.01, 100.0, 500.0, 200.0, false, 0.2),
-      m_forward_pid_yz(0.5, 0.0, 0.0, 0.01, 100.0, 500.0, 200.0, false, 0.2) {}
+      m_standing_pid_yz(0.5, 0.0, 0.0, 0.01, 100.0, 500.0, 200.0, false, 0.2) {}
 
 public:
   ~CTrackerQuadLogic() {}
@@ -36,6 +35,10 @@ public:
   
   void onTrack(const double x, const double yz) override;
 
+  /// the operator's aim/setpoint command on the DE-Pilot control
+  /// message (MV-0036): aim code on `am`, KEEP setpoint steps on `sd`
+  void onTrackingAimCommand(const int aim, const int setpoint_steps) override;
+
   /// a camera/mount change drops all PID and rate-tracking state
   void resetControllers() override { resetTrackerCopterStatus(); }
 
@@ -44,7 +47,8 @@ public:
   void readConfigParameters() override;
 
   void trackingStanding(const double x, const double yz);
-  void trackingDroneForward(const double x, const double yz);
+  void trackingDroneFront(const TrackingBearing &bearing,
+                          const double box_w, const double box_h);
   void trackingDroneDown(const TrackingBearing &bearing);
 
   inline void resetTrackerCopterStatus() {
@@ -59,19 +63,15 @@ public:
     m_current_rate_x = 0.0;
     m_current_rate_yz = 0.0;
 
-    // Reset advanced PID controllers for forward tracking mode
-    m_forward_pid_x.reset();
-    m_forward_pid_yz.reset();
-    // Reset rate tracking
-    m_forward_last_x_for_rate = 0.0;
-    m_forward_last_yz_for_rate = 0.0;
-    m_forward_last_rate_time = 0;
-    m_forward_current_rate_x = 0.0;
-    m_forward_current_rate_yz = 0.0;
-
     // Reset down-camera behaviour state (MV-0035)
     downTrackReset(m_down_track_state);
     m_down_last_update_us = 0;
+
+    // Reset the front-camera loop (MV-0036): the aim and its setpoint
+    // survive a camera change - the loop restarts and the KEEP
+    // setpoint recaptures on the new mount's first box
+    frontTrackCameraReset(m_front_track_state);
+    m_front_last_update_us = 0;
   }
 
   inline void setTrackerCopterStatus(uint8_t status)
@@ -93,10 +93,11 @@ private:
   // one ALT_HOLD stick mapping for the behaviour output: velocity
   // demands -> lean angles -> tracking channels (neutral = all zero)
   void sendDownTrackSticks(const DownTrackDemand &demand);
+  // the same mapping for the front behaviour: yaw rate, climb rate,
+  // forward lean - roll always neutral
+  void sendFrontTrackSticks(const FrontTrackDemand &demand);
 
 private:
-  bool m_loose_altitude = false;
-
   uint8_t m_tracker_copter_status = 0;
 
   // Advanced PID controllers for standing tracking mode (camera looking UP)
@@ -137,44 +138,19 @@ private:
   double m_current_rate_x = 0.0;
   double m_current_rate_yz = 0.0;
 
-  // Advanced PID controllers for forward tracking mode (camera looking FRONT)
-  de::fcb::depilot::CAdvancedPIDController m_forward_pid_x;
-  de::fcb::depilot::CAdvancedPIDController m_forward_pid_yz;
-
-  // Configuration parameters for forward tracking mode
-  double m_forward_pid_p_x = 0.2;
-  double m_forward_pid_i_x = 0.0;
-  double m_forward_pid_d_x = 0.01;
-  double m_forward_ff_scale_x = 200.0;
-  double m_forward_max_accel_x = 3.0;
-  double m_forward_max_rate_x = 1.5;
-  double m_forward_deadband_x = 0.001;
-  double m_forward_integral_limit_x = 100.0;
-  double m_forward_output_limit_x = 500.0;
-
-  double m_forward_pid_p_yz = 3.6;
-  double m_forward_pid_i_yz = 0.0;
-  double m_forward_pid_d_yz = 0.05;
-  double m_forward_ff_scale_yz = 200.0;
-  double m_forward_max_accel_yz = 2.5;
-  double m_forward_max_rate_yz = 1.2;
-  double m_forward_deadband_yz = 0.025;
-  double m_forward_integral_limit_yz = 100.0;
-  double m_forward_output_limit_yz = 500.0;
-
-  // Rate tracking for forward mode
-  double m_forward_last_x_for_rate = 0.0;
-  double m_forward_last_yz_for_rate = 0.0;
-  uint64_t m_forward_last_rate_time = 0;
-  double m_forward_current_rate_x = 0.0;
-  double m_forward_current_rate_yz = 0.0;
-
   // Down-camera behaviour (MV-0035): config from
   // de_pilot.tracking.quad.down, controller memory, and the timestamp
   // of the last update for the measured dt
   DownTrackParams m_down_track_params;
   DownTrackState m_down_track_state;
   uint64_t m_down_last_update_us = 0;
+
+  // Front-camera behaviour (MV-0036): config from
+  // de_pilot.tracking.quad.front, the session aim + loop state, and
+  // the timestamp of the last update for the measured dt
+  FrontTrackParams m_front_track_params;
+  FrontTrackState m_front_track_state;
+  uint64_t m_front_last_update_us = 0;
 
 };
 } // namespace tracking

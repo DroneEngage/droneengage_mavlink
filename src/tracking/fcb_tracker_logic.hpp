@@ -42,6 +42,14 @@ public:
    */
   virtual void onTrackBearing(const TrackingBearing &bearing, const double box_width, const double box_height);
 
+  /**
+   * The operator's tracking aim + setpoint command (MV-0036): `am` aim
+   * code and `sd` KEEP-setpoint steps from DEPilot_Control 1081. The
+   * base implementation is a no-op - logics without an aimable
+   * behaviour ignore it.
+   */
+  virtual void onTrackingAimCommand(const int aim, const int setpoint_steps);
+
   /// the resolved camera+mount changed (registry cam or direction
   /// preset): stores the new source and resets the controllers - stale
   /// PID state must not carry across a mount switch

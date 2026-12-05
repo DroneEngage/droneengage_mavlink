@@ -514,6 +514,25 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
         }
     }
 
+    // MV-0036: the tracking aim + KEEP-setpoint steps are accepted with
+    // or without a mode "m" - the operator can command FLY_TO /
+    // FLY_AWAY / KEEP or step the held distance while tracking runs.
+    // Only this operator path carries an aim; a detection never does,
+    // so FLY_TO engages only from the GCS.
+    {
+      const bool de_aim_received = validateField(cmd, "am", Json_de::value_t::number_integer) ||
+                                   validateField(cmd, "am", Json_de::value_t::number_unsigned);
+      const int de_aim = de_aim_received ? cmd["am"].get<int>() : -1;
+      const int de_setpoint_steps =
+          (validateField(cmd, "sd", Json_de::value_t::number_integer) ||
+           validateField(cmd, "sd", Json_de::value_t::number_unsigned))
+              ? cmd["sd"].get<int>() : 0;
+      if (de_aim_received || (de_setpoint_steps != 0))
+      {
+        m_tracking_manager.onTrackingAimCommand(de_aim, de_setpoint_steps);
+      }
+    }
+
     // B7: a yaw is accepted with or without a mode "m" in the message
     if (de_yaw_received)
     {
