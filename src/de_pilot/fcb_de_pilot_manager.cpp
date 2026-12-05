@@ -1,5 +1,6 @@
 #include "fcb_de_pilot_manager.hpp"
 #include "fcb_de_pilot_tracking_logic.hpp"
+#include "fcb_de_pilot_vehicle_logic.hpp"
 
 #include "../de_common/helpers/colors.hpp"
 #include "../de_common/de_databus/sync_fire_events.hpp"
@@ -21,6 +22,28 @@ namespace depilot {
 
 // the pure tracking decisions share the DRONEENGAGE_PILOT_OPERATION enum
 static_assert(TRACKING_STOP_OP_STABILIZATION == DEPILOT_OP_STABILIZATION);
+
+// the pure vehicle gate shares the ANDRUAV_UNIT_TYPE, ANDRUAV_UNIT_MODE
+// and DRONEENGAGE_PILOT_OPERATION enums
+static_assert(DEPILOT_GATE_TYPE_UNKNOWN   == VEHICLE_TYPE_UNKNOWN);
+static_assert(DEPILOT_GATE_TYPE_TRI       == VEHICLE_TYPE_TRI);
+static_assert(DEPILOT_GATE_TYPE_QUAD      == VEHICLE_TYPE_QUAD);
+static_assert(DEPILOT_GATE_TYPE_PLANE     == VEHICLE_TYPE_PLANE);
+static_assert(DEPILOT_GATE_TYPE_ROVER     == VEHICLE_TYPE_ROVER);
+static_assert(DEPILOT_GATE_TYPE_HELI      == VEHICLE_TYPE_HELI);
+static_assert(DEPILOT_GATE_TYPE_BOAT      == VEHICLE_TYPE_BOAT);
+static_assert(DEPILOT_GATE_TYPE_SUBMARINE == VEHICLE_TYPE_SUBMARINE);
+static_assert(DEPILOT_GATE_TYPE_VTOL      == VEHICLE_TYPE_VTOL);
+static_assert(DEPILOT_GATE_MODE_ALT_HOLD  == VEHICLE_MODE_ALT_HOLD);
+static_assert(DEPILOT_GATE_MODE_GUIDED    == VEHICLE_MODE_GUIDED);
+static_assert(DEPILOT_GATE_MODE_LAND      == VEHICLE_MODE_LAND);
+static_assert(DEPILOT_GATE_MODE_BRAKE     == VEHICLE_MODE_BRAKE);
+static_assert(DEPILOT_GATE_OP_CHANGE_ALTITUDE == DEPILOT_OP_CHANGE_ALTITUDE);
+static_assert(DEPILOT_GATE_OP_STABILIZATION   == DEPILOT_OP_STABILIZATION);
+static_assert(DEPILOT_GATE_OP_TRACKING        == DEPILOT_OP_TRACKING);
+static_assert(DEPILOT_GATE_OP_MISSION_GUIDED  == DEPILOT_OP_MISSION_GUIDED);
+static_assert(DEPILOT_GATE_OP_MISSION_HOLD    == DEPILOT_OP_MISSION_HOLD);
+static_assert(DEPILOT_GATE_OP_IDLE            == DEPILOT_OP_IDLE);
 
 void CDEPilotManager::init() {
   // Initialize all pilot operations
@@ -60,10 +83,7 @@ bool CDEPilotManager::isCompatibleMode() {
   de::fcb::CFCBMain &fcbMain = de::fcb::CFCBMain::getInstance();
   const ANDRUAV_VEHICLE_INFO &vehicle_info = fcbMain.getAndruavVehicleInfo();
   const int flying_mode = vehicle_info.flying_mode;
-  const bool depilot_compatible =
-      (flying_mode == VEHICLE_MODE_ALT_HOLD ||
-       flying_mode == VEHICLE_MODE_LAND || flying_mode == VEHICLE_MODE_BRAKE ||
-       flying_mode == VEHICLE_MODE_GUIDED);
+  const bool depilot_compatible = depilotModeCompatible(flying_mode);
 
   if (!depilot_compatible) {
     std::cout << "DE-Pilot: Current flight mode [" << flying_mode
@@ -139,6 +159,27 @@ void CDEPilotManager::setActive(bool active) {
     return;
   }
 
+  // MV-0039: the vehicle family must own a DE-Pilot operation set -
+  // copter throttle logic on a plane or a rover drives the wrong
+  // surfaces, so the gate refuses before the flight mode is even read
+  de::fcb::CFCBMain &fcbMain = de::fcb::CFCBMain::getInstance();
+  const DepilotVehicleGateDecision vehicle_gate =
+      depilotVehicleGate(fcbMain.getAndruavVehicleInfo().vehicle_type);
+  if (!vehicle_gate.allowed) {
+    init();
+    m_de_pilot_enabled = false;
+    std::cout << "DE-Pilot: " << vehicle_gate.reason << std::endl;
+    de::comm::CFacade_Base::getInstance().sendErrorMessage(
+        std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
+        ERROR_USER_DEFINED,
+        ERROR_TYPE_ERROR_MODULE,
+        NOTIFICATION_TYPE_INFO,
+        vehicle_gate.reason);
+    CFCBFacade::getInstance().API_IC_sendID(
+        std::string(ANDRUAV_PROTOCOL_SENDER_ALL));
+    return;
+  }
+
   // Check if mode is compatible
   if (!isCompatibleMode()) {
     init();
@@ -169,6 +210,14 @@ void CDEPilotManager::setActive(bool active) {
 }
 
 bool CDEPilotManager::beginMissionGuided(std::string &reason) {
+  const DepilotVehicleGateDecision vehicle_gate =
+      depilotVehicleGate(de::fcb::CFCBMain::getInstance()
+                             .getAndruavVehicleInfo()
+                             .vehicle_type);
+  if (!vehicle_gate.allowed) {
+    reason = vehicle_gate.reason;
+    return false;
+  }
   if (m_de_pilot_enabled && m_de_pilot_operation != DEPILOT_OP_MISSION_GUIDED) {
     reason = "DE-Pilot is busy with operation " +
              std::to_string(static_cast<int>(m_de_pilot_operation));
@@ -196,6 +245,14 @@ void CDEPilotManager::endMissionGuided() {
 }
 
 bool CDEPilotManager::beginMissionHold(std::string &reason) {
+  const DepilotVehicleGateDecision vehicle_gate =
+      depilotVehicleGate(de::fcb::CFCBMain::getInstance()
+                             .getAndruavVehicleInfo()
+                             .vehicle_type);
+  if (!vehicle_gate.allowed) {
+    reason = vehicle_gate.reason;
+    return false;
+  }
   // allowed when DE-Pilot is off or already runs a plan operation; a
   // mission guided (op 4) -> hold transition switches op in place.
   // An operator operation keeps its ownership: the caller holds unowned.
@@ -801,6 +858,18 @@ bool CDEPilotManager::isYawTargetPending() const {
 
 CDEPilotOperationBase *CDEPilotManager::getOperationInstance(
     DRONEENGAGE_PILOT_OPERATION operation) const {
+  // MV-0039: the operation comes from the set of the current vehicle
+  // family - only the copter set exists today, so any other family
+  // resolves to no instance
+  const DEPILOT_VEHICLE_FAMILY vehicle_family =
+      depilotVehicleFamily(de::fcb::CFCBMain::getInstance()
+                               .getAndruavVehicleInfo()
+                               .vehicle_type);
+  if (!depilotFamilyHasOperation(vehicle_family,
+                                 static_cast<int>(operation))) {
+    return nullptr;
+  }
+
   switch (operation) {
   case DEPILOT_OP_CHANGE_ALTITUDE:
     return &CDEPilotChangeAltitude::getInstance();

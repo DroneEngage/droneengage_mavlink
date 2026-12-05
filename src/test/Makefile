@@ -51,6 +51,7 @@ TRACKING_GEOMETRY_TARGET = test_tracking_geometry
 TRACKING_CAMERA_TARGET = test_tracking_camera
 DEPILOT_CMD_LOGIC_TARGET = test_depilot_command_logic
 STICK_MAPPING_TARGET = test_stick_mapping
+DEPILOT_VEHICLE_GATE_TARGET = test_depilot_vehicle_gate
 
 
 .PHONY: all clean test run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter
@@ -129,6 +130,14 @@ stick-mapping: $(STICK_MAPPING_TARGET)
 
 $(STICK_MAPPING_TARGET): test_stick_mapping.cpp ../de_pilot/fcb_de_pilot_stick_mapping.hpp ../de_pilot/fcb_de_pilot_stick_params.hpp $(PID_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ test_stick_mapping.cpp $(PID_OBJECTS)
+
+# MV-0039: pure vehicle gate + per-family operation set
+# (de_pilot/fcb_de_pilot_vehicle_logic.hpp); links fcb_modes.cpp only
+# for the real MAV_TYPE -> vehicle_type mapping (hexacopter check)
+depilot-vehicle-gate: $(DEPILOT_VEHICLE_GATE_TARGET)
+
+$(DEPILOT_VEHICLE_GATE_TARGET): test_depilot_vehicle_gate.cpp ../de_pilot/fcb_de_pilot_vehicle_logic.hpp ../fcb_modes.cpp ../fcb_modes.hpp
+	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 $(INCLUDES) -o $@ test_depilot_vehicle_gate.cpp ../fcb_modes.cpp
 
 # RTCM3 stream parser + GPS_RTCM_DATA fragmenter (MV-0025), header-only
 rtcm-fragmenter: $(RTCM_FRAGMENTER_TARGET)
@@ -236,7 +245,7 @@ $(GEO_PROJECTION_TEST_OBJECTS): $(GEO_PROJECTION_TEST_SOURCES)
 $(PRECLAND_GATE_TEST_OBJECTS): $(PRECLAND_GATE_TEST_SOURCES)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(PRECLAND_GATE_TEST_SOURCES)
 
-test: $(TARGET) $(FCIO_TARGET) $(SWARM_CAPS_TARGET) $(TRACKING_SAFETY_TARGET) $(TRACKING_GEOMETRY_TARGET) $(TRACKING_CAMERA_TARGET) $(DEPILOT_CMD_LOGIC_TARGET) $(STICK_MAPPING_TARGET)
+test: $(TARGET) $(FCIO_TARGET) $(SWARM_CAPS_TARGET) $(TRACKING_SAFETY_TARGET) $(TRACKING_GEOMETRY_TARGET) $(TRACKING_CAMERA_TARGET) $(DEPILOT_CMD_LOGIC_TARGET) $(STICK_MAPPING_TARGET) $(DEPILOT_VEHICLE_GATE_TARGET)
 	./$(TARGET)
 	./$(FCIO_TARGET)
 	./$(SWARM_CAPS_TARGET)
@@ -245,6 +254,7 @@ test: $(TARGET) $(FCIO_TARGET) $(SWARM_CAPS_TARGET) $(TRACKING_SAFETY_TARGET) $(
 	./$(TRACKING_CAMERA_TARGET)
 	./$(DEPILOT_CMD_LOGIC_TARGET)
 	./$(STICK_MAPPING_TARGET)
+	./$(DEPILOT_VEHICLE_GATE_TARGET)
 
 run-integral: $(INTEGRAL_TARGET)
 	./$(INTEGRAL_TARGET)
@@ -309,13 +319,16 @@ run-depilot-command-logic: $(DEPILOT_CMD_LOGIC_TARGET)
 run-stick-mapping: $(STICK_MAPPING_TARGET)
 	./$(STICK_MAPPING_TARGET)
 
+run-depilot-vehicle-gate: $(DEPILOT_VEHICLE_GATE_TARGET)
+	./$(DEPILOT_VEHICLE_GATE_TARGET)
+
 run-ntrip-client: $(NTRIP_CLIENT_TARGET)
 	./$(NTRIP_CLIENT_TARGET)
 
 run: test
 
 clean:
-	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET) $(SWARM_CAPS_TARGET) $(NTRIP_CLIENT_TARGET) $(TRACKING_SAFETY_TARGET) $(DEPILOT_CMD_LOGIC_TARGET) $(TRACKING_CAMERA_TARGET) $(STICK_MAPPING_TARGET)
+	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET) $(SWARM_CAPS_TARGET) $(NTRIP_CLIENT_TARGET) $(TRACKING_SAFETY_TARGET) $(DEPILOT_CMD_LOGIC_TARGET) $(TRACKING_CAMERA_TARGET) $(STICK_MAPPING_TARGET) $(DEPILOT_VEHICLE_GATE_TARGET)
 
 # Help target
 help:
@@ -331,6 +344,7 @@ help:
 	@echo "  rtcm-fragmenter - Build the RTCM3 fragmenter test (MV-0025)"
 	@echo "  run-precland-gate - Build and run the precland LANDING_TARGET gate test"
 	@echo "  run-swarm-caps - Build and run the swarm capability advert/mapping test"
+	@echo "  run-depilot-vehicle-gate - Build and run the DE-Pilot vehicle gate test (MV-0039)"
 	@echo "  run          - Same as test"
 	@echo "  clean        - Remove built files"
 	@echo "  help         - Show this help message"
