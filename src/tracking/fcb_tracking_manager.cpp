@@ -100,7 +100,15 @@ void CTrackingManager::updateTrackingCamera(const std::string &cam_id) {
       m_camera_registry_loaded ? &m_camera_registry.cameras() : nullptr,
       m_default_camera);
 
-  if (!source.ok || (source.key == m_active_camera_key)) {
+  if (!source.ok) {
+    return;
+  }
+
+  // push when the resolved source changed, or when the active tracker
+  // logic holds a different source (a vehicle-type switch picked the
+  // other logic, which starts with no camera)
+  if ((source.key == m_active_camera_key) &&
+      (source.key == getTracker().getTrackingCamera().key)) {
     return;
   }
 
