@@ -2,6 +2,7 @@
 #define FCB_TRACKER_QUAD_LOGIC_H_
 
 #include "fcb_tracker_logic.hpp"
+#include "fcb_tracking_down_logic.hpp"
 #include "../de_pilot/advanced_pid_controller.hpp"
 #include <cstdint>
 
@@ -44,6 +45,7 @@ public:
 
   void trackingStanding(const double x, const double yz);
   void trackingDroneForward(const double x, const double yz);
+  void trackingDroneDown(const TrackingBearing &bearing);
 
   inline void resetTrackerCopterStatus() {
     m_tracker_copter_status = 0;
@@ -66,6 +68,10 @@ public:
     m_forward_last_rate_time = 0;
     m_forward_current_rate_x = 0.0;
     m_forward_current_rate_yz = 0.0;
+
+    // Reset down-camera behaviour state (MV-0035)
+    downTrackReset(m_down_track_state);
+    m_down_last_update_us = 0;
   }
 
   inline void setTrackerCopterStatus(uint8_t status)
@@ -157,6 +163,17 @@ private:
   uint64_t m_forward_last_rate_time = 0;
   double m_forward_current_rate_x = 0.0;
   double m_forward_current_rate_yz = 0.0;
+
+  // Down-camera behaviour (MV-0035): config from
+  // de_pilot.tracking.quad.down, controller memory, and the timestamp
+  // of the last update for the measured dt
+  DownTrackParams m_down_track_params;
+  DownTrackState m_down_track_state;
+  uint64_t m_down_last_update_us = 0;
+
+  // one ALT_HOLD stick mapping for the behaviour output: velocity
+  // demands -> lean angles -> tracking channels (neutral = all zero)
+  void sendDownTrackSticks(const DownTrackDemand &demand);
 };
 } // namespace tracking
 } // namespace fcb

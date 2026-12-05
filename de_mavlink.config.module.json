@@ -805,6 +805,26 @@
                         "throttle_boundary_threshold": 0.35,
                         "throttle_boundary_reduction": 0.6
                     }
+                },
+                // MV-0035: down camera - stay above the target in ALT_HOLD.
+                // Bearing + altitude -> horizontal error -> velocity demand
+                // (pos gain + bearing-rate feedforward) -> lean angle; the
+                // lean angle goes through the one ALT_HOLD stick mapping.
+                "down": {
+                    "pos_gain_per_s": 1.0,     // position error -> speed gain (1/s)
+                    "max_speed_mps": 3.0,      // cap on the velocity demand
+                    "rate_ff_gain": 1.5,       // feedforward on the bearing rate
+                    "rate_tau_s": 0.3,         // low-pass of the rate estimate
+                    "err_tau_s": 0.7,          // low-pass of the error - the
+                                               // bearing jitters with the
+                                               // drone's own attitude
+                    "lean_deg_per_mps": 4.0,   // velocity -> lean angle model
+                    "max_lean_deg": 10.0,      // config lean-angle limit - a
+                                               // hard bank tilts the mount's
+                                               // FOV past the target
+                    "deadband_m": 0.3,         // position-error dead band
+                    "range_min_m": 1.0,        // altitude clamp, low
+                    "range_max_m": 150.0       // altitude clamp, high
                 }
             },
             // NOTE: plane.forward.* values are seeded from the old (pre-refactor) plane tracking

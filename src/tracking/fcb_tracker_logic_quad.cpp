@@ -9,6 +9,7 @@
 #include "../de_common/de_databus/localConfigFile.hpp"
 #include "../defines.hpp"
 #include "../fcb_main.hpp"
+#include "../de_pilot/fcb_de_pilot_stick_params.hpp"
 
 using Json_de = nlohmann::json;
 using namespace de::fcb::tracking;
@@ -25,6 +26,12 @@ void CTrackerQuadLogic::onStatusChanged(const int status, const uint8_t tracking
   switch (status) {
   case TrackingTarget_STATUS_TRACKING_LOST:
     resetTrackerCopterStatus();
+    // MV-0035: with a down camera the output goes to neutral in one
+    // cycle - then the `tracking safety` fallback takes control
+    if ((m_tracking_camera_direction == TRACKING_CAMERA_DIRECTION_DOWN) &&
+        isTrackingActive()) {
+      sendDownTrackSticks(DownTrackDemand());
+    }
     break;
 
   case TrackingTarget_STATUS_TRACKING_DETECTED:
@@ -216,6 +223,42 @@ void CTrackerQuadLogic::readConfigParameters() {
             }
           }
         }
+
+        // Down-camera tracking configuration (MV-0035)
+        if (quad_config.contains("down")) {
+          const Json_de &down_config = quad_config["down"];
+
+          if (down_config.contains("pos_gain_per_s")) {
+            m_down_track_params.pos_gain_per_s = down_config["pos_gain_per_s"].get<double>();
+          }
+          if (down_config.contains("max_speed_mps")) {
+            m_down_track_params.max_speed_mps = down_config["max_speed_mps"].get<double>();
+          }
+          if (down_config.contains("rate_ff_gain")) {
+            m_down_track_params.rate_ff_gain = down_config["rate_ff_gain"].get<double>();
+          }
+          if (down_config.contains("rate_tau_s")) {
+            m_down_track_params.rate_tau_s = down_config["rate_tau_s"].get<double>();
+          }
+          if (down_config.contains("err_tau_s")) {
+            m_down_track_params.err_tau_s = down_config["err_tau_s"].get<double>();
+          }
+          if (down_config.contains("lean_deg_per_mps")) {
+            m_down_track_params.lean_deg_per_mps = down_config["lean_deg_per_mps"].get<double>();
+          }
+          if (down_config.contains("max_lean_deg")) {
+            m_down_track_params.max_lean_deg = down_config["max_lean_deg"].get<double>();
+          }
+          if (down_config.contains("deadband_m")) {
+            m_down_track_params.deadband_m = down_config["deadband_m"].get<double>();
+          }
+          if (down_config.contains("range_min_m")) {
+            m_down_track_params.range_min_m = down_config["range_min_m"].get<double>();
+          }
+          if (down_config.contains("range_max_m")) {
+            m_down_track_params.range_max_m = down_config["range_max_m"].get<double>();
+          }
+        }
       }
     }
   }
@@ -267,6 +310,11 @@ void CTrackerQuadLogic::onTrack(const double x, const double yz) {
 
     case TRACKING_CAMERA_DIRECTION_DOWN:
     {
+      // MV-0035: the level-frame bearing computed from this message
+      // drives the behaviour - the image deltas alone cannot describe
+      // a mount-corrected ground offset
+      m_tracking_type = TRACKING_STANDING;
+      trackingDroneDown(m_last_bearing);
     }
     break;
   }
@@ -542,6 +590,101 @@ void CTrackerQuadLogic::trackingStanding(const double x, const double yz) {
             << " tracking_pitch:" << _INFO_CONSOLE_BOLD_TEXT << tracking_yz
             << _LOG_CONSOLE_BOLD_TEXT
             << " tracking_throttle:" << _INFO_CONSOLE_BOLD_TEXT << tracking_throttle
+            << _NORMAL_CONSOLE_TEXT_ << std::endl;
+#endif
+
+  m_fcbMain2.updateTrackingControlChannels(rc_channels);
+}
+/**
+ * Tracking behaviour for the camera looking down (MV-0035): keeps the
+ * drone above the target in ALT_HOLD. The level-frame bearing plus the
+ * altitude gives the horizontal error in the body frame; the behaviour
+ * unit (fcb_tracking_down_logic.hpp) turns it into body velocity
+ * demands and lean angles, and the single ALT_HOLD stick mapping
+ * (MV-0042/53/54) changes them into sticks. Throttle and yaw stay
+ * neutral so ALT_HOLD holds the altitude and the heading.
+ */
+void CTrackerQuadLogic::trackingDroneDown(const TrackingBearing &bearing) {
+#ifdef DEBUG
+  std::cout << "trackingDroneDown" << std::endl;
+#endif
+
+  // measured update interval (GL-0404 C15): the behaviour integrates
+  // and filters against the real elapsed time, not a fixed period
+  const uint64_t now = get_time_usec_monotonic();
+  const double dt = de::fcb::depilot::measuredPidDt(
+      now, m_down_last_update_us, 0.1, 1.0);
+  m_down_last_update_us = now;
+
+  // the range of this mount is the altitude above the ground
+  const double altitude_m = mavlinksdk::CVehicle::getInstance()
+                                .getMsgGlobalPositionInt()
+                                .relative_alt /
+                            1000.0;
+
+  const DownTrackDemand demand =
+      downTrackUpdate(bearing, altitude_m, dt, m_down_track_params,
+                      m_down_track_state);
+
+  sendDownTrackSticks(demand);
+}
+
+/**
+ * One ALT_HOLD mapping for the down behaviour output (MV-0035): the
+ * velocity demands already became lean angles in the behaviour unit;
+ * rollPitchPwmForLeanAngles is the exact combined inverse for the two
+ * coupled axes, and a zero demand lands all four channels on their
+ * neutrals - the "output goes to neutral" of the lost-target case.
+ */
+void CTrackerQuadLogic::sendDownTrackSticks(const DownTrackDemand &demand) {
+  const RCMAP_CHANNELS_MAP_INFO_STRUCT rc_map =
+      m_fcbMain2.getRCChannelsMapInfo();
+  const ANDRUAV_VEHICLE_INFO &vehicle_info =
+      m_fcbMain2.getAndruavVehicleInfo();
+
+  const de::fcb::depilot::AltHoldStickParams &stick_params =
+      de::fcb::depilot::altHoldStickConfig().stick_params;
+
+  uint16_t roll_pwm, pitch_pwm;
+  de::fcb::depilot::rollPitchPwmForLeanAngles(
+      stick_params, demand.roll_deg, demand.pitch_deg, roll_pwm,
+      pitch_pwm);
+  const uint16_t yaw_pwm =
+      de::fcb::depilot::yawPwmForYawRate(stick_params, 0.0);
+  const uint16_t throttle_pwm =
+      de::fcb::depilot::throttlePwmForClimbRate(stick_params, 0.0);
+
+  // values: [0,1000] with 500 neutral - trackingChannelValueFromPwm is
+  // the inverse of the wire scale updateTrackingControlChannels
+  // applies, so the FC receives exactly the stick PWMs above
+  int16_t rc_channels[RC_CHANNEL_TRACKING_COUNT];
+  rc_channels[RC_CHANNEL_TRACKING_ROLL] = trackingChannelValueFromPwm(
+      roll_pwm, vehicle_info.rc_channels_min[rc_map.rcmap_roll],
+      vehicle_info.rc_channels_max[rc_map.rcmap_roll],
+      vehicle_info.rc_channels_reverse[rc_map.rcmap_roll]);
+  rc_channels[RC_CHANNEL_TRACKING_PITCH] = trackingChannelValueFromPwm(
+      pitch_pwm, vehicle_info.rc_channels_min[rc_map.rcmap_pitch],
+      vehicle_info.rc_channels_max[rc_map.rcmap_pitch],
+      vehicle_info.rc_channels_reverse[rc_map.rcmap_pitch]);
+  rc_channels[RC_CHANNEL_TRACKING_YAW] = trackingChannelValueFromPwm(
+      yaw_pwm, vehicle_info.rc_channels_min[rc_map.rcmap_yaw],
+      vehicle_info.rc_channels_max[rc_map.rcmap_yaw],
+      vehicle_info.rc_channels_reverse[rc_map.rcmap_yaw]);
+  rc_channels[RC_CHANNEL_TRACKING_THROTTLE] = trackingChannelValueFromPwm(
+      throttle_pwm, vehicle_info.rc_channels_min[rc_map.rcmap_throttle],
+      vehicle_info.rc_channels_max[rc_map.rcmap_throttle],
+      vehicle_info.rc_channels_reverse[rc_map.rcmap_throttle]);
+
+#ifdef DEBUG
+  std::cout << _INFO_CONSOLE_BOLD_TEXT << "trackingDroneDown >> "
+            << _LOG_CONSOLE_BOLD_TEXT
+            << " vel_fwd:" << _INFO_CONSOLE_BOLD_TEXT << demand.vel_fwd_mps
+            << _LOG_CONSOLE_BOLD_TEXT
+            << " vel_right:" << _INFO_CONSOLE_BOLD_TEXT
+            << demand.vel_right_mps << _LOG_CONSOLE_BOLD_TEXT
+            << " pitch_deg:" << _INFO_CONSOLE_BOLD_TEXT << demand.pitch_deg
+            << _LOG_CONSOLE_BOLD_TEXT
+            << " roll_deg:" << _INFO_CONSOLE_BOLD_TEXT << demand.roll_deg
             << _NORMAL_CONSOLE_TEXT_ << std::endl;
 #endif
 

@@ -52,7 +52,7 @@ public:
   void reloadParametersIfConfigChanged();
 
 public:
-  inline int getTrackingStatus() const { return m_tracking_status; }
+  int getTrackingStatus();
 
 private:
   void readConfigParameters();
@@ -79,6 +79,11 @@ private:
   CTrackingCameraStore m_camera_state;
 
   int m_tracking_status = TrackingTarget_STATUS_TRACKING_STOPPED;
+  // first tick of a still-unconfirmed LOST (0 = none pending); the
+  // tracker itself sees every loss at once - only the published status
+  // waits for TRACKING_LOST_HOLD_US, so a one-frame flicker cannot end
+  // the tracking session
+  uint64_t m_tracking_lost_since_us = 0;
   CTrackerPlanLogic &m_tracker_plan_logic = CTrackerPlanLogic::getInstance();
   CTrackerQuadLogic &m_tracker_quad_logic = CTrackerQuadLogic::getInstance();
   // MV-0031: inert logic for vehicle types with no tracker behaviour

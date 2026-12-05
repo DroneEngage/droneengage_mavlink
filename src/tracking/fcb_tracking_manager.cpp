@@ -24,6 +24,11 @@
 using Json_de = nlohmann::json;
 using namespace de::fcb::tracking;
 
+// how long a LOST report must hold before getTrackingStatus publishes
+// it (MV-0035): longer than a frame flicker, shorter than the de_pilot
+// tracking timeout, so a real loss still reaches the safety fallback
+#define TRACKING_LOST_HOLD_US 1000000
+
 void CTrackingManager::init() {
   readConfigParameters();
   m_tracker_plan_logic.init();
@@ -137,7 +142,18 @@ void CTrackingManager::onStatusChanged(const int status, const uint8_t tracking_
   case TrackingTarget_STATUS_TRACKING_LOST:
     m_object_detected = false;
     getTracker().onStatusChanged(status, tracking_camera_direction, ai_priority);
-    break;
+    // MV-0035: the tracker reports LOST on every frame the target
+    // leaves the image - a single flickering frame (an attitude
+    // excursion pushing the mount's FOV past the target) must not end
+    // the session. The cues stop at once (m_object_detected) and the
+    // tracker's own LOST handler still puts the output on neutral in
+    // one cycle; the published status turns LOST only when the loss
+    // holds past TRACKING_LOST_HOLD_US - a DETECTED inside the window
+    // cancels it, a real loss falls back to `tracking safety`
+    if (m_tracking_lost_since_us == 0) {
+      m_tracking_lost_since_us = get_time_usec_monotonic();
+    }
+    return;
 
   case TrackingTarget_STATUS_TRACKING_DETECTED:
     m_tracking_running = true;
@@ -160,7 +176,17 @@ void CTrackingManager::onStatusChanged(const int status, const uint8_t tracking_
     break;
   }
 
+  m_tracking_lost_since_us = 0;
   m_tracking_status = status;
+}
+
+int CTrackingManager::getTrackingStatus() {
+  if ((m_tracking_lost_since_us != 0) &&
+      (get_time_usec_monotonic() - m_tracking_lost_since_us >=
+       TRACKING_LOST_HOLD_US)) {
+    m_tracking_status = TrackingTarget_STATUS_TRACKING_LOST;
+  }
+  return m_tracking_status;
 }
 
 void CTrackingManager::onTrack(const double x, const double yz) {
