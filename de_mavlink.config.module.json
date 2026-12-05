@@ -716,7 +716,8 @@
         // GL-0404 C16 (MV-0042): the ALT_HOLD stick mapping. DE-Pilot
         // reads the live FC parameters (PILOT_SPD_UP / PILOT_SPD_DN, or
         // PILOT_SPEED_UP / PILOT_SPEED_DN on older firmware, THR_DZ,
-        // PILOT_Y_RATE, ANGLE_MAX and the RCn_MIN/TRIM/MAX/DZ/REVERSED
+        // PILOT_Y_RATE, ATC_ANGLE_MAX (ANGLE_MAX on older firmware)
+        // and the RCn_MIN/TRIM/MAX/DZ/REVERSED
         // of the RCMAP channels); each key below is the documented
         // fallback used when a parameter read fails.
         "stick_mapping": {
@@ -724,7 +725,7 @@
             "pilot_speed_dn_ms": 0.0,   // m/s - fallback for PILOT_SPD_DN / PILOT_SPEED_DN; 0 = same as up
             "throttle_dz": 100.0,       // THR_DZ dead zone, throttle-control units 0..1000
             "pilot_yaw_rate_degs": 202.5, // deg/s - fallback for PILOT_Y_RATE
-            "angle_max_deg": 30.0,      // deg - fallback for ANGLE_MAX (cdeg on the FC)
+            "angle_max_deg": 30.0,      // deg - fallback for ATC_ANGLE_MAX (deg; ANGLE_MAX cdeg on older firmware)
             "rc_min_pwm": 1000,         // fallback channel range when RCn_* is unreadable
             "rc_trim_pwm": 1500,
             "rc_max_pwm": 2000,

@@ -19,6 +19,10 @@
  *  MV-0054: ArduPilot 4.8 renamed ANGLE_MAX (centidegrees) to
  *  ATC_ANGLE_MAX (degrees). The boundary resolver
  *  angleMaxDegFromFcParams is covered for both parameter names.
+ *
+ *  MV-0055: the FC constrains the lean-angle parameter to 10..80 deg
+ *  before it uses it. The boundary resolver clamps the same way so
+ *  the mapping works against the limit the FC actually applies.
  */
 #include <cmath>
 #include <cstdint>
@@ -420,6 +424,68 @@ bool test_angle_max_parameter_names_resolve ()
 }
 
 
+// MV-0055: ArduPilot constrains the lean-angle parameter to
+// 10..80 deg before it uses it
+// (AC_AttitudeControl::lean_angle_max_cd / lean_angle_max_rad ->
+// constrain_float(_angle_max_deg, AC_ATTITUDE_CONTROL_ANGLE_LIMIT_MIN,
+// AC_ATTITUDE_CONTROL_ANGLE_LIMIT_MAX) = 10..80 on copter). The
+// resolver used to return the raw FC value, so a parameter of 5 or
+// 90 deg became the stick-mapping limit while the FC leaned against
+// 10 or 80.
+bool test_angle_max_fc_range_clamp ()
+{
+    std::cout << "Testing: ATC_ANGLE_MAX=5 or 90 deg resolves to the 10..80 deg limit the FC applies..." << std::endl;
+
+    // reproduce the bug first: the resolver passed the raw FC value
+    // through, so the mapping limit fell outside the 10..80 deg range
+    // the FC can use
+    const auto buggy_resolver = [](const bool has_atc_angle_max_deg,
+                                   const double atc_angle_max_deg,
+                                   const bool has_angle_max_cdeg,
+                                   const double angle_max_cdeg,
+                                   const double fallback_deg) -> double {
+        if (has_atc_angle_max_deg) return atc_angle_max_deg;
+        if (has_angle_max_cdeg) return angle_max_cdeg / 100.0;
+        return fallback_deg;
+    };
+    AltHoldStickParams buggy = stockParams();
+    buggy.angle_max_deg = buggy_resolver(true, 5.0, false, 0.0, 30.0);
+    ASSERT_NEAR(5.0, buggy.angle_max_deg, 1e-9);
+    // with a mapping limit of 5 deg a 5 deg roll demand already
+    // saturates the stick - the FC reads it as a 10 deg lean
+    ASSERT_EQ(2000, rollPwmForRollAngle(buggy, 5.0));
+
+    // the clamp: out-of-range FC values land on the same bound the FC
+    // applies, in-range values pass through untouched
+    ASSERT_NEAR(10.0, angleMaxDegFromFcParams(true, 5.0, false, 0.0, 30.0), 1e-9);
+    ASSERT_NEAR(80.0, angleMaxDegFromFcParams(true, 90.0, false, 0.0, 30.0), 1e-9);
+    ASSERT_NEAR(45.0, angleMaxDegFromFcParams(true, 45.0, false, 0.0, 30.0), 1e-9);
+    // the legacy centidegree name clamps the same way
+    ASSERT_NEAR(10.0, angleMaxDegFromFcParams(false, 0.0, true, 500.0, 30.0), 1e-9);
+    ASSERT_NEAR(80.0, angleMaxDegFromFcParams(false, 0.0, true, 9000.0, 30.0), 1e-9);
+
+    // and the clamped limit flows into the mapping: at ATC_ANGLE_MAX=5
+    // the FC leans to 10 deg, so a 5 deg roll demand is half stick,
+    // not saturated
+    AltHoldStickParams p = stockParams();
+    p.angle_max_deg = angleMaxDegFromFcParams(true, 5.0, false, 0.0, 30.0);
+    ASSERT_EQ(1760, rollPwmForRollAngle(p, 5.0));
+    ASSERT_EQ(2000, rollPwmForRollAngle(p, 10.0));
+
+    // at ATC_ANGLE_MAX=90 the FC leans to 80 deg: a 40 deg demand
+    // reads back as 40 through the FC transform on the same clamped
+    // limit
+    p.angle_max_deg = angleMaxDegFromFcParams(true, 90.0, false, 0.0, 30.0);
+    double rb_roll, rb_pitch;
+    readBackLeanAngles(p, rollPwmForRollAngle(p, 40.0),
+                       pitchPwmForPitchAngle(p, 0.0), rb_roll, rb_pitch);
+    ASSERT_NEAR(40.0, rb_roll, 0.25);
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 bool test_pid_integral_uses_measured_dt ()
 {
     std::cout << "Testing: the PID integral after 1 s at 10 Hz equals Ki * error * 1 s..." << std::endl;
@@ -496,6 +562,7 @@ int main ()
     RUN_TEST(test_rc_dead_zone_moves_the_usable_span);
     RUN_TEST(test_reversed_channels_mirror_the_demand);
     RUN_TEST(test_angle_max_parameter_names_resolve);
+    RUN_TEST(test_angle_max_fc_range_clamp);
     RUN_TEST(test_pid_integral_uses_measured_dt);
     RUN_TEST(test_trim_stays_bounded);
 
