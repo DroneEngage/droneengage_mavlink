@@ -7,10 +7,12 @@
 #include "../de_common/de_databus/localConfigFile.hpp"
 #include "../defines.hpp"
 
+#include "fcb_tracker_logic_null.hpp"
 #include "fcb_tracker_logic_plan.hpp"
 #include "fcb_tracker_logic_quad.hpp"
 #include "fcb_tracking_camera.hpp"
 #include "fcb_tracking_geometry.hpp"
+#include "fcb_tracking_input_logic.hpp"
 #include "../fcb_main.hpp"
 #include "../de_pilot/fcb_de_pilot_manager.hpp"
 #include "../de_pilot/fcb_de_pilot_tracking.hpp"
@@ -111,15 +113,19 @@ void CTrackingManager::updateTrackingCamera(const std::string &cam_id) {
 }
 
 CTrackerLogic &CTrackingManager::getTracker() {
-  switch (
-      de::fcb::CFCBMain::getInstance().getAndruavVehicleInfo().vehicle_type) {
-  case ANDRUAV_UNIT_TYPE::VEHICLE_TYPE_TRI:
-  case ANDRUAV_UNIT_TYPE::VEHICLE_TYPE_QUAD:
+  // MV-0031: the DE-Pilot vehicle family decides - every multirotor
+  // drives the copter (quad) logic, the plane family the plane logic,
+  // and a vehicle with no tracker behaviour (rover, boat, ...) gets the
+  // inert null logic instead of the old plane fallback
+  switch (trackerLogicForVehicle(
+      de::fcb::CFCBMain::getInstance().getAndruavVehicleInfo().vehicle_type)) {
+  case TRACKING_LOGIC_QUAD:
     return m_tracker_quad_logic;
-  case ANDRUAV_UNIT_TYPE::VEHICLE_TYPE_PLANE:
+  case TRACKING_LOGIC_PLANE:
     return m_tracker_plan_logic;
+  case TRACKING_LOGIC_NONE:
   default:
-    return m_tracker_plan_logic;
+    return m_tracker_null_logic;
   }
 }
 
@@ -132,9 +138,12 @@ void CTrackingManager::onStatusChanged(const int status, const uint8_t tracking_
 
   // the status message carries the camera selection too (1044 `cam`);
   // resolve it before the status fans out so the mount is current on
-  // the next track
-  m_tracking_camera_direction = tracking_camera_direction;
-  updateTrackingCamera(cam_id);
+  // the next track. MV-0031: a stop carries a placeholder direction -
+  // the stored direction and the mount it resolves must survive it
+  if (trackingStatusStoresCameraDirection(status)) {
+    m_tracking_camera_direction = tracking_camera_direction;
+    updateTrackingCamera(cam_id);
+  }
 
   switch (status) {
   case TrackingTarget_STATUS_TRACKING_LOST:

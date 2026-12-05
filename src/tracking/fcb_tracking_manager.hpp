@@ -6,6 +6,7 @@
 #include "../de_common/de_databus/messages.hpp"
 #include "../de_common/de_libs/camera_registry.hpp"
 
+#include "fcb_tracker_logic_null.hpp"
 #include "fcb_tracker_logic_plan.hpp"
 #include "fcb_tracker_logic_quad.hpp"
 #include "fcb_tracking_camera.hpp"
@@ -82,6 +83,8 @@ private:
   int m_tracking_status = TrackingTarget_STATUS_TRACKING_STOPPED;
   CTrackerPlanLogic &m_tracker_plan_logic = CTrackerPlanLogic::getInstance();
   CTrackerQuadLogic &m_tracker_quad_logic = CTrackerQuadLogic::getInstance();
+  // MV-0031: inert logic for vehicle types with no tracker behaviour
+  CTrackerNullLogic &m_tracker_null_logic = CTrackerNullLogic::getInstance();
 };
 } // namespace tracking
 } // namespace fcb

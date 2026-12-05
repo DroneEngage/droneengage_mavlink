@@ -16,6 +16,7 @@
 #include "./fc_io/fcb_fc_io.hpp"
 #include "./gnss/rtcm_injector.hpp"
 #include "./gnss/fcb_gnss_inject.hpp"
+#include "./tracking/fcb_tracking_input_logic.hpp"
 #include "defines.hpp"
 #include "fcb_modes.hpp"
 #include "plog/Initializers/RollingFileInitializer.h"
@@ -951,20 +952,18 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
 
   case TYPE_AndruavMessage_TrackingTargetLocation: {
 
-    if (!cmd["t"].is_array())
+    if (!cmd.contains("t") || !cmd["t"].is_array())
       break;
 
     std::cout << cmd.dump() << std::endl;
 
-    float x_ratio = 0.0f, yz_ratio = 0.0f;
-    for (const auto &target_item : cmd["t"]) {
-      x_ratio = target_item["x"].get<double>();
+    // MV-0031: only a t[] item with numeric x and y feeds the tracker -
+    // an empty array or a malformed item sends nothing instead of
+    // fabricated zero deltas or a json exception
+    double x_ratio = 0.0, yz_ratio = 0.0;
+    if (!de::fcb::tracking::trackingLocationFromMessage(cmd, x_ratio, yz_ratio))
+      break;
 
-      if (target_item.contains("y")) {
-        yz_ratio = target_item["y"].get<double>();
-        break;
-      } 
-    }
     // MV-0033: `cam`/`box` ride on the same message - resolve the camera
     // mount first: a cam change resets the controllers before the
     // legacy PID path below consumes this message
@@ -973,7 +972,9 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
   } break;
 
   case TYPE_AndruavMessage_TrackingTarget_STATUS: {
-    if (!cmd["a"].is_number_integer())
+    // MV-0031: a, b and c are REQUIRED on the wire - a missing or
+    // mistyped field causes no state change (and no json exception)
+    if (!de::fcb::tracking::trackingStatusMessageValid(cmd))
       break;
 
       const int status= cmd["a"].get<int>();

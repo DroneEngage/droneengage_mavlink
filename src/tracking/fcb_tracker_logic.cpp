@@ -1,4 +1,5 @@
 #include "fcb_tracker_logic.hpp"
+#include "fcb_tracking_input_logic.hpp"
 #include "../de_common/helpers/colors.hpp"
 #include "../fcb_main.hpp"
 
@@ -30,7 +31,10 @@ void CTrackerLogic::onStatusChanged(const int status, const uint8_t tracking_cam
             << std::to_string(status) << _NORMAL_CONSOLE_TEXT_ << std::endl;
 #endif
 
-  m_tracking_camera_direction = tracking_camera_direction;
+  // MV-0031: a stop carries a placeholder direction - keep the stored one
+  if (trackingStatusStoresCameraDirection(status)) {
+    m_tracking_camera_direction = tracking_camera_direction;
+  }
 }
 
 void CTrackerLogic::onTrackBearing(const TrackingBearing &bearing, const double box_width, const double box_height) {
