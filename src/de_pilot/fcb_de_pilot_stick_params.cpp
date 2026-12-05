@@ -47,10 +47,9 @@ void readConfigFallbacks (AltHoldStickConfig &config)
     // fallback resolves through the same path the FC overlay uses -
     // before any FC parameter list exists an out-of-range fallback
     // lands on the bound the FC would apply, not the raw key (MV-0056)
-    if (stick.contains("angle_max_deg"))
-        config.stick_params.angle_max_deg = angleMaxDegFromFcParams(
-            false, 0.0, false, 0.0,
-            stick["angle_max_deg"].get<double>());
+    double angle_max_deg = 0.0;
+    if (readAngleMaxDegFromStickMappingConfig(stick, angle_max_deg))
+        config.stick_params.angle_max_deg = angle_max_deg;
     if (stick.contains("throttle_trim_max"))
         config.throttle_trim_max = stick["throttle_trim_max"].get<double>();
     if (stick.contains("yaw_trim_max"))

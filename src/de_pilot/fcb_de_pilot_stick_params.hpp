@@ -10,6 +10,7 @@
  */
 
 #include "fcb_de_pilot_stick_mapping.hpp"
+#include "../de_common/helpers/json_nlohmann.hpp"
 
 namespace de
 {
@@ -56,6 +57,17 @@ inline double angleMaxDegFromFcParams (const bool has_atc_angle_max_deg,
     if (has_atc_angle_max_deg) resolved_deg = atc_angle_max_deg;
     else if (has_angle_max_cdeg) resolved_deg = angle_max_cdeg / 100.0;
     return std::clamp(resolved_deg, 10.0, 80.0);
+}
+
+inline bool readAngleMaxDegFromStickMappingConfig (const nlohmann::json &stick_mapping,
+                                                   double &angle_max_deg)
+{
+    const auto angle_max_it = stick_mapping.find("angle_max_deg");
+    if (angle_max_it == stick_mapping.end()) return false;
+    angle_max_deg = angleMaxDegFromFcParams(
+        false, 0.0, false, 0.0,
+        angle_max_it->get<double>());
+    return true;
 }
 
 AltHoldStickConfig altHoldStickConfig ();

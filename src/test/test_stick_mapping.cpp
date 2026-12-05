@@ -520,12 +520,23 @@ bool test_angle_max_config_fallback_clamps ()
                        pitchPwmForPitchAngle(buggy, 0.0), rb_roll, rb_pitch);
     ASSERT_TRUE(rb_roll < 39.0);
 
-    // the clamp: the boundary passes the config key through the
-    // resolver with no FC parameter present, so an out-of-range
-    // fallback lands on the same bound the FC would apply
-    ASSERT_NEAR(10.0, angleMaxDegFromFcParams(false, 0.0, false, 0.0, 5.0), 1e-9);
-    ASSERT_NEAR(80.0, angleMaxDegFromFcParams(false, 0.0, false, 0.0, 120.0), 1e-9);
-    ASSERT_NEAR(30.0, angleMaxDegFromFcParams(false, 0.0, false, 0.0, 30.0), 1e-9);
+    // the clamp: the test feeds the same stick_mapping JSON object the
+    // production config fallback read consumes. Out-of-range keys land
+    // on the same bound the FC would apply.
+    nlohmann::json stick_mapping;
+    double config_angle_max_deg = 0.0;
+
+    stick_mapping["angle_max_deg"] = 5.0;
+    ASSERT_TRUE(readAngleMaxDegFromStickMappingConfig(stick_mapping, config_angle_max_deg));
+    ASSERT_NEAR(10.0, config_angle_max_deg, 1e-9);
+
+    stick_mapping["angle_max_deg"] = 120.0;
+    ASSERT_TRUE(readAngleMaxDegFromStickMappingConfig(stick_mapping, config_angle_max_deg));
+    ASSERT_NEAR(80.0, config_angle_max_deg, 1e-9);
+
+    stick_mapping["angle_max_deg"] = 30.0;
+    ASSERT_TRUE(readAngleMaxDegFromStickMappingConfig(stick_mapping, config_angle_max_deg));
+    ASSERT_NEAR(30.0, config_angle_max_deg, 1e-9);
 
     // and the clamped fallback flows into the mapping: at a 5 deg
     // fallback the resolved limit is the 10 deg floor, so a 5 deg
