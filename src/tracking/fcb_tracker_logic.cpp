@@ -54,6 +54,13 @@ void CTrackerLogic::onTrackBearing(const TrackingBearing &bearing, const double 
   m_last_box_height = box_height;
 }
 
+void CTrackerLogic::onTrackingAimCommand(const int aim, const int setpoint_steps) {
+  // base behaviour: no aimable mounts - the quad logic overrides this
+  // for the front camera (MV-0036)
+  (void)aim;
+  (void)setpoint_steps;
+}
+
 void CTrackerLogic::onTrackingCameraChanged(const TrackingCameraSource &camera) {
 #ifdef DEBUG
   std::cout << _INFO_CONSOLE_BOLD_TEXT

@@ -748,33 +748,42 @@
             "default_hfov_deg": 62.2,
             "default_vfov_deg": 48.8,
             "quad": {
-                "loose_altitude": false,
-                // NOTE: forward.* values are seeded from the old (pre-refactor) quad tracking
-                // PID gains but were never validated under the new sqrt-controller
-                // + feedforward math -- needs bench/SITL re-tuning.
-                "forward": {
-                    "x_axis": {
-                        "pid_p": 0.2,
-                        "pid_i": 0.0,
-                        "pid_d": 0.01,
-                        "ff_scale": 200.0,
-                        "max_accel": 3.0,
-                        "max_rate": 1.5,
-                        "deadband": 0.001,
-                        "integral_limit": 100.0,
-                        "output_limit": 500.0
-                    },
-                    "yz_axis": {
-                        "pid_p": 3.6,
-                        "pid_i": 0.0,
-                        "pid_d": 0.05,
-                        "ff_scale": 200.0,
-                        "max_accel": 2.5,
-                        "max_rate": 1.2,
-                        "deadband": 0.025,
-                        "integral_limit": 100.0,
-                        "output_limit": 500.0
-                    }
+                // MV-0036: front camera - a range loop plus an aim
+                // (KEEP / FLY_TO / FLY_AWAY) replaces the old intercept
+                // "forward" PID block. The bearing steers yaw + climb;
+                // the tracked box's frame fraction is the range the
+                // pitch holds at the aim's setpoint. Replaces
+                // "loose_altitude" too - elevation_enabled is its
+                // sane version.
+                "front": {
+                    "yaw_gain_per_deg": 2.0,      // azimuth deg -> yaw rate deg/s
+                    "max_yaw_rate_degs": 45.0,    // cap on the yaw-rate demand
+                    "azimuth_deadband_deg": 1.0,  // |azimuth| inside -> no yaw
+                    "elevation_enabled": true,    // false -> throttle neutral
+                    "climb_gain_per_deg": 0.1,    // elevation deg -> climb m/s
+                    "max_climb_rate_ms": 1.5,     // cap on the climb-rate demand
+                    "elevation_deadband_deg": 1.0, // |elevation| inside -> no climb
+                    "range_gain": 0.35,           // proxy error -> fwd speed
+                    "range_deadband_frac": 0.03,  // |ratio - sp|/sp inside ->
+                                                  // no move - holds distance
+                    "err_tau_s": 0.4,             // low-pass of the measured
+                                                  // box ratio
+                    "rate_tau_s": 0.3,            // low-pass of the proxy
+                                                  // error rate
+                    "rate_ff_gain": 0.5,          // feedforward on that rate
+                    "max_speed_mps": 2.0,         // cap on the forward demand
+                    "closing_speed_mps": 1.0,     // FLY_TO forward cap - the
+                                                  // closing-speed limit
+                    "lean_deg_per_mps": 4.0,      // velocity -> lean angle
+                    "max_lean_deg": 12.0,         // config lean-angle limit
+                    "setpoint_step_factor": 1.5,  // ratio multiplier per
+                                                  // operator `sd` step
+                    "away_setpoint_ratio": 0.0001, // FLY_AWAY setpoint - the
+                                                  // farthest hold the mount
+                                                  // still sees
+                    "min_setpoint_ratio": 0.00001, // lower clamp for stepped
+                                                  // setpoints
+                    "full_frame_ratio": 1.0       // FLY_TO setpoint - contact
                 },
                 "standing": {
                     "x_axis": {

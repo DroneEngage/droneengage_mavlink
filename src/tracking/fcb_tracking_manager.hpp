@@ -50,6 +50,12 @@ public:
   /// cam_id is the `cam` field of 1044 ("" when absent - the direction
   /// preset applies then, which keeps old trackers working)
   void onStatusChanged(const int status, const uint8_t tracking_camera_direction, const bool ai_priority, const std::string &cam_id = "");
+  /**
+   * The operator's tracking aim + setpoint command on DEPilot_Control
+   * 1081 (MV-0036): aim code on `am` (<0 = no aim field), KEEP
+   * setpoint steps on `sd`. Forwarded to the active tracker logic.
+   */
+  void onTrackingAimCommand(const int aim, const int setpoint_steps);
   void reloadParametersIfConfigChanged();
 
 public:
