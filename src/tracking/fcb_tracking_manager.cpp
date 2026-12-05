@@ -149,11 +149,21 @@ void CTrackingManager::onStatusChanged(const int status, const uint8_t tracking_
     // tracker's own LOST handler still puts the output on neutral in
     // one cycle; the published status turns LOST only when the loss
     // holds past TRACKING_LOST_HOLD_US - a DETECTED inside the window
-    // cancels it, a real loss falls back to `tracking safety`
-    if (m_tracking_lost_since_us == 0) {
-      m_tracking_lost_since_us = get_time_usec_monotonic();
+    // cancels it, a real loss falls back to `tracking safety`.
+    // MV-0035 review: the hold exists only for the down camera on a
+    // copter - every other mount and vehicle publishes LOST at once,
+    // so e.g. the precision-landing gate never reads DETECTED past a
+    // real loss
+    if (trackingLostDebounceApplies(
+            de::fcb::CFCBMain::getInstance()
+                .getAndruavVehicleInfo().vehicle_type,
+            m_camera_state.direction())) {
+      if (m_tracking_lost_since_us == 0) {
+        m_tracking_lost_since_us = get_time_usec_monotonic();
+      }
+      return;
     }
-    return;
+    break;
 
   case TrackingTarget_STATUS_TRACKING_DETECTED:
     m_tracking_running = true;
@@ -224,43 +234,43 @@ void CTrackingManager::onTrackMessage(const Json_de &cmd, const double x, const 
     return;
   }
 
-  const TrackingCameraSource &camera = getTracker().getTrackingCamera();
-  if (!camera.ok) {
-    return;
-  }
-
   // image offset for the geometry (MV-0050 frame rule): the `box` is the
   // raw sensor rectangle while the deltas in `t` were already corrected
   // by de_tracker for camera_orientation / camera_flipped / direction.
   // A registry mount owns the whole attitude incl. roll - the raw box
   // centre is the right input and no second rotation may be applied; a
   // direction preset cannot express sensor rotation, so the position
-  // comes from the deltas and the box supplies only the size
-  double offset_x, offset_y, box_w = 0.0, box_h = 0.0;
-  bool fov_axes_swapped = false;
-  if (!trackingImageOffsetFromMessage(cmd, x, yz, m_camera_state.direction(),
-                                      camera.from_registry,
-                                      offset_x, offset_y, box_w, box_h,
-                                      fov_axes_swapped)) {
-    return;
-  }
+  // comes from the deltas and the box supplies only the size.
+  // MV-0035 review: the cue is stored in every case - an unresolvable
+  // message lands an invalid bearing so a stale value cannot keep
+  // driving the behaviour
+  TrackingBearing bearing;
+  double box_w = 0.0, box_h = 0.0;
+  const TrackingCameraSource &camera = getTracker().getTrackingCamera();
+  if (camera.ok) {
+    double offset_x = 0.0, offset_y = 0.0;
+    bool fov_axes_swapped = false;
+    if (trackingImageOffsetFromMessage(cmd, x, yz, m_camera_state.direction(),
+                                       camera.from_registry,
+                                       offset_x, offset_y, box_w, box_h,
+                                       fov_axes_swapped)) {
+      // vehicle roll/pitch out of the latest ATTITUDE (aerospace,
+      // radians); yaw stays in the level frame by convention of
+      // offsetToBearing
+      const mavlink_attitude_t &att =
+          mavlinksdk::CVehicle::getInstance().getMsgAttitude();
 
-  // vehicle roll/pitch out of the latest ATTITUDE (aerospace, radians);
-  // yaw stays in the level frame by convention of offsetToBearing
-  const mavlink_attitude_t &att =
-      mavlinksdk::CVehicle::getInstance().getMsgAttitude();
+      // MV-0057: a corrected-frame offset from a 90/270 deg camera
+      // measures x along the raw image height - the sensor vfov spans
+      // it, not the hfov
+      de::geo::GeoCameraParams cam = camera.camera;
+      if (fov_axes_swapped) {
+        std::swap(cam.hfov_deg, cam.vfov_deg);
+      }
 
-  // MV-0057: a corrected-frame offset from a 90/270 deg camera measures
-  // x along the raw image height - the sensor vfov spans it, not the hfov
-  de::geo::GeoCameraParams cam = camera.camera;
-  if (fov_axes_swapped) {
-    std::swap(cam.hfov_deg, cam.vfov_deg);
-  }
-
-  const TrackingBearing bearing = offsetToBearing(
-      offset_x, offset_y, cam, camera.mount, att.roll, att.pitch);
-  if (!bearing.ok) {
-    return;
+      bearing = offsetToBearing(
+          offset_x, offset_y, cam, camera.mount, att.roll, att.pitch);
+    }
   }
 
   getTracker().onTrackBearing(bearing, box_w, box_h);

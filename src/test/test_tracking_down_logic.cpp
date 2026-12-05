@@ -19,9 +19,13 @@
 #include <iostream>
 #include "../tracking/fcb_tracking_down_logic.hpp"
 #include "../de_pilot/fcb_de_pilot_stick_mapping.hpp"
+#include "../de_common/de_databus/messages.hpp"   // TRACKING_CAMERA_DIRECTION_*
 
 using namespace de::fcb::tracking;
 using namespace de::fcb::depilot;
+
+// the literal must equal the real wire constant
+static_assert(DOWN_TRACK_DIRECTION_DOWN == TRACKING_CAMERA_DIRECTION_DOWN);
 
 // Simple test framework macros (same style as the other tests in this dir)
 #define ASSERT_TRUE(condition) \
@@ -255,6 +259,77 @@ bool test_target_lost_gives_neutral_in_one_cycle ()
 }
 
 
+bool test_lost_neutral_gate ()
+{
+    std::cout << "Testing: LOST emits the neutral pulse only while tracking owns the vehicle..." << std::endl;
+
+    // engaged: down camera, DEPILOT_OP_TRACKING current, the session
+    // drove the sticks, smart RC valid -> the pulse goes out
+    ASSERT_TRUE(downLostNeutralMaySend(TRACKING_CAMERA_DIRECTION_DOWN,
+                                       true, true, true));
+
+    // a LOST while DE-Pilot tracking does not control the drone -
+    // manual flight or another operation - sends nothing at all
+    ASSERT_FALSE(downLostNeutralMaySend(TRACKING_CAMERA_DIRECTION_DOWN,
+                                        false, true, true));
+
+    // a session that never produced a demand has no sticks to return
+    ASSERT_FALSE(downLostNeutralMaySend(TRACKING_CAMERA_DIRECTION_DOWN,
+                                        true, false, true));
+
+    // no smart-RC channel mapping -> nothing may leave on the channels
+    ASSERT_FALSE(downLostNeutralMaySend(TRACKING_CAMERA_DIRECTION_DOWN,
+                                        true, true, false));
+
+    // only the down mount owns this pulse - a front/up LOST sends none
+    ASSERT_FALSE(downLostNeutralMaySend(TRACKING_CAMERA_DIRECTION_FRONT,
+                                        true, true, true));
+    ASSERT_FALSE(downLostNeutralMaySend(TRACKING_CAMERA_DIRECTION_UP,
+                                        true, true, true));
+
+    // "once": the handler captures initialized, resets, then emits -
+    // the same sequence over a DownTrackState shows the gate closes
+    // for a repeated LOST report
+    const DownTrackParams params;
+    DownTrackState state;
+    downTrackUpdate(bearingForOffset(2.0, 1.0, 15.0), 15.0, 0.1,
+                    params, state);
+    const bool session_drove_sticks = state.initialized;
+    ASSERT_TRUE(session_drove_sticks);
+    ASSERT_TRUE(downLostNeutralMaySend(TRACKING_CAMERA_DIRECTION_DOWN,
+                                       true, session_drove_sticks,
+                                       true));
+    downTrackReset(state);   // what the LOST handler runs after capture
+    ASSERT_FALSE(downLostNeutralMaySend(TRACKING_CAMERA_DIRECTION_DOWN,
+                                        true, state.initialized,
+                                        true));
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_lost_pulse_is_neutral ()
+{
+    std::cout << "Testing: the LOST pulse lands all four channels on neutral..." << std::endl;
+
+    // the pulse is the zero DownTrackDemand through the real ALT_HOLD
+    // stick mapping - the same call sendDownTrackSticks makes
+    const AltHoldStickParams stick = ALT_HOLD_STICK_DEFAULTS;
+    const DownTrackDemand pulse;
+    uint16_t roll_pwm, pitch_pwm;
+    rollPitchPwmForLeanAngles(stick, pulse.roll_deg, pulse.pitch_deg,
+                            roll_pwm, pitch_pwm);
+    ASSERT_EQ(stick.roll_trim_pwm, roll_pwm);
+    ASSERT_EQ(stick.pitch_trim_pwm, pitch_pwm);
+    ASSERT_EQ(1500, yawPwmForYawRate(stick, 0.0));
+    ASSERT_EQ(1500, throttlePwmForClimbRate(stick, 0.0));
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 bool test_tracking_value_inverts_wire_scale ()
 {
     std::cout << "Testing: tracking channel value emits the wanted wire PWM..." << std::endl;
@@ -300,6 +375,8 @@ int main ()
     RUN_TEST(test_static_target_converges);
     RUN_TEST(test_moving_target_error_bounded);
     RUN_TEST(test_target_lost_gives_neutral_in_one_cycle);
+    RUN_TEST(test_lost_neutral_gate);
+    RUN_TEST(test_lost_pulse_is_neutral);
     RUN_TEST(test_tracking_value_inverts_wire_scale);
 
     std::cout << "\n" << passed << "/" << total << " tests passed" << std::endl;

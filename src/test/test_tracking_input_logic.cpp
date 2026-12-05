@@ -22,8 +22,9 @@
 
 using namespace de::fcb::tracking;
 
-// the literal must equal the real wire constant
+// the literals must equal the real wire constants
 static_assert(TRACKING_INPUT_STATUS_STOPPED == TrackingTarget_STATUS_TRACKING_STOPPED);
+static_assert(TRACKING_INPUT_DIRECTION_DOWN == TRACKING_CAMERA_DIRECTION_DOWN);
 
 // Simple test framework macros (same style as the other tests in this dir)
 #define ASSERT_TRUE(condition) \
@@ -163,6 +164,30 @@ bool test_tracker_logic_selection ()
 }
 
 
+bool test_lost_debounce_scope ()
+{
+    std::cout << "Testing: the LOST hold applies only to the down copter..." << std::endl;
+
+    // down camera on a copter-family vehicle: the 1 s hold applies -
+    // a one-frame FOV flicker must not end the session
+    ASSERT_TRUE (trackingLostDebounceApplies (VEHICLE_TYPE_QUAD, TRACKING_CAMERA_DIRECTION_DOWN));
+    ASSERT_TRUE (trackingLostDebounceApplies (VEHICLE_TYPE_HELI, TRACKING_CAMERA_DIRECTION_DOWN));
+
+    // every other mount on the same copter publishes LOST at once
+    ASSERT_FALSE (trackingLostDebounceApplies (VEHICLE_TYPE_QUAD, TRACKING_CAMERA_DIRECTION_FRONT));
+    ASSERT_FALSE (trackingLostDebounceApplies (VEHICLE_TYPE_QUAD, TRACKING_CAMERA_DIRECTION_UP));
+
+    // a down camera on a non-copter publishes LOST at once too - a
+    // plane/rover session never earns the hold
+    ASSERT_FALSE (trackingLostDebounceApplies (VEHICLE_TYPE_PLANE, TRACKING_CAMERA_DIRECTION_DOWN));
+    ASSERT_FALSE (trackingLostDebounceApplies (VEHICLE_TYPE_ROVER, TRACKING_CAMERA_DIRECTION_DOWN));
+    ASSERT_FALSE (trackingLostDebounceApplies (VEHICLE_TYPE_UNKNOWN, TRACKING_CAMERA_DIRECTION_DOWN));
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 int main ()
 {
     int passed = 0;
@@ -179,6 +204,7 @@ int main ()
     RUN_TEST(test_location_message_extraction);
     RUN_TEST(test_stop_keeps_camera_direction);
     RUN_TEST(test_tracker_logic_selection);
+    RUN_TEST(test_lost_debounce_scope);
 
     std::cout << "\n" << passed << "/" << total << " tests passed" << std::endl;
     return (passed == total) ? 0 : 1;

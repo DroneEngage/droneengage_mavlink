@@ -24,9 +24,11 @@ namespace fcb
 namespace tracking
 {
 
-// literal kept in sync with TrackingTarget_STATUS_* in
-// de_common/de_databus/messages.hpp by a static_assert in the test
+// literals kept in sync with TrackingTarget_STATUS_* and
+// TRACKING_CAMERA_DIRECTION_* in de_common/de_databus/messages.hpp by
+// static_asserts in the test
 constexpr int TRACKING_INPUT_STATUS_STOPPED = 3;    // TrackingTarget_STATUS_TRACKING_STOPPED
+constexpr int TRACKING_INPUT_DIRECTION_DOWN = 3;    // TRACKING_CAMERA_DIRECTION_DOWN
 
 /**
  * @brief the tracker logic a vehicle type drives. The DE-Pilot vehicle
@@ -56,6 +58,23 @@ inline TRACKING_LOGIC_SELECT trackerLogicForVehicle (const int vehicle_type)
         default:
             return TRACKING_LOGIC_NONE;
     }
+}
+
+/**
+ * @brief does the LOST debounce (TRACKING_LOST_HOLD_US in the tracking
+ *  manager) apply to this session? Only the down camera on a copter
+ *  holds a loss back: an attitude excursion there can push the mount's
+ *  FOV past the target for a frame, and that flicker must not end the
+ *  session. Every other mount and every other vehicle publishes LOST
+ *  at once - e.g. a front-camera or plane session must not let the
+ *  precision-landing gate read DETECTED for up to a second after a
+ *  real loss. (MV-0035 review)
+ */
+inline bool trackingLostDebounceApplies (const int vehicle_type,
+                                         const uint8_t tracking_camera_direction)
+{
+    return (trackerLogicForVehicle (vehicle_type) == TRACKING_LOGIC_QUAD) &&
+           (tracking_camera_direction == TRACKING_INPUT_DIRECTION_DOWN);
 }
 
 /**

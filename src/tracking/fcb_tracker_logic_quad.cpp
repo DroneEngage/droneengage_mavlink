@@ -9,6 +9,7 @@
 #include "../de_common/de_databus/localConfigFile.hpp"
 #include "../defines.hpp"
 #include "../fcb_main.hpp"
+#include "../de_pilot/fcb_de_pilot_manager.hpp"
 #include "../de_pilot/fcb_de_pilot_stick_params.hpp"
 
 using Json_de = nlohmann::json;
@@ -24,15 +25,27 @@ void CTrackerQuadLogic::onStatusChanged(const int status, const uint8_t tracking
   CTrackerLogic::onStatusChanged(status, tracking_camera_direction, ai_priority);
 
   switch (status) {
-  case TrackingTarget_STATUS_TRACKING_LOST:
+  case TrackingTarget_STATUS_TRACKING_LOST: {
+    // the gate reads the session state BEFORE the reset clears it:
+    // only a session that really drove the sticks earns the neutral
+    // pulse
+    const bool session_drove_sticks = m_down_track_state.initialized;
     resetTrackerCopterStatus();
     // MV-0035: with a down camera the output goes to neutral in one
-    // cycle - then the `tracking safety` fallback takes control
-    if ((m_tracking_camera_direction == TRACKING_CAMERA_DIRECTION_DOWN) &&
-        isTrackingActive()) {
+    // cycle - then the `tracking safety` fallback takes control.
+    // MV-0035 review: only while DE-Pilot tracking owns the vehicle -
+    // a LOST during manual flight or another operation must not emit
+    // an RC override at all
+    if (downLostNeutralMaySend(
+            m_tracking_camera_direction,
+            de::fcb::depilot::CDEPilotManager::getInstance()
+                .getCurrentOperation() == DEPILOT_OP_TRACKING,
+            session_drove_sticks,
+            isTrackingActive())) {
       sendDownTrackSticks(DownTrackDemand());
     }
     break;
+  }
 
   case TrackingTarget_STATUS_TRACKING_DETECTED:
     break;
@@ -312,9 +325,14 @@ void CTrackerQuadLogic::onTrack(const double x, const double yz) {
     {
       // MV-0035: the level-frame bearing computed from this message
       // drives the behaviour - the image deltas alone cannot describe
-      // a mount-corrected ground offset
+      // a mount-corrected ground offset. Consume it: a cue the current
+      // message did not refresh (bad offset, no camera, or a cleared
+      // LOST/STOPPED state) must not keep driving the drone - the
+      // behaviour goes neutral on an invalid bearing (MV-0035 review)
       m_tracking_type = TRACKING_STANDING;
-      trackingDroneDown(m_last_bearing);
+      const TrackingBearing bearing = m_last_bearing;
+      m_last_bearing.ok = false;
+      trackingDroneDown(bearing);
     }
     break;
   }

@@ -43,6 +43,10 @@ namespace tracking
 
 constexpr double DOWN_TRACK_DEG_TO_RAD = 0.017453292519943295;
 
+// literal kept in sync with TRACKING_CAMERA_DIRECTION_DOWN in
+// de_common/de_databus/messages.hpp by a static_assert in the test
+constexpr uint8_t DOWN_TRACK_DIRECTION_DOWN = 3;
+
 /// config of the down-camera behaviour (de_pilot.tracking.quad.down)
 struct DownTrackParams
 {
@@ -112,6 +116,40 @@ inline bool downGroundError (const TrackingBearing &bearing,
 inline void downTrackReset (DownTrackState &state)
 {
     state = DownTrackState();
+}
+
+/**
+ * @brief may a LOST report emit the neutral-stick pulse (MV-0035
+ *  review)? Only while DE-Pilot tracking owns the vehicle AND this
+ *  down session really drove the sticks - a tracker that reports LOST
+ *  during manual flight or another operation must not emit an RC
+ *  override at all, and a session that never produced a demand has no
+ *  sticks to return to neutral. The state reset after the first pulse
+ *  makes a repeated LOST a no-op, so an engaged session emits the
+ *  pulse exactly once.
+ *
+ * @param tracking_camera_direction  the stored mount direction - the
+ *                                   pulse exists only for the down
+ *                                   behaviour
+ * @param depilot_tracking_current   CDEPilotManager::getCurrentOperation()
+ *                                   == DEPILOT_OP_TRACKING
+ * @param down_session_tracked       the behaviour ran at least one
+ *                                   valid update this session
+ *                                   (DownTrackState.initialized before
+ *                                   the reset)
+ * @param smart_rc_valid             the tracking channel mapping is
+ *                                   configured (isTrackingActive)
+ */
+inline bool downLostNeutralMaySend (
+    const uint8_t tracking_camera_direction,
+    const bool depilot_tracking_current,
+    const bool down_session_tracked,
+    const bool smart_rc_valid)
+{
+    return (tracking_camera_direction == DOWN_TRACK_DIRECTION_DOWN) &&
+           depilot_tracking_current &&
+           down_session_tracked &&
+           smart_rc_valid;
 }
 
 /**

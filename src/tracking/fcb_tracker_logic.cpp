@@ -35,6 +35,15 @@ void CTrackerLogic::onStatusChanged(const int status, const uint8_t tracking_cam
   if (trackingStatusStoresCameraDirection(status)) {
     m_tracking_camera_direction = tracking_camera_direction;
   }
+
+  // a loss or a stop ends the cue's validity: the stored bearing can no
+  // longer describe where the target is, and a behaviour that consumes
+  // it next must go neutral instead of flying the old value
+  // (MV-0035 review)
+  if (status == TrackingTarget_STATUS_TRACKING_LOST ||
+      status == TrackingTarget_STATUS_TRACKING_STOPPED) {
+    m_last_bearing.ok = false;
+  }
 }
 
 void CTrackerLogic::onTrackBearing(const TrackingBearing &bearing, const double box_width, const double box_height) {
