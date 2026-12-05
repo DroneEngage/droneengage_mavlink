@@ -201,19 +201,22 @@ void CTrackingManager::onTrackMessage(const Json_de &cmd, const double x, const 
     return;
   }
 
-  // image offset for the geometry: the `box` centre is the true image
-  // position; without it the wire deltas are inverted by direction (old
-  // trackers send neither box nor cam)
-  double offset_x, offset_y, box_w = 0.0, box_h = 0.0;
-  if (!trackingBoxFromMessage(cmd, offset_x, offset_y, box_w, box_h)) {
-    if (!trackingImageOffsetFromDeltas(x, yz, m_tracking_camera_direction,
-                                       offset_x, offset_y)) {
-      return;
-    }
-  }
-
   const TrackingCameraSource &camera = getTracker().getTrackingCamera();
   if (!camera.ok) {
+    return;
+  }
+
+  // image offset for the geometry (MV-0050 frame rule): the `box` is the
+  // raw sensor rectangle while the deltas in `t` were already corrected
+  // by de_tracker for camera_orientation / camera_flipped / direction.
+  // A registry mount owns the whole attitude incl. roll - the raw box
+  // centre is the right input and no second rotation may be applied; a
+  // direction preset cannot express sensor rotation, so the position
+  // comes from the deltas and the box supplies only the size
+  double offset_x, offset_y, box_w = 0.0, box_h = 0.0;
+  if (!trackingImageOffsetFromMessage(cmd, x, yz, m_tracking_camera_direction,
+                                      camera.from_registry,
+                                      offset_x, offset_y, box_w, box_h)) {
     return;
   }
 

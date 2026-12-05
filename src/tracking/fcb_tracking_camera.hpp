@@ -23,10 +23,15 @@
  *  was sent, so a cam switch between two unknown cameras still resets).
  *
  *  Wire helpers recover the image offset the geometry wants (camera
- *  frame, x right, y down, centred -0.5..0.5): the `box` field carries
- *  the tracked rectangle [x,y,w,h] top-left 0..1; without it the wire
- *  deltas in `t` are inverted by direction (the tracker already
- *  re-mapped them per mount, see de_tracker tracker_main.cpp).
+ *  frame, x right, y down, centred -0.5..0.5). The `box` field carries
+ *  the RAW sensor rectangle [x,y,w,h] top-left 0..1; the deltas in `t`
+ *  are already mount-corrected by de_tracker for camera_orientation,
+ *  camera_flipped and the direction mapping (tracker_main.cpp onTrack).
+ *  The frame rule (MV-0050): a registry mount owns the whole camera
+ *  attitude incl. roll, so the raw box centre is its input and no
+ *  tracker-side correction may be applied on top; a direction preset
+ *  cannot express sensor rotation, so the deltas carry the position and
+ *  the box supplies only the size.
  *
  *  Pure header: no bus, no module state - unit-testable standalone.
  */
@@ -251,6 +256,47 @@ namespace tracking
                 break;
         }
         return true;
+    }
+
+    /**
+     * @brief resolve the image offset for the geometry (MV-0050 frame
+     *  rule).
+     *
+     *  - a registry mount owns the whole camera attitude including the
+     *    sensor roll: the raw box centre is the right input and no
+     *    tracker-side correction may be applied on top - the rotation
+     *    would be applied two times;
+     *  - a direction preset cannot express sensor rotation: the deltas
+     *    carry the corrected position, the box only supplies the size;
+     *  - fallbacks: no box -> deltas; unusable deltas (direction NONE)
+     *    -> the box centre as a last resort; a registry stream without
+     *    a box -> deltas (an old tracker).
+     *
+     * @param cmd           the 1043 message
+     * @param wire_x,wire_y the `t` deltas as received
+     * @param direction     last known direction b
+     * @param from_registry the resolved source came from the registry
+     *                      (TrackingCameraSource::from_registry)
+     * @return false when no usable position exists
+     */
+    inline bool trackingImageOffsetFromMessage (
+        const nlohmann::json& cmd,
+        const double wire_x, const double wire_y,
+        const uint8_t direction,
+        const bool from_registry,
+        double& offset_x, double& offset_y,
+        double& box_w, double& box_h)
+    {
+        const bool have_box =
+            trackingBoxFromMessage(cmd, offset_x, offset_y, box_w, box_h);
+        if (from_registry && have_box) return true;
+
+        if (trackingImageOffsetFromDeltas(wire_x, wire_y, direction,
+                                        offset_x, offset_y))
+        {
+            return true;
+        }
+        return have_box;
     }
 
 } // namespace tracking

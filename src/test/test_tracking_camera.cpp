@@ -386,6 +386,222 @@ bool test_resolved_cam_feeds_geometry ()
     return true;
 }
 
+// ---------------------------------------------------------------------
+// MV-0050: the frame rule for `box`. The wire box is the RAW sensor
+// rectangle while the deltas in `t` were already corrected by de_tracker
+// for camera_orientation, camera_flipped and direction. These helpers
+// mirror the tracker side of the wire (tracker_main.cpp onTrack) so a
+// test can build the message a real tracker sends for a rotated camera.
+// The EMA smoothing is skipped - positions, not smoothing, are compared.
+
+/// mount-frame (corrected) position -> raw sensor position: the tracker
+/// applies corrected = flip . orient(raw), so raw = orient^-1 . flip . p
+static void mountToRawOffset (const double px, const double py,
+                              const int orientation, const bool flipped,
+                              double& raw_x, double& raw_y)
+{
+    const double fx = flipped ? -px : px;
+    const double fy = py;
+    switch (orientation)
+    {
+        case 1: raw_x = -fy; raw_y =  fx; break;   // 90 mount: inverse is 270
+        case 2: raw_x = -fx; raw_y = -fy; break;   // 180: self-inverse
+        case 3: raw_x =  fy; raw_y = -fx; break;   // 270 mount: inverse is 90
+        default: raw_x =  fx; raw_y =  fy; break;
+    }
+}
+
+/// raw centred offset -> the `t` deltas de_tracker sends:
+/// orient -> flip -> BACK negation -> per-direction wire map
+static void trackerWireDeltas (const double raw_x, const double raw_y,
+                               const int orientation, const bool flipped,
+                               const uint8_t direction,
+                               double& wire_x, double& wire_y)
+{
+    double delta_x = raw_x, delta_y = raw_y;
+    switch (orientation)
+    {
+        case 1: delta_x =  raw_y; delta_y = -raw_x; break;  // 90:  (x,y)->(y,-x)
+        case 2: delta_x = -raw_x; delta_y = -raw_y; break;  // 180: (x,y)->(-x,-y)
+        case 3: delta_x = -raw_y; delta_y =  raw_x; break;  // 270: (x,y)->(-y,x)
+        default: break;                                     // 0/unknown: pass-through
+    }
+    if (flipped) delta_x = -delta_x;
+    if (direction == TRACKING_CAMERA_DIRECTION_BACK)
+    {
+        delta_x = -delta_x;
+        delta_y = -delta_y;
+    }
+    wire_x = delta_x;
+    wire_y = (direction == TRACKING_CAMERA_DIRECTION_DOWN) ? delta_y : -delta_y;
+}
+
+/// the raw rect the tracker sends for a raw centred position
+static nlohmann::json trackerBoxAround (const double raw_x, const double raw_y,
+                                      const double w, const double h)
+{
+    return nlohmann::json::array({raw_x + 0.5 - w * 0.5,
+                                  raw_y + 0.5 - h * 0.5, w, h});
+}
+
+bool test_orientation_180_box_bug_reproduced ()
+{
+    std::cout << "Testing: orientation 180 + box + preset mount - the bug" << std::endl;
+
+    // camera_orientation=180 on a front preset mount: a target right and
+    // below in the mount frame (+0.2,+0.1) sits at (-0.2,-0.1) in the raw
+    // image. The pre-fix rule read the box centre - the bearing pointed
+    // to the opposite side.
+    const double px = 0.20, py = 0.10;
+    double raw_x, raw_y;
+    mountToRawOffset(px, py, /*orientation 180*/ 2, false, raw_x, raw_y);
+    ASSERT_NEAR(raw_x, -px, 1e-9);
+    ASSERT_NEAR(raw_y, -py, 1e-9);
+
+    const nlohmann::json cmd =
+        {{"box", trackerBoxAround(raw_x, raw_y, 0.10, 0.10)}};
+    double wx, wy;
+    trackerWireDeltas(raw_x, raw_y, 2, false,
+                      TRACKING_CAMERA_DIRECTION_FRONT, wx, wy);
+
+    double ox = 0, oy = 0, w = 0, h = 0;
+    ASSERT_TRUE(trackingImageOffsetFromMessage(
+        cmd, wx, wy, TRACKING_CAMERA_DIRECTION_FRONT,
+        /*from_registry*/ false, ox, oy, w, h));
+    ASSERT_NEAR(ox, px, 1e-9);          // corrected position, not the raw box
+    ASSERT_NEAR(oy, py, 1e-9);
+
+    const GeoMountParams front =
+        trackingMountPreset(TRACKING_CAMERA_DIRECTION_FRONT);
+    const TrackingBearing fixed =
+        offsetToBearing(ox, oy, DEFAULT_CAM, front, 0.0, 0.0);
+    const TrackingBearing buggy =       // the pre-fix rule: raw box centre
+        offsetToBearing(raw_x, raw_y, DEFAULT_CAM, front, 0.0, 0.0);
+    ASSERT_TRUE(fixed.ok && buggy.ok);
+    ASSERT_TRUE(fixed.azimuth_deg > 0.0);        // the target is on the right
+    ASSERT_TRUE(buggy.azimuth_deg < 0.0);        // the old read pointed left
+    ASSERT_NEAR(buggy.azimuth_deg,   -fixed.azimuth_deg,   1e-9);
+    ASSERT_NEAR(buggy.elevation_deg, -fixed.elevation_deg, 1e-9);
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+bool test_preset_mount_box_matches_deltas ()
+{
+    std::cout << "Testing: preset mount - box message gives the deltas bearing" << std::endl;
+
+    // a fixed physical target at the corrected mount-frame position p:
+    // for every camera_orientation, camera_flipped and direction the
+    // wire box holds the raw rect while the deltas hold the correction -
+    // the resolved offset must be p either way
+    const double px = 0.15, py = -0.10;
+    const uint8_t directions[] = {
+        TRACKING_CAMERA_DIRECTION_FRONT, TRACKING_CAMERA_DIRECTION_BACK,
+        TRACKING_CAMERA_DIRECTION_DOWN,  TRACKING_CAMERA_DIRECTION_UP};
+
+    for (int o = 0; o <= 3; ++o)
+    for (int f = 0; f <= 1; ++f)
+    for (const uint8_t dir : directions)
+    {
+        double raw_x, raw_y;
+        mountToRawOffset(px, py, o, f == 1, raw_x, raw_y);
+
+        const nlohmann::json cmd =
+            {{"box", trackerBoxAround(raw_x, raw_y, 0.10, 0.10)}};
+        double wx, wy;
+        trackerWireDeltas(raw_x, raw_y, o, f == 1, dir, wx, wy);
+
+        double ox = 0, oy = 0, w = 0, h = 0;
+        ASSERT_TRUE(trackingImageOffsetFromMessage(
+            cmd, wx, wy, dir, /*from_registry*/ false, ox, oy, w, h));
+        ASSERT_NEAR(ox, px, 1e-9);
+        ASSERT_NEAR(oy, py, 1e-9);
+        ASSERT_NEAR(w, 0.10, 1e-9);
+        ASSERT_NEAR(h, 0.10, 1e-9);
+
+        // the bearing from the box message equals the deltas' bearing
+        const GeoMountParams mount = trackingMountPreset(dir);
+        const TrackingBearing b_box =
+            offsetToBearing(ox, oy, DEFAULT_CAM, mount, 0.0, 0.0);
+        double dx = 0, dy = 0;
+        ASSERT_TRUE(trackingImageOffsetFromDeltas(wx, wy, dir, dx, dy));
+        const TrackingBearing b_delta =
+            offsetToBearing(dx, dy, DEFAULT_CAM, mount, 0.0, 0.0);
+        ASSERT_TRUE(b_box.ok && b_delta.ok);
+        ASSERT_NEAR(b_box.azimuth_deg,   b_delta.azimuth_deg,   1e-9);
+        ASSERT_NEAR(b_box.elevation_deg, b_delta.elevation_deg, 1e-9);
+    }
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+bool test_registry_mount_box_no_double_rotation ()
+{
+    std::cout << "Testing: registry mount - raw box, rotation applied once" << std::endl;
+
+    // registry mount roll 180 describes the same physical rotation the
+    // tracker's camera_orientation=180 describes. The wire box is raw;
+    // the deltas carry the tracker-side correction. The raw centre must
+    // be used - the mount applies the rotation exactly once.
+    const double px = 0.20, py = 0.10;   // mount-frame position
+    double raw_x, raw_y;
+    mountToRawOffset(px, py, 2, false, raw_x, raw_y);    // (-0.2,-0.1)
+
+    const nlohmann::json cmd =
+        {{"box", trackerBoxAround(raw_x, raw_y, 0.10, 0.10)}};
+    double wx, wy;
+    trackerWireDeltas(raw_x, raw_y, 2, false,
+                      TRACKING_CAMERA_DIRECTION_FRONT, wx, wy);
+
+    double ox = 0, oy = 0, w = 0, h = 0;
+    ASSERT_TRUE(trackingImageOffsetFromMessage(
+        cmd, wx, wy, TRACKING_CAMERA_DIRECTION_FRONT,
+        /*from_registry*/ true, ox, oy, w, h));
+    ASSERT_NEAR(ox, raw_x, 1e-9);        // the raw box, not the deltas
+    ASSERT_NEAR(oy, raw_y, 1e-9);
+
+    // mount roll 180 on the raw centre lands on the mount-frame position;
+    // the tracker-corrected value through the same mount would rotate twice
+    GeoMountParams mount;
+    mount.pitch_deg = -45.0;
+    mount.roll_deg  = 180.0;
+    GeoMountParams mount_unrolled = mount;
+    mount_unrolled.roll_deg = 0.0;
+    const TrackingBearing once =
+        offsetToBearing(ox, oy, DEFAULT_CAM, mount, 0.0, 0.0);
+    const TrackingBearing reference =   // the same target, unrolled camera
+        offsetToBearing(px, py, DEFAULT_CAM, mount_unrolled, 0.0, 0.0);
+    const TrackingBearing twice =
+        offsetToBearing(px, py, DEFAULT_CAM, mount, 0.0, 0.0);
+    ASSERT_TRUE(once.ok && reference.ok && twice.ok);
+    ASSERT_NEAR(once.azimuth_deg,   reference.azimuth_deg,   1e-9);
+    ASSERT_NEAR(once.elevation_deg, reference.elevation_deg, 1e-9);
+    ASSERT_TRUE(once.azimuth_deg > 0.0);   // right, below - one rotation
+    ASSERT_TRUE(twice.azimuth_deg < 0.0);  // the double-rotation outcome
+
+    // a registry stream without a box still resolves through the deltas
+    const nlohmann::json no_box = nlohmann::json::object();
+    ASSERT_TRUE(trackingImageOffsetFromMessage(
+        no_box, wx, wy, TRACKING_CAMERA_DIRECTION_FRONT,
+        /*from_registry*/ true, ox, oy, w, h));
+    ASSERT_NEAR(ox, px, 1e-9);
+
+    // direction NONE: the deltas are unusable, the box centre is the
+    // last-resort position; without a box there is no position at all
+    ASSERT_TRUE(trackingImageOffsetFromMessage(
+        cmd, wx, wy, TRACKING_CAMERA_DIRECTION_NONE,
+        /*from_registry*/ false, ox, oy, w, h));
+    ASSERT_NEAR(ox, raw_x, 1e-9);
+    ASSERT_FALSE(trackingImageOffsetFromMessage(
+        no_box, wx, wy, TRACKING_CAMERA_DIRECTION_NONE,
+        /*from_registry*/ false, ox, oy, w, h));
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
 int main ()
 {
     int failures = 0;
@@ -403,6 +619,9 @@ int main ()
     if (!test_config_geo_projection_block()) ++failures;
     if (!test_config_de_pilot_overrides()) ++failures;
     if (!test_resolved_cam_feeds_geometry()) ++failures;
+    if (!test_orientation_180_box_bug_reproduced()) ++failures;
+    if (!test_preset_mount_box_matches_deltas()) ++failures;
+    if (!test_registry_mount_box_no_double_rotation()) ++failures;
 
     if (failures == 0)
     {
