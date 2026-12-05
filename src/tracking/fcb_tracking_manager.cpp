@@ -30,6 +30,10 @@ void CTrackingManager::init() {
 
 void CTrackingManager::reloadParametersIfConfigChanged() {
   readConfigParameters();
+  // the registry file and the default FOV may have changed: forget the
+  // active key so the next tracking message re-resolves and re-pushes
+  // the camera - an edited mount/FOV applies without a cam change
+  m_active_camera_key.clear();
   m_tracker_plan_logic.reloadParametersIfConfigChanged();
   m_tracker_quad_logic.reloadParametersIfConfigChanged();
 }
@@ -50,29 +54,7 @@ void CTrackingManager::readConfigParameters() {
   const Json_de &jsonConfig = cConfigFile.GetConfigJSON();
 
   std::string registry_path;
-  Json_de geo_projection;
-  if (jsonConfig.contains("geo_projection") && jsonConfig["geo_projection"].is_object()) {
-    geo_projection = jsonConfig["geo_projection"];
-    if (geo_projection.contains("camera_registry") && geo_projection["camera_registry"].is_string()) {
-      registry_path = geo_projection["camera_registry"].get<std::string>();
-    }
-  }
-
-  m_default_camera.hfov_deg = geo_projection.value("hfov_deg", m_default_camera.hfov_deg);
-  m_default_camera.vfov_deg = geo_projection.value("vfov_deg", m_default_camera.vfov_deg);
-
-  if (jsonConfig.contains("de_pilot") && jsonConfig["de_pilot"].is_object()) {
-    const Json_de &de_pilot_root = jsonConfig["de_pilot"];
-    if (de_pilot_root.contains("tracking") && de_pilot_root["tracking"].is_object()) {
-      const Json_de &tracking_root = de_pilot_root["tracking"];
-
-      if (tracking_root.contains("camera_registry") && tracking_root["camera_registry"].is_string()) {
-        registry_path = tracking_root["camera_registry"].get<std::string>();
-      }
-      m_default_camera.hfov_deg = tracking_root.value("default_hfov_deg", m_default_camera.hfov_deg);
-      m_default_camera.vfov_deg = tracking_root.value("default_vfov_deg", m_default_camera.vfov_deg);
-    }
-  }
+  trackingCameraConfigFromJson(jsonConfig, registry_path, m_default_camera);
 
   if (registry_path.empty()) {
     m_camera_registry_loaded = false;

@@ -965,10 +965,11 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
         break;
       } 
     }
-    de::fcb::depilot::CDEPilotTracking::getInstance().processTrackingData(x_ratio, yz_ratio);
     // MV-0033: `cam`/`box` ride on the same message - resolve the camera
-    // mount and feed the level-frame bearing to the tracker logic
+    // mount first: a cam change resets the controllers before the
+    // legacy PID path below consumes this message
     m_tracking_manager.onTrackMessage(cmd, x_ratio, yz_ratio);
+    de::fcb::depilot::CDEPilotTracking::getInstance().processTrackingData(x_ratio, yz_ratio);
   } break;
 
   case TYPE_AndruavMessage_TrackingTarget_STATUS: {

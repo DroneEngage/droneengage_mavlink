@@ -82,3 +82,4 @@ src/test/test_saved_mission_guard
 src/test/test_wait_gate
 src/test/test_tracking_safety_logic
 src/test/test_tracking_geometry
+src/test/test_tracking_camera

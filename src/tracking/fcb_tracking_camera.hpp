@@ -140,6 +140,57 @@ namespace tracking
     }
 
     /**
+     * @brief read the tracking camera config from the module JSON.
+     *
+     *  Registry path: de_pilot.tracking.camera_registry overrides
+     *  geo_projection.camera_registry (the same table geo_projection
+     *  uses). Default FOV: de_pilot.tracking.default_hfov_deg /
+     *  default_vfov_deg override geo_projection.hfov_deg / vfov_deg.
+     *
+     *  A missing or non-object geo_projection block is legal: the keys
+     *  are read only when the block is an object (value() on a null
+     *  JSON throws), and the built-in defaults then apply - an old
+     *  config keeps tracking working.
+     *
+     * @param jsonConfig     the module config JSON
+     * @param registry_path  out: resolved registry file path ("" = none)
+     * @param default_cam    in/out: FOV defaults, updated by the keys found
+     */
+    inline void trackingCameraConfigFromJson (
+        const nlohmann::json& jsonConfig,
+        std::string& registry_path,
+        de::geo::GeoCameraParams& default_cam)
+    {
+        registry_path.clear();
+
+        if (jsonConfig.contains("geo_projection") && jsonConfig["geo_projection"].is_object())
+        {
+            const nlohmann::json& geo_projection = jsonConfig["geo_projection"];
+            if (geo_projection.contains("camera_registry") && geo_projection["camera_registry"].is_string())
+            {
+                registry_path = geo_projection["camera_registry"].get<std::string>();
+            }
+            default_cam.hfov_deg = geo_projection.value("hfov_deg", default_cam.hfov_deg);
+            default_cam.vfov_deg = geo_projection.value("vfov_deg", default_cam.vfov_deg);
+        }
+
+        if (jsonConfig.contains("de_pilot") && jsonConfig["de_pilot"].is_object())
+        {
+            const nlohmann::json& de_pilot_root = jsonConfig["de_pilot"];
+            if (de_pilot_root.contains("tracking") && de_pilot_root["tracking"].is_object())
+            {
+                const nlohmann::json& tracking_root = de_pilot_root["tracking"];
+                if (tracking_root.contains("camera_registry") && tracking_root["camera_registry"].is_string())
+                {
+                    registry_path = tracking_root["camera_registry"].get<std::string>();
+                }
+                default_cam.hfov_deg = tracking_root.value("default_hfov_deg", default_cam.hfov_deg);
+                default_cam.vfov_deg = tracking_root.value("default_vfov_deg", default_cam.vfov_deg);
+            }
+        }
+    }
+
+    /**
      * @brief parse the `box` field of 1043: [x,y,w,h] normalized,
      *  top-left, 0..1 -> image offset of the box centre (camera frame,
      *  x right, y down, -0.5..0.5) plus the box size (0..1).

@@ -258,6 +258,106 @@ bool test_wire_delta_inversion ()
     return true;
 }
 
+bool test_config_without_geo_projection ()
+{
+    std::cout << "Testing: config without geo_projection -> defaults, no throw" << std::endl;
+
+    // the regression case: an old config with no geo_projection block
+    // must not abort startup (value() on a null JSON throws)
+    GeoCameraParams cam;
+    cam.hfov_deg = 11.0;
+    cam.vfov_deg = 22.0;
+    std::string registry_path = "sentinel";
+
+    try
+    {
+        trackingCameraConfigFromJson(nlohmann::json::object(), registry_path, cam);
+        trackingCameraConfigFromJson({{"geo_projection", nullptr}}, registry_path, cam);
+        trackingCameraConfigFromJson({{"geo_projection", "not-an-object"}}, registry_path, cam);
+    }
+    catch (const std::exception& e)
+    {
+        std::cerr << "ASSERTION FAILED: threw on missing/invalid geo_projection: "
+                  << e.what() << std::endl;
+        return false;
+    }
+
+    ASSERT_TRUE(registry_path.empty());
+    ASSERT_NEAR(cam.hfov_deg, 11.0, 1e-9);    // untouched: defaults apply
+    ASSERT_NEAR(cam.vfov_deg, 22.0, 1e-9);
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+bool test_config_geo_projection_block ()
+{
+    std::cout << "Testing: geo_projection supplies registry path + FOV" << std::endl;
+
+    const nlohmann::json cfg = {
+        {"geo_projection", {
+            {"camera_registry", "/tmp/geo_cams.json"},
+            {"hfov_deg", 70.0},
+            {"vfov_deg", 55.0}
+        }}
+    };
+
+    GeoCameraParams cam;
+    cam.hfov_deg = 11.0;
+    cam.vfov_deg = 22.0;
+    std::string registry_path;
+
+    trackingCameraConfigFromJson(cfg, registry_path, cam);
+
+    ASSERT_TRUE(registry_path == "/tmp/geo_cams.json");
+    ASSERT_NEAR(cam.hfov_deg, 70.0, 1e-9);
+    ASSERT_NEAR(cam.vfov_deg, 55.0, 1e-9);
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+bool test_config_de_pilot_overrides ()
+{
+    std::cout << "Testing: de_pilot.tracking overrides geo_projection" << std::endl;
+
+    const nlohmann::json cfg = {
+        {"geo_projection", {
+            {"camera_registry", "/tmp/geo_cams.json"},
+            {"hfov_deg", 70.0},
+            {"vfov_deg", 55.0}
+        }},
+        {"de_pilot", {{"tracking", {
+            {"camera_registry", "/tmp/pilot_cams.json"},
+            {"default_hfov_deg", 80.0},
+            {"default_vfov_deg", 60.0}
+        }}}}
+    };
+
+    GeoCameraParams cam;
+    std::string registry_path;
+
+    trackingCameraConfigFromJson(cfg, registry_path, cam);
+
+    ASSERT_TRUE(registry_path == "/tmp/pilot_cams.json");
+    ASSERT_NEAR(cam.hfov_deg, 80.0, 1e-9);
+    ASSERT_NEAR(cam.vfov_deg, 60.0, 1e-9);
+
+    // de_pilot.tracking without camera_registry keeps the geo path
+    const nlohmann::json cfg2 = {
+        {"geo_projection", {{"camera_registry", "/tmp/geo_cams.json"}}},
+        {"de_pilot", {{"tracking", {{"default_hfov_deg", 90.0}}}}}
+    };
+
+    trackingCameraConfigFromJson(cfg2, registry_path, cam);
+
+    ASSERT_TRUE(registry_path == "/tmp/geo_cams.json");
+    ASSERT_NEAR(cam.hfov_deg, 90.0, 1e-9);
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
 bool test_resolved_cam_feeds_geometry ()
 {
     std::cout << "Testing: registry mount drives offsetToBearing" << std::endl;
@@ -299,6 +399,9 @@ int main ()
     if (!test_box_parse()) ++failures;
     if (!test_box_parse_rejects_malformed()) ++failures;
     if (!test_wire_delta_inversion()) ++failures;
+    if (!test_config_without_geo_projection()) ++failures;
+    if (!test_config_geo_projection_block()) ++failures;
+    if (!test_config_de_pilot_overrides()) ++failures;
     if (!test_resolved_cam_feeds_geometry()) ++failures;
 
     if (failures == 0)
