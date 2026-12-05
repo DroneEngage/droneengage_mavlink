@@ -18,6 +18,8 @@ ANDRUAV_UNIT_TYPE CFCBModes::getAndruavVehicleType(const int mav_type)
         case MAV_TYPE_QUADROTOR: /* Quadrotor | */
         case MAV_TYPE_HEXAROTOR: /* Hexarotor | */
         case MAV_TYPE_OCTOROTOR: /* Octorotor | */
+        case MAV_TYPE_DODECAROTOR: /* Dodecarotor | */
+        case MAV_TYPE_DECAROTOR: /* Decarotor | */
             return ANDRUAV_UNIT_TYPE::VEHICLE_TYPE_QUAD;
 
         case MAV_TYPE_TRICOPTER: /* Tricopter | */
