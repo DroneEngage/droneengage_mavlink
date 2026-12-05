@@ -205,6 +205,10 @@ void CDEPilotChangeAltitude::determineAscendDescendPhase()
     
 }
 
+void CDEPilotChangeAltitude::startWithParameter(double parameter) {
+    startAltitudeChange(parameter);
+}
+
 void CDEPilotChangeAltitude::startAltitudeChange(double target_altitude) {
 
     m_start_altitude = mavlinksdk::CVehicle::getInstance().getMsgGlobalPositionInt().relative_alt / 1000.0;

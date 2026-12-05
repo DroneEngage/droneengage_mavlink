@@ -5,6 +5,7 @@
 #include "fcb_de_pilot_change_altitude.hpp"
 #include "fcb_de_pilot_idle.hpp"
 #include "fcb_de_pilot_operation_base.hpp"
+#include "fcb_de_pilot_manager_logic.hpp"
 #include "fcb_de_pilot_stabilization.hpp"
 #include "fcb_de_pilot_tracking.hpp"
 #include "fcb_de_pilot_yaw_control.hpp"
@@ -70,7 +71,7 @@ public:
 public:
   // Getters & Setters
   inline bool getActive() const {
-    return m_de_pilot_operation != DEPILOT_OP_DISABLED;
+    return depilotManagerActive(static_cast<int>(m_de_pilot_operation));
   }
 
   inline bool getAllowRCControl() const { return m_allow_RCControl; }
@@ -103,6 +104,7 @@ private:
   void setOperation(DRONEENGAGE_PILOT_OPERATION operation);
   void deactivateAllOperations();
   bool isCompatibleMode();
+  bool rejectIfInactive(const char *operation_name) const;
   CDEPilotOperationBase *
   getOperationInstance(DRONEENGAGE_PILOT_OPERATION operation) const;
 
@@ -113,13 +115,6 @@ private:
   bool canAdvanceFromCurrentOperation() const;
   bool isYawTargetPending() const;
 
-  // Queue request type
-  struct QueuedOperation {
-    DRONEENGAGE_PILOT_OPERATION operation;
-    double target_altitude; // Only used for CHANGE_ALTITUDE
-    bool has_altitude_param;
-  };
-
   de::fcb::CFCBFacade& m_fcb_facade = de::fcb::CFCBFacade::getInstance();
             
   // Current operation state
@@ -127,10 +122,9 @@ private:
   double m_target_altitude = 0.0;
 
   // Operation queue
-  std::queue<QueuedOperation> m_operation_queue;
+  std::queue<DepilotQueuedOperation> m_operation_queue;
 
   bool m_allow_RCControl = true;
-  bool m_de_pilot_enabled = false;
   DRONEENGAGE_PILOT_OPERATION m_de_pilot_operation = DEPILOT_OP_DISABLED;
 };
 

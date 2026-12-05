@@ -30,10 +30,10 @@ public:
   void uninit() override {}
   void readConfigParameters() override {}
   void reloadParametersIfConfigChanged() override {}
-  void setPhase(int phase) override {}
-  int getPhase() const override { return 0; }
-  void setActive(bool active) override {}
-  bool getActive() const override { return false; }
+  void setPhase(int phase) override { m_generic_phase = phase; }
+  int getPhase() const override { return m_generic_phase; }
+  void setActive(bool active) override { m_active = active; }
+  bool getActive() const override { return m_active; }
   bool isCompleted() override { return false; }
   std::string getName() const override { return "idle"; }
 };

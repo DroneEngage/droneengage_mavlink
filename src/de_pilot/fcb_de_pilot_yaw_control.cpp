@@ -35,6 +35,7 @@ void CDEPilotYawControl::init() {
 
   m_current_yaw_rate = 0.0;
   m_yaw_pid_last_update_us = 0;
+  setTaskState(DEPILOT_TASK_STATE::REQUESTED);
 
   std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPilotYawControl: Initialized"
             << _NORMAL_CONSOLE_TEXT_ << std::endl;
@@ -52,6 +53,7 @@ void CDEPilotYawControl::uninit() {
   m_active = false;
   m_phase = PHASE_IDLE;
   m_generic_phase = static_cast<int>(m_phase);
+  setTaskState(DEPILOT_TASK_STATE::CANCELLED);
 }
 
 void CDEPilotYawControl::readConfigParameters() {
@@ -177,7 +179,7 @@ bool CDEPilotYawControl::getActive() const {
 }
 
 bool CDEPilotYawControl::isCompleted() {
-  return false;
+  return m_task_state == DEPILOT_TASK_STATE::COMPLETED;
 }
 
 void CDEPilotYawControl::setYawTarget(double angle, double rate, bool is_clockwise, bool is_relative) {
@@ -261,6 +263,26 @@ void CDEPilotYawControl::updateYawControl() {
   // GL-0404 C17: the yaw rate comes straight from ATTITUDE.yawspeed
   // (rad/s), not from a heading difference every 0.2 s
   m_current_yaw_rate = attitude.yawspeed;
+
+  // B6: arrival inside the heading deadband completes the yaw task. The
+  // pending flag must clear here; otherwise a queued operation without yaw
+  // support (Land/IDLE) waits forever.
+  const double target_heading = wrapAngleRad(m_target_yaw_angle * M_PI / 180.0);
+  const double angle_error = angleErrorRad(target_heading - wrapAngleRad(attitude.yaw));
+  if (yawTargetReached(angle_error, m_yaw_deadband)) {
+    m_yaw_control_enabled = false;
+    m_active = false;
+    m_phase = PHASE_COMPLETE;
+    m_generic_phase = static_cast<int>(m_phase);
+    m_yaw_pid_controller.reset();
+    m_yaw_pid_last_update_us = 0;
+    setTaskState(DEPILOT_TASK_STATE::COMPLETED);
+
+    std::cout << _SUCCESS_CONSOLE_TEXT_
+              << "DEPilotYawControl: Yaw target reached"
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    return;
+  }
 
   // Log yaw control progress every 3 seconds
   static uint64_t last_yaw_progress_log = 0;

@@ -1,4 +1,5 @@
 #include "fcb_de_pilot_manager.hpp"
+#include "fcb_de_pilot_manager_logic.hpp"
 #include "fcb_de_pilot_tracking_logic.hpp"
 #include "fcb_de_pilot_vehicle_logic.hpp"
 
@@ -13,6 +14,7 @@
 #include "fcb_de_pilot_mission_hold.hpp"
 #include "../de_common/de_databus/de_facade_base.hpp"
 #include <iostream>
+#include <mavlink_command.h>
 #include <mavlink_sdk.h>
 #include <vehicle.h>
 
@@ -44,6 +46,13 @@ static_assert(DEPILOT_GATE_OP_TRACKING        == DEPILOT_OP_TRACKING);
 static_assert(DEPILOT_GATE_OP_MISSION_GUIDED  == DEPILOT_OP_MISSION_GUIDED);
 static_assert(DEPILOT_GATE_OP_MISSION_HOLD    == DEPILOT_OP_MISSION_HOLD);
 static_assert(DEPILOT_GATE_OP_IDLE            == DEPILOT_OP_IDLE);
+static_assert(DEPILOT_MANAGER_OP_DISABLED         == DEPILOT_OP_DISABLED);
+static_assert(DEPILOT_MANAGER_OP_CHANGE_ALTITUDE  == DEPILOT_OP_CHANGE_ALTITUDE);
+static_assert(DEPILOT_MANAGER_OP_STABILIZATION    == DEPILOT_OP_STABILIZATION);
+static_assert(DEPILOT_MANAGER_OP_TRACKING         == DEPILOT_OP_TRACKING);
+static_assert(DEPILOT_MANAGER_OP_MISSION_GUIDED   == DEPILOT_OP_MISSION_GUIDED);
+static_assert(DEPILOT_MANAGER_OP_MISSION_HOLD     == DEPILOT_OP_MISSION_HOLD);
+static_assert(DEPILOT_MANAGER_OP_IDLE             == DEPILOT_OP_IDLE);
 
 void CDEPilotManager::init() {
   // Initialize all pilot operations
@@ -58,6 +67,7 @@ void CDEPilotManager::init() {
   m_allow_RCControl = true;
   m_operation_instance = nullptr;
   m_target_altitude = 0.0;
+  clearOperationQueue();
 
   std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPilotManager: Initialized"
             << _NORMAL_CONSOLE_TEXT_ << std::endl;
@@ -73,7 +83,7 @@ void CDEPilotManager::reloadParametersIfConfigChanged() {
   CDEPilotStabilization::getInstance().reloadParametersIfConfigChanged();
   CDEPilotTracking::getInstance().reloadParametersIfConfigChanged();
   CDEPilotYawControl::getInstance().reloadParametersIfConfigChanged();
-  
+
   std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPilotManager: " << _LOG_CONSOLE_BOLD_TEXT << "Parameters reloading DONE"
             << _NORMAL_CONSOLE_TEXT_ << std::endl;
 
@@ -103,7 +113,7 @@ bool CDEPilotManager::isCompatibleMode() {
 void CDEPilotManager::OnFlightModeChanged() {
   // nothing to disable - and no "pilot operations disabled" notice on every
   // AUTO/LOITER switch while DE-Pilot is not flying the drone
-  if (!m_de_pilot_enabled) return;
+  if (!getActive()) return;
 
   if (!isCompatibleMode()) {
     setActive(false);
@@ -113,7 +123,7 @@ void CDEPilotManager::OnFlightModeChanged() {
   de::fcb::CFCBMain &fcbMain = de::fcb::CFCBMain::getInstance();
   const ANDRUAV_VEHICLE_INFO &vehicle_info = fcbMain.getAndruavVehicleInfo();
   const int flying_mode = vehicle_info.flying_mode;
-  
+
   switch (flying_mode) {
     case VEHICLE_MODE_LAND:
       // a plan operation (mission hold / guided) must not leave DE-Pilot
@@ -126,7 +136,7 @@ void CDEPilotManager::OnFlightModeChanged() {
         setOperation(DEPILOT_OP_IDLE);
       }
     break;
-  
+
     case VEHICLE_MODE_STABILIZE:
       setActive(false);
     break;
@@ -134,11 +144,12 @@ void CDEPilotManager::OnFlightModeChanged() {
     default:
     break;
   }
-  
+
 }
 
 void CDEPilotManager::setActive(bool active) {
-  if (getActive() == active) {
+  if (getActive() == active &&
+      (active || m_operation_instance == nullptr)) {
     // P4B-11: enabling while a plan operation (mission guided / mission
     // hold) owns DE-Pilot is an operator takeover - switch to
     // STABILIZATION instead of silently ignoring the request
@@ -151,9 +162,22 @@ void CDEPilotManager::setActive(bool active) {
   }
 
   if (!active) {
-    // shutdown
-    init();
-    m_de_pilot_enabled = false;
+    // shutdown: close the concrete operation first, then release every
+    // control path it can own. The operation enum is the only enabled
+    // state truth (B8); no parallel enabled flag can survive here.
+    depilotShutdownOperation(m_operation_instance);
+    m_operation_instance = nullptr;
+    depilotManagerMarkShutdown(m_de_pilot_operation);
+    m_allow_RCControl = true;
+    m_target_altitude = 0.0;
+    clearOperationQueue();
+    CDEPilotYawControl::getInstance().clearYawTarget();
+
+    // ArduPilot releases an overridden channel when its RC override value
+    // is 0; without this packet the last DE-Pilot stick values can remain
+    // active until the FC override timeout (B9).
+    mavlinksdk::CMavlinkCommand::getInstance().releaseRCChannels();
+
     CFCBFacade::getInstance().API_IC_sendID(
         std::string(ANDRUAV_PROTOCOL_SENDER_ALL));
     return;
@@ -166,8 +190,6 @@ void CDEPilotManager::setActive(bool active) {
   const DepilotVehicleGateDecision vehicle_gate =
       depilotVehicleGate(fcbMain.getAndruavVehicleInfo().vehicle_type);
   if (!vehicle_gate.allowed) {
-    init();
-    m_de_pilot_enabled = false;
     std::cout << "DE-Pilot: " << vehicle_gate.reason << std::endl;
     de::comm::CFacade_Base::getInstance().sendErrorMessage(
         std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
@@ -182,8 +204,6 @@ void CDEPilotManager::setActive(bool active) {
 
   // Check if mode is compatible
   if (!isCompatibleMode()) {
-    init();
-    m_de_pilot_enabled = false;
     de::comm::CFacade_Base::getInstance().sendErrorMessage(
         std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
         ERROR_USER_DEFINED,
@@ -195,14 +215,13 @@ void CDEPilotManager::setActive(bool active) {
     return;
   }
 
-  m_de_pilot_enabled = true;
   m_allow_RCControl = false;
 
   setOperation(DEPILOT_OP_STABILIZATION); // by default switch to
                                           // DEPILOT_OP_STABILIZATION
 
   std::cout << _SUCCESS_CONSOLE_TEXT_ << "DRONEENGAGE_PILOT: "
-            << (m_de_pilot_enabled ? "Enabled" : "Disabled")
+            << (getActive() ? "Enabled" : "Disabled")
             << _NORMAL_CONSOLE_TEXT_ << std::endl;
 
   CFCBFacade::getInstance().API_IC_sendID(
@@ -218,7 +237,7 @@ bool CDEPilotManager::beginMissionGuided(std::string &reason) {
     reason = vehicle_gate.reason;
     return false;
   }
-  if (m_de_pilot_enabled && m_de_pilot_operation != DEPILOT_OP_MISSION_GUIDED) {
+  if (!depilotMissionGuidedMayBegin(static_cast<int>(m_de_pilot_operation))) {
     reason = "DE-Pilot is busy with operation " +
              std::to_string(static_cast<int>(m_de_pilot_operation));
     return false;
@@ -229,7 +248,6 @@ bool CDEPilotManager::beginMissionGuided(std::string &reason) {
   }
 
   clearOperationQueue();
-  m_de_pilot_enabled = true;
   m_allow_RCControl = false;   // RC override would fight the plan setpoints
   setOperation(DEPILOT_OP_MISSION_GUIDED);
 
@@ -256,9 +274,7 @@ bool CDEPilotManager::beginMissionHold(std::string &reason) {
   // allowed when DE-Pilot is off or already runs a plan operation; a
   // mission guided (op 4) -> hold transition switches op in place.
   // An operator operation keeps its ownership: the caller holds unowned.
-  if (m_de_pilot_enabled &&
-      m_de_pilot_operation != DEPILOT_OP_MISSION_GUIDED &&
-      m_de_pilot_operation != DEPILOT_OP_MISSION_HOLD) {
+  if (!depilotMissionHoldMayBegin(static_cast<int>(m_de_pilot_operation))) {
     reason = "DE-Pilot is busy with operation " +
              std::to_string(static_cast<int>(m_de_pilot_operation));
     return false;
@@ -270,7 +286,6 @@ bool CDEPilotManager::beginMissionHold(std::string &reason) {
 
   if (m_de_pilot_operation != DEPILOT_OP_MISSION_HOLD) {
     clearOperationQueue();
-    m_de_pilot_enabled = true;
     m_allow_RCControl = false;   // RC override would fight the pinned target
     setOperation(DEPILOT_OP_MISSION_HOLD);
   }
@@ -288,7 +303,7 @@ void CDEPilotManager::endMissionHold() {
 
 void CDEPilotManager::updateOperations() {
 
-  if (!m_de_pilot_enabled) {
+  if (!getActive()) {
     return;
   }
 
@@ -334,64 +349,49 @@ void CDEPilotManager::updateOperations() {
 
     // Check if we can advance to next queued operation
     if (!m_operation_queue.empty() && canAdvanceFromCurrentOperation()) {
-      QueuedOperation next_op = m_operation_queue.front();
-      CDEPilotOperationBase *next_operation =
-          getOperationInstance(next_op.operation);
+      DepilotQueuedOperation next_op = m_operation_queue.front();
+      CDEPilotOperationBase *next_operation = getOperationInstance(
+          static_cast<DRONEENGAGE_PILOT_OPERATION>(next_op.operation));
 
       if (next_operation == nullptr) {
         std::cout << _ERROR_CONSOLE_BOLD_TEXT_
-                  << "DEPilotManager: Invalid queued operation " 
-                  << static_cast<int>(next_op.operation) << " - removing"
+                  << "DEPilotManager: Invalid queued operation "
+                  << next_op.operation << " - removing"
                   << _NORMAL_CONSOLE_TEXT_ << std::endl;
         m_operation_queue.pop();
         return;
       }
 
       // If yaw target is pending, allow transition only to yaw-supporting operations.
-      if (isYawTargetPending() && !next_operation->isYawSupported()) {
+      if (!depilotMayAdvanceToQueuedOperation(isYawTargetPending(), next_operation)) {
         std::cout << _INFO_CONSOLE_BOLD_TEXT
-                  << "DEPilotManager: Yaw target pending, delaying advance to " 
+                  << "DEPilotManager: Yaw target pending, delaying advance to "
                   << next_operation->getName()
                   << _NORMAL_CONSOLE_TEXT_ << std::endl;
         return;
       }
 
       m_operation_queue.pop();
-      
+
       std::cout << _INFO_CONSOLE_BOLD_TEXT
                 << "DEPilotManager: advancing from " << operation->getName()
                 << " to queued operation " << next_operation->getName()
-                << " (" << static_cast<int>(next_op.operation) << ")"
+                << " (" << next_op.operation << ")"
                 << _NORMAL_CONSOLE_TEXT_ << std::endl;
-      
-      // Set target altitude if this operation has altitude parameter
-      if (next_op.has_altitude_param) {
+
+      // Switch first, then start the parameter on the new active instance.
+      // The virtual startWithParameter keeps the timed stabilization off the
+      // old change-altitude object; no operation pointer is cast (B5).
+      setOperation(static_cast<DRONEENGAGE_PILOT_OPERATION>(next_op.operation));
+      depilotStartQueuedOperation(m_operation_instance, next_op);
+
+      if (next_op.has_parameter) {
         if (next_op.operation == DEPILOT_OP_STABILIZATION) {
-          // For STABILIZATION, target_altitude stores duration_ms
-          if (m_operation_instance != nullptr && m_operation_instance->getActive()) {
-            CDEPilotStabilization *stabilize_op = static_cast<CDEPilotStabilization *>(m_operation_instance);
-            stabilize_op->startStabilization(static_cast<uint64_t>(next_op.target_altitude));
-            std::cout << "  - Starting stabilization with duration: " 
-                      << next_op.target_altitude << " ms" << std::endl;
-          }
-        } else {
-          setTargetAltitude(next_op.target_altitude);
-          std::cout << "  - Setting target altitude: " 
-                    << next_op.target_altitude << " m" << std::endl;
-        }
-      }
-      
-      // Switch to next operation
-      setOperation(next_op.operation);
-      
-      // If the new operation is CHANGE_ALTITUDE and has altitude param, start it
-      if (next_op.operation == DEPILOT_OP_CHANGE_ALTITUDE && next_op.has_altitude_param) {
-        if (m_operation_instance != nullptr && m_operation_instance->getActive()) {
-          CDEPilotChangeAltitude *altitude_op =
-              static_cast<CDEPilotChangeAltitude *>(m_operation_instance);
-          altitude_op->startAltitudeChange(next_op.target_altitude);
-          std::cout << "  - Started altitude change to " 
-                    << next_op.target_altitude << " m" << std::endl;
+          std::cout << "  - Started stabilization with duration: "
+                    << next_op.parameter << " ms" << std::endl;
+        } else if (next_op.operation == DEPILOT_OP_CHANGE_ALTITUDE) {
+          std::cout << "  - Started altitude change to "
+                    << next_op.parameter << " m" << std::endl;
         }
       }
     } else if (!m_operation_queue.empty()) {
@@ -399,15 +399,31 @@ void CDEPilotManager::updateOperations() {
       static uint64_t last_block_log_time = 0;
       if (now - last_block_log_time > 10000) { // Log every 10 seconds
         std::cout << _INFO_CONSOLE_BOLD_TEXT
-                  << "DEPilotManager: Queue has " << m_operation_queue.size() 
-                  << " operations but cannot advance - current operation " 
-                  << operation->getName() << " " 
+                  << "DEPilotManager: Queue has " << m_operation_queue.size()
+                  << " operations but cannot advance - current operation "
+                  << operation->getName() << " "
                   << (operation->isCompleted() ? "completed" : "active")
                   << _NORMAL_CONSOLE_TEXT_ << std::endl;
         last_block_log_time = now;
       }
     }
   }
+}
+
+bool CDEPilotManager::rejectIfInactive(const char *operation_name) const {
+  if (getActive()) return false;
+
+  std::cout << _INFO_CONSOLE_BOLD_TEXT
+            << "DE-Pilot: Not active, cannot run " << operation_name
+            << _NORMAL_CONSOLE_TEXT_ << std::endl;
+  de::comm::CFacade_Base::getInstance().sendErrorMessage(
+      std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
+      ERROR_USER_DEFINED,
+      ERROR_TYPE_ERROR_MODULE,
+      NOTIFICATION_TYPE_INFO,
+      std::string("DE-Pilot: ") + operation_name +
+          " request rejected - pilot system not active");
+  return true;
 }
 
 void CDEPilotManager::do_ChangeAltitude(double target_altitude, bool enqueue) {
@@ -418,18 +434,20 @@ void CDEPilotManager::do_ChangeAltitude(double target_altitude, bool enqueue) {
         ERROR_TYPE_ERROR_MODULE,
         NOTIFICATION_TYPE_INFO,
         "DE-Pilot: Altitude change request rejected - incompatible flight mode");
-    init();
+    setActive(false);
     return;
   }
 
+  if (rejectIfInactive("Altitude change")) return;
+
   if (enqueue) {
-    QueuedOperation op;
+    DepilotQueuedOperation op;
     op.operation = DEPILOT_OP_CHANGE_ALTITUDE;
-    op.target_altitude = target_altitude;
-    op.has_altitude_param = true;
+    op.parameter = target_altitude;
+    op.has_parameter = true;
     m_operation_queue.push(op);
-    std::cout << _INFO_CONSOLE_BOLD_TEXT 
-              << "DE-Pilot: Enqueued Change Altitude to " << target_altitude 
+    std::cout << _INFO_CONSOLE_BOLD_TEXT
+              << "DE-Pilot: Enqueued Change Altitude to " << target_altitude
               << "m (queue size: " << m_operation_queue.size() << ")"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
     return;
@@ -439,12 +457,12 @@ void CDEPilotManager::do_ChangeAltitude(double target_altitude, bool enqueue) {
   const size_t queue_size_before = m_operation_queue.size();
   clearOperationQueue();
   if (queue_size_before > 0) {
-    std::cout << _INFO_CONSOLE_BOLD_TEXT 
-              << "DE-Pilot: Cleared " << queue_size_before 
+    std::cout << _INFO_CONSOLE_BOLD_TEXT
+              << "DE-Pilot: Cleared " << queue_size_before
               << " queued operations for immediate Change Altitude"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
   }
-  
+
   setTargetAltitude(target_altitude);
   setOperation(DEPILOT_OP_CHANGE_ALTITUDE);
   if (m_operation_instance == nullptr) {
@@ -460,9 +478,7 @@ void CDEPilotManager::do_ChangeAltitude(double target_altitude, bool enqueue) {
   }
 
   if (m_operation_instance != nullptr && m_operation_instance->getActive()) {
-    CDEPilotChangeAltitude *altitude_op =
-        static_cast<CDEPilotChangeAltitude *>(m_operation_instance);
-    altitude_op->startAltitudeChange(target_altitude);
+    m_operation_instance->startWithParameter(target_altitude);
     std::cout << _INFO_CONSOLE_BOLD_TEXT << "DE-Pilot: Started immediate Change Altitude to "
               << target_altitude << "m" << _NORMAL_CONSOLE_TEXT_ << std::endl;
   }
@@ -476,18 +492,20 @@ void CDEPilotManager::do_Stabilize(bool enqueue) {
         ERROR_TYPE_ERROR_MODULE,
         NOTIFICATION_TYPE_ERROR,
         "DE-Pilot: Cannot stabilize - incompatible flight mode");
-    init();
+    setActive(false);
     return;
   }
 
+  if (rejectIfInactive("Stabilize")) return;
+
   if (enqueue) {
-    QueuedOperation op;
+    DepilotQueuedOperation op;
     op.operation = DEPILOT_OP_STABILIZATION;
-    op.target_altitude = 0.0;
-    op.has_altitude_param = false;
+    op.parameter = 0.0;
+    op.has_parameter = false;
     m_operation_queue.push(op);
-    std::cout << _INFO_CONSOLE_BOLD_TEXT 
-              << "DE-Pilot: Enqueued Stabilize (queue size: " 
+    std::cout << _INFO_CONSOLE_BOLD_TEXT
+              << "DE-Pilot: Enqueued Stabilize (queue size: "
               << m_operation_queue.size() << ")"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
     return;
@@ -497,12 +515,12 @@ void CDEPilotManager::do_Stabilize(bool enqueue) {
   const size_t queue_size_before = m_operation_queue.size();
   clearOperationQueue();
   if (queue_size_before > 0) {
-    std::cout << _INFO_CONSOLE_BOLD_TEXT 
-              << "DE-Pilot: Cleared " << queue_size_before 
+    std::cout << _INFO_CONSOLE_BOLD_TEXT
+              << "DE-Pilot: Cleared " << queue_size_before
               << " queued operations for immediate Stabilize"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
   }
-  
+
   setOperation(DEPILOT_OP_STABILIZATION);
   if (m_operation_instance == nullptr) {
     std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "DE-Pilot Failed to call STABILIZE - no instance"
@@ -528,28 +546,30 @@ void CDEPilotManager::do_Stabilize(uint64_t duration_ms, bool enqueue) {
         ERROR_TYPE_ERROR_MODULE,
         NOTIFICATION_TYPE_ERROR,
         "DE-Pilot: Cannot stabilize - incompatible flight mode");
-    init();
+    setActive(false);
     return;
   }
 
+  if (rejectIfInactive("Timed stabilize")) return;
+
   if (enqueue) {
-    QueuedOperation op;
+    DepilotQueuedOperation op;
     op.operation = DEPILOT_OP_STABILIZATION;
-    op.target_altitude = static_cast<double>(duration_ms); // Reuse field for duration
-    op.has_altitude_param = true;
+    op.parameter = static_cast<double>(duration_ms); // Reuse field for duration
+    op.has_parameter = true;
     m_operation_queue.push(op);
-    std::cout << _INFO_CONSOLE_BOLD_TEXT 
-              << "DE-Pilot: Enqueued Stabilize for " << duration_ms 
+    std::cout << _INFO_CONSOLE_BOLD_TEXT
+              << "DE-Pilot: Enqueued Stabilize for " << duration_ms
               << "ms (queue size: " << m_operation_queue.size() << ")"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
-              
+
     // Send context notification for enqueued stabilization
     std::string target;
     target = "_GD_";
-    std::string notification_msg = "DE-Pilot: Stabilization enqueued for " + 
-                                 std::to_string(duration_ms) + "ms (queue size: " + 
+    std::string notification_msg = "DE-Pilot: Stabilization enqueued for " +
+                                 std::to_string(duration_ms) + "ms (queue size: " +
                                  std::to_string(m_operation_queue.size()) + ")";
-    
+
     de::comm::CFacade_Base::getInstance().sendErrorMessage(
         target,
         ERROR_USER_DEFINED,
@@ -563,12 +583,12 @@ void CDEPilotManager::do_Stabilize(uint64_t duration_ms, bool enqueue) {
   const size_t queue_size_before = m_operation_queue.size();
   clearOperationQueue();
   if (queue_size_before > 0) {
-    std::cout << _INFO_CONSOLE_BOLD_TEXT 
-              << "DE-Pilot: Cleared " << queue_size_before 
+    std::cout << _INFO_CONSOLE_BOLD_TEXT
+              << "DE-Pilot: Cleared " << queue_size_before
               << " queued operations for immediate Stabilize"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
   }
-  
+
   setOperation(DEPILOT_OP_STABILIZATION);
   if (m_operation_instance == nullptr) {
     std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "DE-Pilot Failed to call STABILIZE - no instance"
@@ -584,9 +604,8 @@ void CDEPilotManager::do_Stabilize(uint64_t duration_ms, bool enqueue) {
 
   // Start stabilization with duration
   if (m_operation_instance != nullptr && m_operation_instance->getActive()) {
-    CDEPilotStabilization *stabilize_op = static_cast<CDEPilotStabilization *>(m_operation_instance);
-    stabilize_op->startStabilization(duration_ms);
-    std::cout << _INFO_CONSOLE_BOLD_TEXT << "DE-Pilot: Started immediate Stabilize for " 
+    m_operation_instance->startWithParameter(static_cast<double>(duration_ms));
+    std::cout << _INFO_CONSOLE_BOLD_TEXT << "DE-Pilot: Started immediate Stabilize for "
               << duration_ms << " ms" << _NORMAL_CONSOLE_TEXT_ << std::endl;
   }
 }
@@ -599,18 +618,20 @@ void CDEPilotManager::do_Tracking(bool enqueue) {
         ERROR_TYPE_ERROR_MODULE,
         NOTIFICATION_TYPE_INFO,
         "DE-Pilot: Tracking request rejected - incompatible flight mode");
-    init();
+    setActive(false);
     return;
   }
 
+  if (rejectIfInactive("Tracking")) return;
+
   if (enqueue) {
-    QueuedOperation op;
+    DepilotQueuedOperation op;
     op.operation = DEPILOT_OP_TRACKING;
-    op.target_altitude = 0.0;
-    op.has_altitude_param = false;
+    op.parameter = 0.0;
+    op.has_parameter = false;
     m_operation_queue.push(op);
-    std::cout << _INFO_CONSOLE_BOLD_TEXT 
-              << "DE-Pilot: Enqueued Tracking (queue size: " 
+    std::cout << _INFO_CONSOLE_BOLD_TEXT
+              << "DE-Pilot: Enqueued Tracking (queue size: "
               << m_operation_queue.size() << ")"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
     return;
@@ -620,12 +641,12 @@ void CDEPilotManager::do_Tracking(bool enqueue) {
   const size_t queue_size_before = m_operation_queue.size();
   clearOperationQueue();
   if (queue_size_before > 0) {
-    std::cout << _INFO_CONSOLE_BOLD_TEXT 
-              << "DE-Pilot: Cleared " << queue_size_before 
+    std::cout << _INFO_CONSOLE_BOLD_TEXT
+              << "DE-Pilot: Cleared " << queue_size_before
               << " queued operations for immediate Tracking"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
   }
-  
+
   setOperation(DEPILOT_OP_TRACKING);
   if (m_operation_instance == nullptr) {
     std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "DE-Pilot Failed to call TRACKING - no instance"
@@ -639,8 +660,8 @@ void CDEPilotManager::do_Tracking(bool enqueue) {
     return;
   }
 
-  std::cout << _INFO_CONSOLE_BOLD_TEXT 
-            << "DE-Pilot: Started immediate Tracking mode" 
+  std::cout << _INFO_CONSOLE_BOLD_TEXT
+            << "DE-Pilot: Started immediate Tracking mode"
             << _NORMAL_CONSOLE_TEXT_ << std::endl;
 }
 
@@ -651,7 +672,7 @@ void CDEPilotManager::do_Wait(uint64_t duration_ms, bool enqueue) {
 
 void CDEPilotManager::do_SetYaw(double angle, double rate, bool is_clockwise,
                                 bool is_relative) {
-  if (!m_de_pilot_enabled) {
+  if (!getActive()) {
     std::cout << _INFO_CONSOLE_BOLD_TEXT
               << "DE-Pilot: Not active, cannot set yaw" << _NORMAL_CONSOLE_TEXT_
               << std::endl;
@@ -694,15 +715,17 @@ void CDEPilotManager::do_Land(bool enqueue) {
         ERROR_TYPE_ERROR_MODULE,
         NOTIFICATION_TYPE_INFO,
         "DE-Pilot: Landing request rejected - incompatible flight mode");
-    init();
+    setActive(false);
     return;
   }
 
+  if (rejectIfInactive("Land")) return;
+
   if (enqueue) {
-    QueuedOperation op;
+    DepilotQueuedOperation op;
     op.operation = DEPILOT_OP_IDLE;
-    op.target_altitude = 0.0;
-    op.has_altitude_param = false;
+    op.parameter = 0.0;
+    op.has_parameter = false;
     m_operation_queue.push(op);
     std::cout << "DE-Pilot: Enqueued Land (mapped to IDLE)" << std::endl;
     return;
@@ -726,10 +749,6 @@ void CDEPilotManager::do_Land(bool enqueue) {
 
 void CDEPilotManager::setOperation(DRONEENGAGE_PILOT_OPERATION operation) {
 
-  if (!m_de_pilot_enabled) {
-    return;
-  }
-
   CDEPilotOperationBase *operation_instance = getOperationInstance(operation);
   if (operation_instance != nullptr &&
       operation_instance != m_operation_instance) {
@@ -738,15 +757,11 @@ void CDEPilotManager::setOperation(DRONEENGAGE_PILOT_OPERATION operation) {
               << m_de_pilot_operation << " to " << operation
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
 
-    if (m_operation_instance != nullptr) {
-      m_operation_instance->setActive(false);
-      m_operation_instance->uninit();
-    }
+    depilotShutdownOperation(m_operation_instance);
 
     m_de_pilot_operation = operation;
     m_operation_instance = operation_instance;
-    m_operation_instance->init();
-    m_operation_instance->setActive(true);
+    depilotActivateOperation(m_operation_instance);
 
     Json_de event_message = Json_de::object();
     event_message["p"] = m_operation_instance->getPhase();
@@ -811,7 +826,7 @@ void CDEPilotManager::clearOperationQueue() {
     m_operation_queue.pop();
   }
   if (cleared_count > 0) {
-    std::cout << _INFO_CONSOLE_BOLD_TEXT 
+    std::cout << _INFO_CONSOLE_BOLD_TEXT
               << "DEPilotManager: Cleared " << cleared_count << " queued operations"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
   }
@@ -823,29 +838,29 @@ size_t CDEPilotManager::getOperationQueueSize() const {
 
 bool CDEPilotManager::canAdvanceFromCurrentOperation() const {
   if (m_operation_instance == nullptr) {
-    std::cout << _INFO_CONSOLE_BOLD_TEXT 
+    std::cout << _INFO_CONSOLE_BOLD_TEXT
               << "DEPilotManager: Can advance - no current operation"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
     return true; // No current operation, can advance
   }
-  
+
   // Check if current operation is completed
   const bool is_completed = m_operation_instance->isCompleted();
   if (!is_completed) {
     static uint64_t last_advance_log_time = 0;
     const uint64_t now = get_time_usec_monotonic() / 1000;
     if (now - last_advance_log_time > 15000) { // Log every 15 seconds
-      std::cout << _INFO_CONSOLE_BOLD_TEXT 
-                << "DEPilotManager: Cannot advance - " 
+      std::cout << _INFO_CONSOLE_BOLD_TEXT
+                << "DEPilotManager: Cannot advance - "
                 << m_operation_instance->getName() << " is still active"
                 << _NORMAL_CONSOLE_TEXT_ << std::endl;
       last_advance_log_time = now;
     }
     return false;
   }
-  
-  std::cout << _INFO_CONSOLE_BOLD_TEXT 
-            << "DEPilotManager: Can advance - " 
+
+  std::cout << _INFO_CONSOLE_BOLD_TEXT
+            << "DEPilotManager: Can advance - "
             << m_operation_instance->getName() << " is completed"
             << _NORMAL_CONSOLE_TEXT_ << std::endl;
   return true;

@@ -44,6 +44,7 @@ public:
     int getPhase() const override;
     void setActive(bool active) override;
     bool getActive() const override;
+    void startWithParameter(double parameter) override;
     void startAltitudeChange(double target_altitude);
     bool isCompleted() override;
     bool isYawSupported() const override { return true; }

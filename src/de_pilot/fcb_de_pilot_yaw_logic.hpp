@@ -85,6 +85,18 @@ inline bool yawCommandDue (const bool already_sent)
     return !already_sent;
 }
 
+/**
+ * @brief the yaw target is reached when the wrapped heading error is
+ *  inside the configured deadband. Reaching it completes the yaw task;
+ *  the task must not stay pending and block later queued operations
+ *  (GL-0404 B6).
+ */
+inline bool yawTargetReached (const double angle_error_rad,
+                              const double deadband_rad)
+{
+    return std::abs(angle_error_rad) < deadband_rad;
+}
+
 } // namespace depilot
 } // namespace fcb
 } // namespace de

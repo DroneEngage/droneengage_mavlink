@@ -27,8 +27,6 @@ void CDEPilotStabilization::init() {
   m_phase_start_time = get_time_usec_monotonic() / 1000;
   m_last_update_time = m_phase_start_time;
   m_generic_phase = static_cast<int>(m_phase);
-
-  startStabilization();
 }
 
 void CDEPilotStabilization::update() { updateStabilization(); }
@@ -116,8 +114,11 @@ int CDEPilotStabilization::getPhase() const { return m_generic_phase; }
 
 void CDEPilotStabilization::setActive(bool active) {
   const bool old_active = m_active;
-  m_active = active;
   if (active) {
+    if (!old_active && (m_phase == PHASE_IDLE || m_phase == PHASE_COMPLETE)) {
+      startStabilization();
+    }
+    m_active = true;
     m_phase_start_time = get_time_usec_monotonic() / 1000;
     std::cout << _INFO_CONSOLE_BOLD_TEXT 
               << "DEPILOT: Stabilization activated (was " 
@@ -137,6 +138,7 @@ void CDEPilotStabilization::setActive(bool active) {
         NOTIFICATION_TYPE_INFO,
         notification_msg);
   } else {
+    m_active = false;
     std::cout << _INFO_CONSOLE_BOLD_TEXT 
               << "DEPILOT: Stabilization deactivated"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
@@ -165,6 +167,10 @@ void CDEPilotStabilization::reloadParametersIfConfigChanged() {
   readConfigParameters();
 }
 
+void CDEPilotStabilization::startWithParameter(double parameter) {
+  startStabilization(static_cast<uint64_t>(parameter));
+}
+
 void CDEPilotStabilization::startStabilization() {
   startStabilization(0); // 0 = infinite stabilization
 }
@@ -176,6 +182,8 @@ void CDEPilotStabilization::startStabilization(uint64_t duration_ms) {
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
     // Reset timer and duration even if already active
     m_stabilize_duration_ms = duration_ms;
+    m_phase = PHASE_STABILIZING;
+    m_generic_phase = static_cast<int>(m_phase);
     m_phase_start_time = get_time_usec_monotonic() / 1000;
     m_last_update_time = m_phase_start_time;
     if (duration_ms == 0) {

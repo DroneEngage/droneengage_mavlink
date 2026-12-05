@@ -44,6 +44,7 @@ public:
 
 public:
   // Class-specific interface
+  void startWithParameter(double parameter) override;
   void startStabilization();
   void startStabilization(uint64_t duration_ms);
   void updateStabilization();
