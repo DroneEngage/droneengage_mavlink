@@ -35,6 +35,23 @@
  *     pitch channel maps high PWM to nose-up, so a forward lean
  *     lands BELOW the trim PWM.
  *
+ *  Roll and pitch COUPLE (MV-0053): ArduPilot
+ *  rc_input_to_roll_pitch_rad (AP_Math/control.cpp) turns the two
+ *  stick fractions into a horizontal thrust vector
+ *  (-tan(angle_max*pitch_in), tan(angle_max*roll_in)), limits the
+ *  vector to tan(angle_limit) and converts it back to Euler angles.
+ *  pitch is atan of its own thrust component so it inverts axis by
+ *  axis, but roll reads back through cos(pitch_out), so a combined
+ *  demand needs MORE roll stick than the linear inverse suggests.
+ *  rollPitchPwmForLeanAngles / stickFractionsForRollPitchAngles are
+ *  the exact inverse; the single-axis helpers delegate to them.
+ *
+ *  PILOT_Y_EXPO (default 0) shapes the yaw stick through AP_Math
+ *  input_expo: yaw_rate = PILOT_Y_RATE * input_expo(yaw_norm). This
+ *  unit inverts it analytically so a nonzero expo still lands on the
+ *  requested rate; at expo >= 0.95 ArduPilot treats the input as
+ *  linear and this unit does the same.
+ *
  *  Compiled-in defaults match a stock ArduPilot copter; the boundary
  *  layer replaces them with the live FC parameters
  *  (de_pilot.stick_mapping.* config keys are the documented fallbacks
@@ -67,6 +84,7 @@ struct AltHoldStickParams
     double pilot_speed_dn_ms;      // PILOT_SPD_DN (param m/s; legacy PILOT_SPEED_DN cm/s) -> m/s, resolved (0 = same as up)
     double throttle_deadzone;      // THR_DZ in throttle-control units 0..1000
     double pilot_yaw_rate_degs;    // PILOT_Y_RATE, deg/s
+    double pilot_yaw_expo;         // PILOT_Y_EXPO 0..1 (0 = linear; >= 0.95 is linear on the FC)
     double angle_max_deg;          // ANGLE_MAX (param cdeg) -> deg
 
     uint16_t throttle_min_pwm;
@@ -97,6 +115,7 @@ constexpr AltHoldStickParams ALT_HOLD_STICK_DEFAULTS = {
     2.5,     // PILOT_SPD_DN resolved (0 falls back to up)
     100.0,   // THR_DZ default 100 (+-10 % dead zone)
     202.5,   // PILOT_Y_RATE default 202.5 deg/s
+    0.0,     // PILOT_Y_EXPO default 0 (linear yaw stick)
     30.0,    // ANGLE_MAX default 3000 cdeg
     1000, 2000,
     30,      // RCn_DZ stock 30 us on the throttle channel
@@ -286,51 +305,221 @@ inline double fractionFromStickPwm (const uint16_t pwm_min,
     return 0.0;
 }
 
+// deg <-> rad for the lean-angle math below
+constexpr double STICK_DEG_TO_RAD = 0.017453292519943295;
+constexpr double STICK_RAD_TO_DEG = 57.29577951308232;
+
+/**
+ * @brief AP_Math input_expo (control.cpp), the forward map that shapes
+ *  the yaw stick with PILOT_Y_EXPO: (1-e)*in / (1 - e*|in|), linear
+ *  for e >= 0.95. Kept for tests and for callers that verify a stick
+ *  position.
+ */
+inline double inputExpo (const double input, const double expo)
+{
+    const double in = std::clamp(input, -1.0, 1.0);
+    if (expo < 0.95) {
+        return (1.0 - expo) * in / (1.0 - expo * std::abs(in));
+    }
+    return in;
+}
+
+/**
+ * @brief inverse of inputExpo: the curve is a line through a parallelogram,
+ *  out = (1-e)*in / (1 - e*|in|) solves to in = out / (1 - e + e*|out|).
+ *  At expo >= 0.95 the FC skips the curve, so the inverse is the
+ *  identity. |out| beyond 1 clamps to the +-1 stick span.
+ */
+inline double inverseInputExpo (const double output, const double expo)
+{
+    const double out = std::clamp(output, -1.0, 1.0);
+    if (expo < 0.95) {
+        return out / (1.0 - expo + expo * std::abs(out));
+    }
+    return out;
+}
+
 /**
  * @brief inverse of the ArduPilot yaw-stick mapping: the stick is a
- *  [-1, 1] fraction scaled by PILOT_Y_RATE, so a desired yaw rate of
- *  rate/max_rate lands at the matching deflection. Positive rate is a
- *  clockwise (right) yaw and lands above the trim PWM.
+ *  [-1, 1] fraction shaped by input_expo(PILOT_Y_EXPO) and scaled by
+ *  PILOT_Y_RATE, so a desired yaw rate inverts both. Positive rate is
+ *  a clockwise (right) yaw and lands above the trim PWM.
  */
 inline uint16_t yawPwmForYawRate (const AltHoldStickParams &params,
                                   const double yaw_rate_degs)
 {
-    const double fraction = (params.pilot_yaw_rate_degs > 0.0)
+    const double rate_fraction = (params.pilot_yaw_rate_degs > 0.0)
         ? yaw_rate_degs / params.pilot_yaw_rate_degs : 0.0;
+    const double fraction =
+        inverseInputExpo(rate_fraction, params.pilot_yaw_expo);
     return stickPwmFromFraction(params.yaw_min_pwm, params.yaw_trim_pwm,
                                 params.yaw_max_pwm, params.yaw_dz_pwm,
                                 params.yaw_reversed, fraction);
 }
 
+// the forward map - PWM -> yaw rate in deg/s through norm_input_dz and
+// input_expo, kept for tests and for callers that verify a stick
+// position
+inline double yawRateFromYawPwm (const AltHoldStickParams &params,
+                                 const uint16_t pwm)
+{
+    const double fraction = fractionFromStickPwm(
+        params.yaw_min_pwm, params.yaw_trim_pwm, params.yaw_max_pwm,
+        params.yaw_dz_pwm, params.yaw_reversed, pwm);
+    return params.pilot_yaw_rate_degs *
+           inputExpo(fraction, params.pilot_yaw_expo);
+}
+
+/**
+ * @brief the ArduPilot rc_input_to_roll_pitch_rad forward map
+ *  (AP_Math/control.cpp) on a wire fraction pair, kept for tests and
+ *  for callers that verify a stick position. The fractions are the
+ *  values norm_input_dz would produce (pitch_fraction positive =
+ *  nose-up PWM). The returned pitch_angle_deg is in the ArduPilot
+ *  convention (positive = nose up) - the negative of the DE
+ *  forward-pitch convention. angle_limit_deg defaults to angle_max;
+ *  the FC may reduce it at runtime (the althold lean-angle filter on
+ *  throttle saturation).
+ */
+inline void rollPitchAnglesFromStickFractions (
+    const double angle_max_deg,
+    const double angle_limit_deg,
+    const double roll_fraction,
+    const double pitch_fraction,
+    double &roll_angle_deg,
+    double &pitch_angle_deg)
+{
+    const double am = std::min(angle_max_deg, 85.0) * STICK_DEG_TO_RAD;
+
+    // stick fractions -> normalised horizontal thrust components
+    double thrust_x = -std::tan(am * pitch_fraction);
+    double thrust_y =  std::tan(am * roll_fraction);
+
+    // the horizontal thrust limit from the angle limit
+    const double limit_rad =
+        std::clamp(angle_limit_deg, 10.0, angle_max_deg) * STICK_DEG_TO_RAD;
+    const double thrust_limit = std::tan(limit_rad);
+    const double thrust_len = std::hypot(thrust_x, thrust_y);
+    if (thrust_len > thrust_limit) {
+        const double scale = thrust_limit / thrust_len;
+        thrust_x *= scale;
+        thrust_y *= scale;
+    }
+
+    // thrust vector -> Euler angles (this couples roll to pitch)
+    const double pitch_rad = -std::atan(thrust_x);
+    const double roll_rad  =  std::atan(std::cos(pitch_rad) * thrust_y);
+
+    roll_angle_deg  = roll_rad  * STICK_RAD_TO_DEG;
+    pitch_angle_deg = pitch_rad * STICK_RAD_TO_DEG;
+}
+
+/**
+ * @brief inverse of rc_input_to_roll_pitch_rad for a COMBINED roll +
+ *  pitch demand (MV-0053). The demanded Euler angles give the
+ *  required thrust vector (-tan(pitch_out), tan(roll_out)/
+ *  cos(pitch_out)); that vector is capped at tan(angle_max) along its
+ *  own direction - the same thrust.limit_length the FC applies - and
+ *  each component then solves one stick fraction:
+ *    pitch_in = atan(-thrust.x) / angle_max
+ *    roll_in  = atan( thrust.y) / angle_max
+ *  For a pitch of zero this collapses to roll/A - the old linear
+ *  inverse - but a nonzero pitch asks for more roll stick.
+ *  pitch_angle_deg uses the DE convention (positive = forward/nose
+ *  down), so a forward demand produces a negative wire fraction.
+ *  Outputs are wire fractions for stickPwmFromFraction.
+ */
+inline void stickFractionsForRollPitchAngles (
+    const AltHoldStickParams &params,
+    const double roll_angle_deg,
+    const double pitch_angle_deg,
+    double &roll_fraction,
+    double &pitch_fraction)
+{
+    const double am = std::min(params.angle_max_deg, 85.0) * STICK_DEG_TO_RAD;
+    if (am <= 0.0) {
+        roll_fraction = 0.0;
+        pitch_fraction = 0.0;
+        return;
+    }
+
+    const double roll_rad  = std::clamp(roll_angle_deg,  -85.0, 85.0) * STICK_DEG_TO_RAD;
+    const double pitch_rad = std::clamp(pitch_angle_deg, -85.0, 85.0) * STICK_DEG_TO_RAD;
+
+    // required thrust vector; the ArduPilot pitch_out is nose-up
+    // positive, the negative of the DE convention
+    double thrust_x = std::tan(pitch_rad);
+    double thrust_y = std::tan(roll_rad) / std::cos(pitch_rad);
+
+    // cap like thrust.limit_length(tan(angle_limit)), angle_limit =
+    // angle_max on the inverse side: a demand beyond the cone lands on
+    // the nearest reachable lean along the same thrust direction
+    const double thrust_limit = std::tan(am);
+    const double thrust_len = std::hypot(thrust_x, thrust_y);
+    if (thrust_len > thrust_limit) {
+        const double scale = thrust_limit / thrust_len;
+        thrust_x *= scale;
+        thrust_y *= scale;
+    }
+
+    pitch_fraction = std::clamp(std::atan(-thrust_x) / am, -1.0, 1.0);
+    roll_fraction  = std::clamp(std::atan( thrust_y) / am, -1.0, 1.0);
+}
+
 /**
  * @brief inverse of the ArduPilot lean-angle mapping on the roll
- *  channel: stick fraction * ANGLE_MAX. Positive roll is a right roll
- *  and lands above the trim PWM.
+ *  channel. Positive roll is a right roll and lands above the trim
+ *  PWM. Single-axis special case of the combined inverse.
  */
 inline uint16_t rollPwmForRollAngle (const AltHoldStickParams &params,
                                      const double roll_angle_deg)
 {
-    const double fraction = (params.angle_max_deg > 0.0)
-        ? roll_angle_deg / params.angle_max_deg : 0.0;
+    double roll_fraction, pitch_fraction;
+    stickFractionsForRollPitchAngles(params, roll_angle_deg, 0.0,
+                                     roll_fraction, pitch_fraction);
     return stickPwmFromFraction(params.roll_min_pwm, params.roll_trim_pwm,
                                 params.roll_max_pwm, params.roll_dz_pwm,
-                                params.roll_reversed, fraction);
+                                params.roll_reversed, roll_fraction);
 }
 
 /**
  * @brief inverse of the ArduPilot lean-angle mapping on the pitch
  *  channel. The pitch channel maps high PWM to nose-up, so a positive
- *  (forward, nose-down) demand lands BELOW the trim PWM - the negative
- *  fraction is intentional.
+ *  (forward, nose-down) demand lands BELOW the trim PWM.
  */
 inline uint16_t pitchPwmForPitchAngle (const AltHoldStickParams &params,
                                        const double pitch_angle_deg)
 {
-    const double fraction = (params.angle_max_deg > 0.0)
-        ? -pitch_angle_deg / params.angle_max_deg : 0.0;
+    double roll_fraction, pitch_fraction;
+    stickFractionsForRollPitchAngles(params, 0.0, pitch_angle_deg,
+                                     roll_fraction, pitch_fraction);
     return stickPwmFromFraction(params.pitch_min_pwm, params.pitch_trim_pwm,
                                 params.pitch_max_pwm, params.pitch_dz_pwm,
-                                params.pitch_reversed, fraction);
+                                params.pitch_reversed, pitch_fraction);
+}
+
+/**
+ * @brief the combined roll + pitch lean-angle demand (MV-0053): the
+ *  channel PWM pair ArduPilot reads back as exactly roll_angle_deg
+ *  and pitch_angle_deg through rc_input_to_roll_pitch_rad. Use this
+ *  whenever both axes command together - the single-axis helpers
+ *  under-command roll when pitch is nonzero.
+ */
+inline void rollPitchPwmForLeanAngles (const AltHoldStickParams &params,
+                                       const double roll_angle_deg,
+                                       const double pitch_angle_deg,
+                                       uint16_t &roll_pwm,
+                                       uint16_t &pitch_pwm)
+{
+    double roll_fraction, pitch_fraction;
+    stickFractionsForRollPitchAngles(params, roll_angle_deg, pitch_angle_deg,
+                                     roll_fraction, pitch_fraction);
+    roll_pwm = stickPwmFromFraction(params.roll_min_pwm, params.roll_trim_pwm,
+                                    params.roll_max_pwm, params.roll_dz_pwm,
+                                    params.roll_reversed, roll_fraction);
+    pitch_pwm = stickPwmFromFraction(params.pitch_min_pwm, params.pitch_trim_pwm,
+                                     params.pitch_max_pwm, params.pitch_dz_pwm,
+                                     params.pitch_reversed, pitch_fraction);
 }
 
 /**

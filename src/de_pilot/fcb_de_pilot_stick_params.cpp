@@ -41,6 +41,8 @@ void readConfigFallbacks (AltHoldStickConfig &config)
         config.stick_params.throttle_deadzone = stick["throttle_dz"].get<double>();
     if (stick.contains("pilot_yaw_rate_degs"))
         config.stick_params.pilot_yaw_rate_degs = stick["pilot_yaw_rate_degs"].get<double>();
+    if (stick.contains("pilot_yaw_expo"))
+        config.stick_params.pilot_yaw_expo = stick["pilot_yaw_expo"].get<double>();
     if (stick.contains("angle_max_deg"))
         config.stick_params.angle_max_deg = stick["angle_max_deg"].get<double>();
     if (stick.contains("throttle_trim_max"))
@@ -136,6 +138,9 @@ void overlayFcParameters (AltHoldStickConfig &config)
         p.throttle_deadzone = pm.getParameterByName("THR_DZ").param_value;
     if (pm.isParameterExistsByName("PILOT_Y_RATE"))
         p.pilot_yaw_rate_degs = pm.getParameterByName("PILOT_Y_RATE").param_value;
+    // yaw stick expo - 0 (the stock default) is a linear stick
+    if (pm.isParameterExistsByName("PILOT_Y_EXPO"))
+        p.pilot_yaw_expo = pm.getParameterByName("PILOT_Y_EXPO").param_value;
     // ANGLE_MAX is centidegrees on the FC
     if (pm.isParameterExistsByName("ANGLE_MAX"))
         p.angle_max_deg = pm.getParameterByName("ANGLE_MAX").param_value / 100.0;

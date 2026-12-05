@@ -9,6 +9,12 @@
  *  The unit is header-only - no bus, no MAVLink SDK, no module state;
  *  the test fills AltHoldStickParams directly the way
  *  fcb_de_pilot_stick_params.cpp does at the boundary.
+ *
+ *  MV-0053: a combined roll + pitch demand goes through
+ *  rollPitchPwmForLeanAngles, the exact inverse of
+ *  rc_input_to_roll_pitch_rad - the two axes couple in the FC, so the
+ *  readback runs the real ArduPilot transform on the PWM pair, and a
+ *  nonzero PILOT_Y_EXPO inverts input_expo on the yaw stick.
  */
 #include <cmath>
 #include <cstdint>
@@ -163,6 +169,144 @@ bool test_lean_angle_maps_to_ardupilot_roll_pitch_pwm ()
 }
 
 
+// read a roll/pitch PWM pair back the way the FC does: norm_input_dz
+// per channel, then rc_input_to_roll_pitch_rad. Returns the DE
+// convention pitch (positive = forward).
+static void readBackLeanAngles (const AltHoldStickParams &p,
+                                const uint16_t roll_pwm,
+                                const uint16_t pitch_pwm,
+                                double &roll_deg,
+                                double &pitch_deg)
+{
+    const double roll_in = fractionFromStickPwm(
+        p.roll_min_pwm, p.roll_trim_pwm, p.roll_max_pwm,
+        p.roll_dz_pwm, p.roll_reversed, roll_pwm);
+    const double pitch_in = fractionFromStickPwm(
+        p.pitch_min_pwm, p.pitch_trim_pwm, p.pitch_max_pwm,
+        p.pitch_dz_pwm, p.pitch_reversed, pitch_pwm);
+    rollPitchAnglesFromStickFractions(p.angle_max_deg, p.angle_max_deg,
+                                      roll_in, pitch_in,
+                                      roll_deg, pitch_deg);
+    pitch_deg = -pitch_deg; // ArduPilot nose-up -> DE forward
+}
+
+
+bool test_combined_roll_pitch_demand_reads_back_correctly ()
+{
+    std::cout << "Testing: a combined 20 deg roll + 20 deg pitch demand reads back as 20/20 through the ArduPilot transform..." << std::endl;
+
+    const AltHoldStickParams p = stockParams();
+
+    // first reproduce the MV-0042 bug: independent single-axis
+    // inverses under-command roll when pitch is nonzero - the FC
+    // computes roll = atan(cos(pitch) * thrust.y)
+    {
+        const uint16_t roll_pwm = rollPwmForRollAngle(p, 20.0);
+        const uint16_t pitch_pwm = pitchPwmForPitchAngle(p, 20.0);
+        double rb_roll, rb_pitch;
+        readBackLeanAngles(p, roll_pwm, pitch_pwm, rb_roll, rb_pitch);
+        // pitch still reads back exactly, roll reads ~18.9 deg instead
+        // of the demanded 20 - the wrong readback
+        ASSERT_NEAR(20.0, rb_pitch, 0.2);
+        ASSERT_NEAR(18.88, rb_roll, 0.2);
+        ASSERT_TRUE(std::abs(rb_roll - 20.0) > 0.5);
+    }
+
+    // the combined inverse lands on the demand
+    {
+        uint16_t roll_pwm, pitch_pwm;
+        rollPitchPwmForLeanAngles(p, 20.0, 20.0, roll_pwm, pitch_pwm);
+        double rb_roll, rb_pitch;
+        readBackLeanAngles(p, roll_pwm, pitch_pwm, rb_roll, rb_pitch);
+        ASSERT_NEAR(20.0, rb_roll, 0.2);
+        ASSERT_NEAR(20.0, rb_pitch, 0.2);
+        // the fix is more roll stick than the single-axis 1840
+        ASSERT_TRUE(roll_pwm > rollPwmForRollAngle(p, 20.0));
+        ASSERT_EQ(1160, pitch_pwm);
+    }
+
+    // representative combined demands inside the angle limit, all
+    // four quadrants
+    const double cases[][2] = {
+        {  5.0,  10.0}, { -5.0,  10.0}, {  5.0, -10.0}, { -5.0, -10.0},
+        { 10.0,  20.0}, {-10.0,  20.0}, { 10.0, -20.0}, {-10.0, -20.0},
+        { 15.0,  15.0}, {-15.0, -15.0}, {-15.0,  15.0}, { 15.0, -15.0},
+        { 25.0,   5.0}, {-25.0,  -5.0}, {  0.0,  25.0}, { 25.0,   0.0},
+    };
+    for (const auto &c : cases) {
+        uint16_t roll_pwm, pitch_pwm;
+        rollPitchPwmForLeanAngles(p, c[0], c[1], roll_pwm, pitch_pwm);
+        double rb_roll, rb_pitch;
+        readBackLeanAngles(p, roll_pwm, pitch_pwm, rb_roll, rb_pitch);
+        ASSERT_NEAR(c[0], rb_roll, 0.25);
+        ASSERT_NEAR(c[1], rb_pitch, 0.25);
+    }
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_combined_demand_saturates_at_the_angle_limit ()
+{
+    std::cout << "Testing: a combined demand beyond the angle cone saturates along the thrust direction..." << std::endl;
+
+    const AltHoldStickParams p = stockParams();
+
+    // 30 deg roll + 30 deg pitch at ANGLE_MAX=30 needs a thrust vector
+    // longer than tan(30 deg) - ArduPilot limit_length() scales it
+    // down, the inverse lands on the same limited lean
+    uint16_t roll_pwm, pitch_pwm;
+    rollPitchPwmForLeanAngles(p, 30.0, 30.0, roll_pwm, pitch_pwm);
+
+    // both sticks stay inside the channel span
+    ASSERT_TRUE(roll_pwm <= 2000 && roll_pwm >= 1000);
+    ASSERT_TRUE(pitch_pwm <= 2000 && pitch_pwm >= 1000);
+
+    // the readback is the thrust-limited lean (~22.2 roll / ~20.7
+    // pitch in the DE convention), not the demanded 30/30
+    double rb_roll, rb_pitch;
+    readBackLeanAngles(p, roll_pwm, pitch_pwm, rb_roll, rb_pitch);
+    ASSERT_NEAR(22.2, rb_roll, 0.3);
+    ASSERT_NEAR(20.7, rb_pitch, 0.3);
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_yaw_expo_inverts_the_fc_curve ()
+{
+    std::cout << "Testing: PILOT_Y_EXPO=0.4 moves the yaw stick so the rate still lands on the demand..." << std::endl;
+
+    AltHoldStickParams p = stockParams();
+    p.pilot_yaw_rate_degs = 90.0;
+    p.pilot_yaw_expo = 0.4;
+
+    // 45 deg/s of 90 -> rate fraction 0.5; inverse of
+    // input_expo(0.4) -> stick fraction 0.5 / (0.6 + 0.4*0.5) = 0.625
+    // -> 1520 + 0.625 * 480 = 1820, and the FC reads 45 deg/s back
+    ASSERT_EQ(1820, yawPwmForYawRate(p, 45.0));
+    ASSERT_EQ(1180, yawPwmForYawRate(p, -45.0));
+    ASSERT_NEAR(45.0, yawRateFromYawPwm(p, yawPwmForYawRate(p, 45.0)), 0.01);
+    ASSERT_NEAR(-45.0, yawRateFromYawPwm(p, yawPwmForYawRate(p, -45.0)), 0.01);
+    // endpoints are unaffected by the expo
+    ASSERT_EQ(2000, yawPwmForYawRate(p, 90.0));
+    ASSERT_EQ(1000, yawPwmForYawRate(p, -90.0));
+
+    // expo >= 0.95: ArduPilot skips the curve, the inverse is linear
+    p.pilot_yaw_expo = 1.0;
+    ASSERT_EQ(1760, yawPwmForYawRate(p, 45.0));
+
+    // expo = 0 keeps the old linear behavior
+    p.pilot_yaw_expo = 0.0;
+    ASSERT_EQ(1760, yawPwmForYawRate(p, 45.0));
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 bool test_rc_dead_zone_moves_the_usable_span ()
 {
     std::cout << "Testing: a larger RCn_DZ moves the span start and a small demand still registers..." << std::endl;
@@ -295,6 +439,9 @@ int main ()
     RUN_TEST(test_climb_rate_maps_to_ardupilot_throttle_pwm);
     RUN_TEST(test_yaw_rate_maps_to_ardupilot_yaw_pwm);
     RUN_TEST(test_lean_angle_maps_to_ardupilot_roll_pitch_pwm);
+    RUN_TEST(test_combined_roll_pitch_demand_reads_back_correctly);
+    RUN_TEST(test_combined_demand_saturates_at_the_angle_limit);
+    RUN_TEST(test_yaw_expo_inverts_the_fc_curve);
     RUN_TEST(test_rc_dead_zone_moves_the_usable_span);
     RUN_TEST(test_reversed_channels_mirror_the_demand);
     RUN_TEST(test_pid_integral_uses_measured_dt);
