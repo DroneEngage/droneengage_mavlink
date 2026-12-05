@@ -29,6 +29,10 @@ public:
   CDEPilotManager(CDEPilotManager const &) = delete;
   void operator=(CDEPilotManager const &) = delete;
 
+private:
+  CDEPilotManager() {}
+  ~CDEPilotManager() = default;
+
 public:
   // Manager interface
   void init();
@@ -96,10 +100,6 @@ public:
 
   
 private:
-  CDEPilotManager() {}
-  ~CDEPilotManager() = default;
-
-private:
   // Internal helper methods
   void setOperation(DRONEENGAGE_PILOT_OPERATION operation);
   void deactivateAllOperations();
@@ -115,6 +115,7 @@ private:
   bool canAdvanceFromCurrentOperation() const;
   bool isYawTargetPending() const;
 
+private:
   de::fcb::CFCBFacade& m_fcb_facade = de::fcb::CFCBFacade::getInstance();
             
   // Current operation state

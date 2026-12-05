@@ -71,6 +71,9 @@ class CUDPProxy
         void startReceiver();
 
         void InternalReceiverEntry();
+        bool setupSocketOptions();
+        void sendKeepAlive();
+    protected:
         struct sockaddr_in  *m_udpProxyServer = nullptr; 
         struct sockaddr_in  *m_ModuleAddress = nullptr; 
         int m_SocketFD = -1; 
@@ -97,9 +100,6 @@ class CUDPProxy
         std::chrono::steady_clock::time_point m_last_keepalive = std::chrono::steady_clock::now(); // wall-clock: UDP keepalive
         bool m_dns_resolved = false;
         std::vector<uint8_t> m_token;
-        bool setupSocketOptions();
-        void sendKeepAlive();
-        
 };
 }
 }

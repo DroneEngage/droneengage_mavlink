@@ -65,6 +65,7 @@ class CNmeaParser
         void onVtg(const std::vector<std::string> &f);
         void setVelocity(const double speed_mps, const double course_deg);
 
+    private:
         GnssFix m_fix;
         bool m_fix_ready = false;
         uint64_t m_dropped = 0;

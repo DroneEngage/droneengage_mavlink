@@ -66,6 +66,7 @@ class CGnssSerialSource
         void reportError(const std::string &text);
         void reportOk();
 
+    private:
         std::string m_port;
         int m_baud = 38400;
         int m_fd = -1;

@@ -80,6 +80,7 @@ private:
     return fragments;
   }
 
+private:
   uint8_t m_sequence = 0;
 };
 

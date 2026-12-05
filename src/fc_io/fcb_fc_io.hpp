@@ -137,6 +137,7 @@ class CFCIOProvider
         void applyPlanned (const int surface_idx, const FCIO_WRITE_OP& op,
                            const ENUM_FCIO_CAUSE cause, std::string& err);
 
+    private:
         bool m_enabled = false;
         std::vector<FCIO_SURFACE> m_surfaces;
         std::vector<SURFACE_STATE> m_state;

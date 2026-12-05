@@ -38,6 +38,10 @@ public:
   CRtcmInjector(const CRtcmInjector &) = delete;
   void operator=(const CRtcmInjector &) = delete;
 
+private:
+  CRtcmInjector() = default;
+
+public:
   void onBusData(const uint8_t *data, const int length) {
     if ((data == nullptr) || (length <= 0)) return;
 
@@ -83,8 +87,6 @@ public:
   }
 
 private:
-  CRtcmInjector() = default;
-
   std::string injectState() const {
     if (!m_ever_active) return "idle";
     if (std::chrono::steady_clock::now() - m_last_activity >
@@ -147,6 +149,7 @@ private:
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
   }
 
+private:
   CRtcm3StreamParser m_parser;
   CRtcmFragmenter m_fragmenter;
   uint64_t m_bytes_in = 0;

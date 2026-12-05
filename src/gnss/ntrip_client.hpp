@@ -168,6 +168,7 @@ class CNtripClient
         void closeFd();
         static std::string base64Encode(const std::string &text);
 
+    private:
         Settings m_settings;
         std::thread m_thread;
         std::atomic<bool> m_stop{false};

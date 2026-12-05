@@ -90,6 +90,11 @@ public:
   }
 
 private:
+  // one ALT_HOLD stick mapping for the behaviour output: velocity
+  // demands -> lean angles -> tracking channels (neutral = all zero)
+  void sendDownTrackSticks(const DownTrackDemand &demand);
+
+private:
   bool m_loose_altitude = false;
 
   uint8_t m_tracker_copter_status = 0;
@@ -171,9 +176,6 @@ private:
   DownTrackState m_down_track_state;
   uint64_t m_down_last_update_us = 0;
 
-  // one ALT_HOLD stick mapping for the behaviour output: velocity
-  // demands -> lean angles -> tracking channels (neutral = all zero)
-  void sendDownTrackSticks(const DownTrackDemand &demand);
 };
 } // namespace tracking
 } // namespace fcb

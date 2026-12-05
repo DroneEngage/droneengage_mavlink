@@ -12,6 +12,11 @@ class CDEPilotSubOperationBase : public CDEPilotTaskBase {
 public:
     virtual ~CDEPilotSubOperationBase() = default;
 
+protected:
+    CDEPilotSubOperationBase(const std::string& task_name)
+        : m_task_name(task_name) {}
+
+public:
     // Optional context payload for events (e.g., yaw angle/rate)
     virtual std::string getEventContext() const { return std::string("{}"); }
 
@@ -19,9 +24,6 @@ public:
     void transitionTo(DEPILOT_TASK_STATE new_state);
 
 protected:
-    CDEPilotSubOperationBase(const std::string& task_name)
-        : m_task_name(task_name) {}
-
     std::string m_task_name;
 };
 

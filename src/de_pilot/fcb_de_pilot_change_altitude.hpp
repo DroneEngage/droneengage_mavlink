@@ -64,6 +64,7 @@ private:
     void sendNeutralSticks();
     void sendAltHoldSticks(double current_altitude, uint64_t now_us,
                            const ANDRUAV_VEHICLE_INFO &vehicle_info);
+    float calculateClimbRate(double current_altitude);
 private:
     enum AltitudeControlPhase {
         PHASE_IDLE,
@@ -109,7 +110,6 @@ private:
     bool m_guided_altitude_command_sent = false;
     double m_guided_command_altitude = 0.0;
 
-    float calculateClimbRate(double current_altitude);
 };
 
 } // namespace depilot
