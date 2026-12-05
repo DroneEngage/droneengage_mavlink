@@ -4,7 +4,7 @@
 #include "fcb_tracker_logic.hpp"
 #include "fcb_tracking_down_logic.hpp"
 #include "fcb_tracking_front_logic.hpp"
-#include "../de_pilot/advanced_pid_controller.hpp"
+#include "fcb_tracking_up_logic.hpp"
 #include <cstdint>
 
 namespace de {
@@ -23,9 +23,7 @@ public:
   void operator=(CTrackerQuadLogic const &) = delete;
 
 private:
-  CTrackerQuadLogic()
-    : m_standing_pid_x(0.5, 0.0, 0.0, 0.01, 100.0, 500.0, 200.0, false, 0.2),
-      m_standing_pid_yz(0.5, 0.0, 0.0, 0.01, 100.0, 500.0, 200.0, false, 0.2) {}
+  CTrackerQuadLogic() {}
 
 public:
   ~CTrackerQuadLogic() {}
@@ -36,32 +34,25 @@ public:
   void onTrack(const double x, const double yz) override;
 
   /// the operator's aim/setpoint command on the DE-Pilot control
-  /// message (MV-0036): aim code on `am`, KEEP setpoint steps on `sd`
+  /// message (MV-0036/MV-0037): aim code on `am`, KEEP setpoint steps
+  /// on `sd`; the active mount receives it
   void onTrackingAimCommand(const int aim, const int setpoint_steps) override;
 
-  /// a camera/mount change drops all PID and rate-tracking state
+  /// a camera/mount change drops all controller and rate-tracking state
   void resetControllers() override { resetTrackerCopterStatus(); }
 
   
 public:
   void readConfigParameters() override;
 
-  void trackingStanding(const double x, const double yz);
   void trackingDroneFront(const TrackingBearing &bearing,
                           const double box_w, const double box_h);
   void trackingDroneDown(const TrackingBearing &bearing);
+  void trackingDroneUp(const TrackingBearing &bearing,
+                       const double box_w, const double box_h);
 
   inline void resetTrackerCopterStatus() {
     m_tracker_copter_status = 0;
-    // Reset advanced PID controllers for standing mode
-    m_standing_pid_x.reset();
-    m_standing_pid_yz.reset();
-    // Reset rate tracking
-    m_last_x_for_rate = 0.0;
-    m_last_yz_for_rate = 0.0;
-    m_last_rate_time = 0;
-    m_current_rate_x = 0.0;
-    m_current_rate_yz = 0.0;
 
     // Reset down-camera behaviour state (MV-0035)
     downTrackReset(m_down_track_state);
@@ -72,6 +63,10 @@ public:
     // setpoint recaptures on the new mount's first box
     frontTrackCameraReset(m_front_track_state);
     m_front_last_update_us = 0;
+
+    // Reset the up-camera loop (MV-0037) on the same contract
+    upTrackCameraReset(m_up_track_state);
+    m_up_last_update_us = 0;
   }
 
   inline void setTrackerCopterStatus(uint8_t status)
@@ -96,47 +91,12 @@ private:
   // the same mapping for the front behaviour: yaw rate, climb rate,
   // forward lean - roll always neutral
   void sendFrontTrackSticks(const FrontTrackDemand &demand);
+  // the same mapping for the up behaviour: roll/pitch from the
+  // horizontal demand, throttle from the climb demand, yaw neutral
+  void sendUpTrackSticks(const UpTrackDemand &demand);
 
 private:
   uint8_t m_tracker_copter_status = 0;
-
-  // Advanced PID controllers for standing tracking mode (camera looking UP)
-  de::fcb::depilot::CAdvancedPIDController m_standing_pid_x;
-  de::fcb::depilot::CAdvancedPIDController m_standing_pid_yz;
-
-  // Configuration parameters for standing tracking mode
-  double m_standing_pid_p_x = 0.5;
-  double m_standing_pid_i_x = 0.0;
-  double m_standing_pid_d_x = 0.0;
-  double m_standing_ff_scale_x = 200.0;
-  double m_standing_max_accel_x = 3.0;
-  double m_standing_max_rate_x = 1.5;
-  double m_standing_deadband_x = 0.02;
-  double m_standing_integral_limit_x = 100.0;
-  double m_standing_output_limit_x = 500.0;
-
-  double m_standing_pid_p_yz = 0.5;
-  double m_standing_pid_i_yz = 0.0;
-  double m_standing_pid_d_yz = 0.0;
-  double m_standing_ff_scale_yz = 200.0;
-  double m_standing_max_accel_yz = 2.5;
-  double m_standing_max_rate_yz = 1.2;
-  double m_standing_deadband_yz = 0.02;
-  double m_standing_integral_limit_yz = 100.0;
-  double m_standing_output_limit_yz = 500.0;
-
-  // Throttle control parameters for standing tracking mode
-  double m_standing_throttle_max = 1000.0;
-  double m_standing_throttle_min = 500.0;
-  double m_standing_throttle_boundary_threshold = 0.35;
-  double m_standing_throttle_boundary_reduction = 0.6;
-
-  // Rate tracking for standing mode
-  double m_last_x_for_rate = 0.0;
-  double m_last_yz_for_rate = 0.0;
-  uint64_t m_last_rate_time = 0;
-  double m_current_rate_x = 0.0;
-  double m_current_rate_yz = 0.0;
 
   // Down-camera behaviour (MV-0035): config from
   // de_pilot.tracking.quad.down, controller memory, and the timestamp
@@ -151,6 +111,13 @@ private:
   FrontTrackParams m_front_track_params;
   FrontTrackState m_front_track_state;
   uint64_t m_front_last_update_us = 0;
+
+  // Up-camera behaviour (MV-0037): config from
+  // de_pilot.tracking.quad.up, the session aim + loop state, and the
+  // timestamp of the last update for the measured dt
+  UpTrackParams m_up_track_params;
+  UpTrackState m_up_track_state;
+  uint64_t m_up_last_update_us = 0;
 
 };
 } // namespace tracking

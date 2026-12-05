@@ -32,6 +32,7 @@ void CTrackerQuadLogic::onStatusChanged(const int status, const uint8_t tracking
     const bool down_session_drove_sticks = m_down_track_state.initialized;
     const bool front_session_drove_sticks =
         m_front_track_state.initialized;
+    const bool up_session_drove_sticks = m_up_track_state.initialized;
     resetTrackerCopterStatus();
     // MV-0035: with a down camera the output goes to neutral in one
     // cycle - then the `tracking safety` fallback takes control.
@@ -57,6 +58,15 @@ void CTrackerQuadLogic::onStatusChanged(const int status, const uint8_t tracking
             isTrackingActive())) {
       sendFrontTrackSticks(FrontTrackDemand());
     }
+    // MV-0037: the same pulse for the up mount - a lost target must
+    // not leave the last horizontal or climb demand on the sticks
+    if (upLostNeutralMaySend(
+            m_tracking_camera_direction,
+            depilot_tracking_current,
+            up_session_drove_sticks,
+            isTrackingActive())) {
+      sendUpTrackSticks(UpTrackDemand());
+    }
     break;
   }
 
@@ -68,11 +78,13 @@ void CTrackerQuadLogic::onStatusChanged(const int status, const uint8_t tracking
     // MV-0036: a new session starts on the KEEP default - the setpoint
     // captures from the first box the tracker reports
     frontTrackSessionReset(m_front_track_state);
+    upTrackSessionReset(m_up_track_state);
     break;
 
   case TrackingTarget_STATUS_TRACKING_STOPPED:
     resetTrackerCopterStatus();
     frontTrackSessionReset(m_front_track_state);
+    upTrackSessionReset(m_up_track_state);
     break;
 
   default:
@@ -87,6 +99,21 @@ void CTrackerQuadLogic::onStatusChanged(const int status, const uint8_t tracking
  * engage only from the GCS (frontTrackApplyAim still enforces it).
  */
 void CTrackerQuadLogic::onTrackingAimCommand(const int aim, const int setpoint_steps) {
+  // MV-0037: the operator's aim belongs to the active aimable mount.
+  // An up session climbs only on this command; a front session moves
+  // in range on the same wire codes.
+  if (m_tracking_camera_direction == TRACKING_CAMERA_DIRECTION_UP) {
+    if (aim >= 0) {
+      upTrackApplyAim(m_up_track_state, aim,
+                      /*operator_command*/ true);
+    }
+    if (setpoint_steps != 0) {
+      upTrackApplySetpointSteps(m_up_track_state, setpoint_steps,
+                                m_up_track_params);
+    }
+    return;
+  }
+
   if (aim >= 0) {
     frontTrackApplyAim(m_front_track_state, aim,
                        /*operator_command*/ true);
@@ -177,92 +204,87 @@ void CTrackerQuadLogic::readConfigParameters() {
           }
         }
 
-        // Standing (down/up-looking camera) tracking configuration
-        if (quad_config.contains("standing")) {
-          const Json_de &standing_config = quad_config["standing"];
+        // Up-camera tracking configuration (MV-0037): the same
+        // horizontal controller as the down mount, plus the vertical
+        // aim/range loop and the FLY_AWAY altitude floor. Replaces the
+        // old always-climbing "standing" block.
+        if (quad_config.contains("up")) {
+          const Json_de &up_config = quad_config["up"];
 
-          // X-axis configuration
-          if (standing_config.contains("x_axis")) {
-            const Json_de &x_config = standing_config["x_axis"];
-
-            if (x_config.contains("pid_p")) {
-              m_standing_pid_p_x = x_config["pid_p"].get<double>();
-            }
-            if (x_config.contains("pid_i")) {
-              m_standing_pid_i_x = x_config["pid_i"].get<double>();
-            }
-            if (x_config.contains("pid_d")) {
-              m_standing_pid_d_x = x_config["pid_d"].get<double>();
-            }
-            if (x_config.contains("ff_scale")) {
-              m_standing_ff_scale_x = x_config["ff_scale"].get<double>();
-            }
-            if (x_config.contains("max_accel")) {
-              m_standing_max_accel_x = x_config["max_accel"].get<double>();
-            }
-            if (x_config.contains("max_rate")) {
-              m_standing_max_rate_x = x_config["max_rate"].get<double>();
-            }
-            if (x_config.contains("deadband")) {
-              m_standing_deadband_x = x_config["deadband"].get<double>();
-            }
-            if (x_config.contains("integral_limit")) {
-              m_standing_integral_limit_x = x_config["integral_limit"].get<double>();
-            }
-            if (x_config.contains("output_limit")) {
-              m_standing_output_limit_x = x_config["output_limit"].get<double>();
-            }
+          if (up_config.contains("pos_gain_per_s")) {
+            m_up_track_params.horizontal.pos_gain_per_s = up_config["pos_gain_per_s"].get<double>();
           }
-
-          // YZ-axis configuration
-          if (standing_config.contains("yz_axis")) {
-            const Json_de &yz_config = standing_config["yz_axis"];
-
-            if (yz_config.contains("pid_p")) {
-              m_standing_pid_p_yz = yz_config["pid_p"].get<double>();
-            }
-            if (yz_config.contains("pid_i")) {
-              m_standing_pid_i_yz = yz_config["pid_i"].get<double>();
-            }
-            if (yz_config.contains("pid_d")) {
-              m_standing_pid_d_yz = yz_config["pid_d"].get<double>();
-            }
-            if (yz_config.contains("ff_scale")) {
-              m_standing_ff_scale_yz = yz_config["ff_scale"].get<double>();
-            }
-            if (yz_config.contains("max_accel")) {
-              m_standing_max_accel_yz = yz_config["max_accel"].get<double>();
-            }
-            if (yz_config.contains("max_rate")) {
-              m_standing_max_rate_yz = yz_config["max_rate"].get<double>();
-            }
-            if (yz_config.contains("deadband")) {
-              m_standing_deadband_yz = yz_config["deadband"].get<double>();
-            }
-            if (yz_config.contains("integral_limit")) {
-              m_standing_integral_limit_yz = yz_config["integral_limit"].get<double>();
-            }
-            if (yz_config.contains("output_limit")) {
-              m_standing_output_limit_yz = yz_config["output_limit"].get<double>();
-            }
+          if (up_config.contains("max_speed_mps")) {
+            m_up_track_params.horizontal.max_speed_mps = up_config["max_speed_mps"].get<double>();
           }
-
-          // Read throttle control parameters
-          if (standing_config.contains("throttle")) {
-            const Json_de &throttle_config = standing_config["throttle"];
-
-            if (throttle_config.contains("throttle_max")) {
-              m_standing_throttle_max = throttle_config["throttle_max"].get<double>();
-            }
-            if (throttle_config.contains("throttle_min")) {
-              m_standing_throttle_min = throttle_config["throttle_min"].get<double>();
-            }
-            if (throttle_config.contains("throttle_boundary_threshold")) {
-              m_standing_throttle_boundary_threshold = throttle_config["throttle_boundary_threshold"].get<double>();
-            }
-            if (throttle_config.contains("throttle_boundary_reduction")) {
-              m_standing_throttle_boundary_reduction = throttle_config["throttle_boundary_reduction"].get<double>();
-            }
+          if (up_config.contains("rate_ff_gain")) {
+            m_up_track_params.horizontal.rate_ff_gain = up_config["rate_ff_gain"].get<double>();
+          }
+          if (up_config.contains("rate_tau_s")) {
+            m_up_track_params.horizontal.rate_tau_s = up_config["rate_tau_s"].get<double>();
+          }
+          if (up_config.contains("err_tau_s")) {
+            m_up_track_params.horizontal.err_tau_s = up_config["err_tau_s"].get<double>();
+          }
+          if (up_config.contains("lean_deg_per_mps")) {
+            m_up_track_params.horizontal.lean_deg_per_mps = up_config["lean_deg_per_mps"].get<double>();
+          }
+          if (up_config.contains("max_lean_deg")) {
+            m_up_track_params.horizontal.max_lean_deg = up_config["max_lean_deg"].get<double>();
+          }
+          if (up_config.contains("deadband_m")) {
+            m_up_track_params.horizontal.deadband_m = up_config["deadband_m"].get<double>();
+          }
+          if (up_config.contains("range_min_m")) {
+            m_up_track_params.horizontal.range_min_m = up_config["range_min_m"].get<double>();
+          }
+          if (up_config.contains("range_max_m")) {
+            m_up_track_params.horizontal.range_max_m = up_config["range_max_m"].get<double>();
+          }
+          if (up_config.contains("vertical_range_gain")) {
+            m_up_track_params.vertical_range_gain = up_config["vertical_range_gain"].get<double>();
+          }
+          if (up_config.contains("vertical_range_deadband_frac")) {
+            m_up_track_params.vertical_range_deadband_frac = up_config["vertical_range_deadband_frac"].get<double>();
+          }
+          if (up_config.contains("vertical_err_tau_s")) {
+            m_up_track_params.vertical_err_tau_s = up_config["vertical_err_tau_s"].get<double>();
+          }
+          if (up_config.contains("vertical_rate_tau_s")) {
+            m_up_track_params.vertical_rate_tau_s = up_config["vertical_rate_tau_s"].get<double>();
+          }
+          if (up_config.contains("vertical_rate_ff_gain")) {
+            m_up_track_params.vertical_rate_ff_gain = up_config["vertical_rate_ff_gain"].get<double>();
+          }
+          if (up_config.contains("max_climb_rate_ms")) {
+            m_up_track_params.max_climb_rate_ms = up_config["max_climb_rate_ms"].get<double>();
+          }
+          if (up_config.contains("closing_speed_mps")) {
+            m_up_track_params.closing_speed_mps = up_config["closing_speed_mps"].get<double>();
+          }
+          if (up_config.contains("setpoint_step_factor")) {
+            m_up_track_params.setpoint_step_factor = up_config["setpoint_step_factor"].get<double>();
+          }
+          if (up_config.contains("min_setpoint_ratio")) {
+            m_up_track_params.min_setpoint_ratio = up_config["min_setpoint_ratio"].get<double>();
+          }
+          if (up_config.contains("full_frame_ratio")) {
+            m_up_track_params.full_frame_ratio = up_config["full_frame_ratio"].get<double>();
+          }
+          if (up_config.contains("min_altitude_m")) {
+            m_up_track_params.min_altitude_m = up_config["min_altitude_m"].get<double>();
+          }
+          if (up_config.contains("away_descent_gain_per_s")) {
+            m_up_track_params.away_descent_gain_per_s = up_config["away_descent_gain_per_s"].get<double>();
+          }
+          if (up_config.contains("away_altitude_deadband_m")) {
+            m_up_track_params.away_altitude_deadband_m = up_config["away_altitude_deadband_m"].get<double>();
+          }
+          if (up_config.contains("horizontal_reference_range_m")) {
+            m_up_track_params.horizontal_reference_range_m = up_config["horizontal_reference_range_m"].get<double>();
+          }
+          if (up_config.contains("default_range_proxy")) {
+            m_up_track_params.default_range_proxy = up_config["default_range_proxy"].get<double>();
           }
         }
 
@@ -305,18 +327,6 @@ void CTrackerQuadLogic::readConfigParameters() {
     }
   }
 
-  // Configure advanced PID controllers with loaded parameters
-  m_standing_pid_x.setPID(m_standing_pid_p_x, m_standing_pid_i_x, m_standing_pid_d_x);
-  m_standing_pid_x.setFeedforwardGain(m_standing_ff_scale_x);
-  // Delta time will be set dynamically during tracking based on actual update rate
-  m_standing_pid_x.setIntegralLimit(m_standing_integral_limit_x);
-  m_standing_pid_x.setOutputLimit(m_standing_output_limit_x);
-
-  m_standing_pid_yz.setPID(m_standing_pid_p_yz, m_standing_pid_i_yz, m_standing_pid_d_yz);
-  m_standing_pid_yz.setFeedforwardGain(m_standing_ff_scale_yz);
-  // Delta time will be set dynamically during tracking based on actual update rate
-  m_standing_pid_yz.setIntegralLimit(m_standing_integral_limit_yz);
-  m_standing_pid_yz.setOutputLimit(m_standing_output_limit_yz);
 }
 
 void CTrackerQuadLogic::onTrack(const double x, const double yz) {
@@ -346,8 +356,17 @@ void CTrackerQuadLogic::onTrack(const double x, const double yz) {
 
     case TRACKING_CAMERA_DIRECTION_UP:
     {
-      m_tracking_type = TRACKING_STANDING;
-      trackingStanding(x, yz);
+      // MV-0037: consume the level-frame bearing and the box exactly
+      // like the front mount - the horizontal loop needs the bearing,
+      // the vertical aim loop needs the box-size ratio, and neither may
+      // keep flying a cue this message did not refresh
+      const TrackingBearing bearing = m_last_bearing;
+      const double box_w = m_last_box_width;
+      const double box_h = m_last_box_height;
+      m_last_bearing.ok = false;
+      m_last_box_width = 0.0;
+      m_last_box_height = 0.0;
+      trackingDroneUp(bearing, box_w, box_h);
     }
     break;
 
@@ -359,7 +378,6 @@ void CTrackerQuadLogic::onTrack(const double x, const double yz) {
       // message did not refresh (bad offset, no camera, or a cleared
       // LOST/STOPPED state) must not keep driving the drone - the
       // behaviour goes neutral on an invalid bearing (MV-0035 review)
-      m_tracking_type = TRACKING_STANDING;
       const TrackingBearing bearing = m_last_bearing;
       m_last_bearing.ok = false;
       trackingDroneDown(bearing);
@@ -464,132 +482,104 @@ void CTrackerQuadLogic::sendFrontTrackSticks(const FrontTrackDemand &demand) {
 }
 
 /**
-  x,y: original data (-0.5,0.5)
-*/
-void CTrackerQuadLogic::trackingStanding(const double x, const double yz) {
+ * Tracking behaviour for the camera looking up (MV-0037): keeps the
+ * drone below the target in ALT_HOLD. The behaviour unit reuses the
+ * down mount's horizontal controller on the level-frame bearing and
+ * runs the vertical aim loop on the tracked box ratio: KEEP holds the
+ * captured separation, FLY_TO climbs at the configured closing-speed
+ * limit, FLY_AWAY descends toward the configured altitude floor. Yaw
+ * stays neutral; roll and pitch put the target directly above.
+ */
+void CTrackerQuadLogic::trackingDroneUp(const TrackingBearing &bearing,
+                                        const double box_w,
+                                        const double box_h) {
 #ifdef DEBUG
-  std::cout << "trackingStanding (Advanced PID)" << std::endl;
+  std::cout << "trackingDroneUp" << std::endl;
 #endif
 
-  // Update rate tracking for feedback
+  // measured update interval (GL-0404 C15): the behaviour integrates
+  // and filters against the real elapsed time, not a fixed period
   const uint64_t now = get_time_usec_monotonic();
-  if (m_last_rate_time > 0) {
-    const double dt = (now - m_last_rate_time) / 1000000.0; // seconds
-    if (dt <= 0.05) {  // If dt is too small, skip update and keep last RC values
-      return;
-    }
-    
-    // Set dynamic delta time for PID controllers based on actual update rate
-    m_standing_pid_x.setDeltaTime(dt);
-    m_standing_pid_yz.setDeltaTime(dt);
-    
-    m_current_rate_x = (x - m_last_x_for_rate) / dt;
-    m_current_rate_yz = (yz - m_last_yz_for_rate) / dt;
-    m_last_x_for_rate = x;
-    m_last_yz_for_rate = yz;
-    m_last_rate_time = now;
-  } else {
-    // Initialize rate tracking
-    m_last_x_for_rate = x;
-    m_last_yz_for_rate = yz;
-    m_last_rate_time = now;
-    m_current_rate_x = 0.0;
-    m_current_rate_yz = 0.0;
-    
-    // Set initial delta time for PID controllers (use reasonable default)
-    const double initial_dt = 0.01; // 10ms default
-    m_standing_pid_x.setDeltaTime(initial_dt);
-    m_standing_pid_yz.setDeltaTime(initial_dt);
-  }
+  const double dt = de::fcb::depilot::measuredPidDt(
+      now, m_up_last_update_us, 0.1, 1.0);
+  m_up_last_update_us = now;
 
-  // Calculate position errors (target is center: 0,0)
-  const double error_x = x; // Negative because drone needs to move opposite to detected position
-  const double error_yz = yz;
+  const double altitude_m = mavlinksdk::CVehicle::getInstance()
+                                .getMsgGlobalPositionInt()
+                                .relative_alt /
+                            1000.0;
 
-  // Apply deadband
-  const double filtered_error_x = (std::abs(error_x) < m_standing_deadband_x) ? 0.0 : error_x;
-  const double filtered_error_yz = (std::abs(error_yz) < m_standing_deadband_yz) ? 0.0 : error_yz;
+  const UpTrackDemand demand =
+      upTrackUpdate(bearing, box_w, box_h, altitude_m, dt,
+                    m_up_track_params, m_up_track_state);
 
-  // Use sqrt_controller to compute desired rates
-  const double desired_rate_x = de::fcb::depilot::CAdvancedPIDController::sqrt_controller(
-      filtered_error_x, m_standing_pid_p_x, m_standing_max_accel_x, m_standing_max_rate_x);
-  const double desired_rate_yz = de::fcb::depilot::CAdvancedPIDController::sqrt_controller(
-      filtered_error_yz, m_standing_pid_p_yz, m_standing_max_accel_yz, m_standing_max_rate_yz);
+  sendUpTrackSticks(demand);
+}
 
-  // Calculate rate errors (desired vs actual)
-  const double rate_error_x = desired_rate_x - m_current_rate_x;
-  const double rate_error_yz = desired_rate_yz - m_current_rate_yz;
+/**
+ * One ALT_HOLD mapping for the up behaviour output (MV-0037): roll and
+ * pitch come from the reused horizontal controller, throttle comes
+ * from the aim's climb-rate demand, yaw stays neutral. A zero demand
+ * lands all four channels on their neutrals - the lost-target pulse.
+ */
+void CTrackerQuadLogic::sendUpTrackSticks(const UpTrackDemand &demand) {
+  const RCMAP_CHANNELS_MAP_INFO_STRUCT rc_map =
+      m_fcbMain2.getRCChannelsMapInfo();
+  const ANDRUAV_VEHICLE_INFO &vehicle_info =
+      m_fcbMain2.getAndruavVehicleInfo();
 
-  // Use advanced PID controllers to compute control outputs
-  // Pass desired rate as feedforward for better responsiveness
-  const double control_x = m_standing_pid_x.calculate(rate_error_x, desired_rate_x);
-  const double control_yz = m_standing_pid_yz.calculate(rate_error_yz, desired_rate_yz);
+  const de::fcb::depilot::AltHoldStickParams &stick_params =
+      de::fcb::depilot::altHoldStickConfig().stick_params;
 
-  // Convert control outputs (+-output_limit) into RC_CHANNEL_TRACKING space
-  // [0,1000] with 500 as neutral, same convention used everywhere else.
-  const int tracking_x = static_cast<int>(std::clamp(500.0 + control_x, 0.0, 1000.0));
-  const int tracking_yz = static_cast<int>(std::clamp(500.0 + control_yz, 0.0, 1000.0));
+  uint16_t roll_pwm, pitch_pwm;
+  de::fcb::depilot::rollPitchPwmForLeanAngles(
+      stick_params, demand.roll_deg, demand.pitch_deg, roll_pwm,
+      pitch_pwm);
+  const uint16_t yaw_pwm =
+      de::fcb::depilot::yawPwmForYawRate(stick_params, 0.0);
+  const uint16_t throttle_pwm =
+      de::fcb::depilot::throttlePwmForClimbRate(stick_params,
+                                              demand.climb_rate_ms);
 
-  // Calculate throttle based on target position
-  // Use maximum absolute position to determine if target is near boundaries
-  const double max_position = std::max(std::abs(x), std::abs(yz));
-
-  double throttle_scale;
-  if (max_position > m_standing_throttle_boundary_threshold) {
-    // Target near edge - reduce throttle to allow centering
-    throttle_scale = m_standing_throttle_boundary_reduction;
-  } else {
-    // Target centered - full throttle to approach
-    throttle_scale = 1.0;
-  }
-
-  // Calculate throttle value (RC_CHANNEL_TRACKING space [0,1000]) and clamp
-  // to configured range.
-  double throttle = m_standing_throttle_min +
-    (m_standing_throttle_max - m_standing_throttle_min) * throttle_scale;
-  throttle = std::clamp(throttle, m_standing_throttle_min, m_standing_throttle_max);
-  const int tracking_throttle = static_cast<int>(std::clamp(throttle, 0.0, 1000.0));
-
-  // value: [0,1000] IMPORTANT: SKIP_RC_CHANNEL (-999) means channel release
-  // 'R': Rudder, 'T': Throttle, 'A': Aileron, 'E': Elevator
+  // values: [0,1000] with 500 neutral - trackingChannelValueFromPwm is
+  // the inverse of the wire scale updateTrackingControlChannels
+  // applies, so the FC receives exactly the stick PWMs above
   int16_t rc_channels[RC_CHANNEL_TRACKING_COUNT];
-  std::fill_n(rc_channels, RC_CHANNEL_TRACKING_COUNT, SKIP_RC_CHANNEL);
-  rc_channels[RC_CHANNEL_TRACKING_ROLL] = tracking_x;
-  rc_channels[RC_CHANNEL_TRACKING_PITCH] = tracking_yz;
-  rc_channels[RC_CHANNEL_TRACKING_YAW] = 500;
-  rc_channels[RC_CHANNEL_TRACKING_THROTTLE] = tracking_throttle;
+  rc_channels[RC_CHANNEL_TRACKING_ROLL] = trackingChannelValueFromPwm(
+      roll_pwm, vehicle_info.rc_channels_min[rc_map.rcmap_roll],
+      vehicle_info.rc_channels_max[rc_map.rcmap_roll],
+      vehicle_info.rc_channels_reverse[rc_map.rcmap_roll]);
+  rc_channels[RC_CHANNEL_TRACKING_PITCH] = trackingChannelValueFromPwm(
+      pitch_pwm, vehicle_info.rc_channels_min[rc_map.rcmap_pitch],
+      vehicle_info.rc_channels_max[rc_map.rcmap_pitch],
+      vehicle_info.rc_channels_reverse[rc_map.rcmap_pitch]);
+  rc_channels[RC_CHANNEL_TRACKING_YAW] = trackingChannelValueFromPwm(
+      yaw_pwm, vehicle_info.rc_channels_min[rc_map.rcmap_yaw],
+      vehicle_info.rc_channels_max[rc_map.rcmap_yaw],
+      vehicle_info.rc_channels_reverse[rc_map.rcmap_yaw]);
+  rc_channels[RC_CHANNEL_TRACKING_THROTTLE] = trackingChannelValueFromPwm(
+      throttle_pwm, vehicle_info.rc_channels_min[rc_map.rcmap_throttle],
+      vehicle_info.rc_channels_max[rc_map.rcmap_throttle],
+      vehicle_info.rc_channels_reverse[rc_map.rcmap_throttle]);
 
 #ifdef DEBUG
-  std::cout << _INFO_CONSOLE_BOLD_TEXT << "trackingStanding (Advanced PID) >> "  << std::endl
+  std::cout << _INFO_CONSOLE_BOLD_TEXT << "trackingDroneUp >> "
             << _LOG_CONSOLE_BOLD_TEXT
-            << " error_x:" << _INFO_CONSOLE_BOLD_TEXT << error_x
+            << " vel_fwd:" << _INFO_CONSOLE_BOLD_TEXT << demand.vel_fwd_mps
             << _LOG_CONSOLE_BOLD_TEXT
-            << " error_yz:" << _INFO_CONSOLE_BOLD_TEXT << error_yz << std::endl
+            << " vel_right:" << _INFO_CONSOLE_BOLD_TEXT
+            << demand.vel_right_mps << _LOG_CONSOLE_BOLD_TEXT
+            << " pitch_deg:" << _INFO_CONSOLE_BOLD_TEXT << demand.pitch_deg
             << _LOG_CONSOLE_BOLD_TEXT
-            << "m_current_rate_x:" << _INFO_CONSOLE_BOLD_TEXT << m_current_rate_x 
+            << " roll_deg:" << _INFO_CONSOLE_BOLD_TEXT << demand.roll_deg
             << _LOG_CONSOLE_BOLD_TEXT
-            << " desired_rate_x:" << _INFO_CONSOLE_BOLD_TEXT << desired_rate_x << std::endl
-            << _LOG_CONSOLE_BOLD_TEXT
-            << " desired_rate_yz:" << _INFO_CONSOLE_BOLD_TEXT << desired_rate_yz << std::endl
-            << _LOG_CONSOLE_BOLD_TEXT
-            << " control_x:" << _INFO_CONSOLE_BOLD_TEXT << control_x
-            << _LOG_CONSOLE_BOLD_TEXT
-            << " control_yz:" << _INFO_CONSOLE_BOLD_TEXT << control_yz
-            << _LOG_CONSOLE_BOLD_TEXT
-            << " max_position:" << _INFO_CONSOLE_BOLD_TEXT << max_position  << std::endl
-            << _LOG_CONSOLE_BOLD_TEXT
-            << " throttle_scale:" << _INFO_CONSOLE_BOLD_TEXT << throttle_scale
-            << _LOG_CONSOLE_BOLD_TEXT
-            << " tracking_roll:" << _INFO_CONSOLE_BOLD_TEXT << tracking_x
-            << _LOG_CONSOLE_BOLD_TEXT
-            << " tracking_pitch:" << _INFO_CONSOLE_BOLD_TEXT << tracking_yz
-            << _LOG_CONSOLE_BOLD_TEXT
-            << " tracking_throttle:" << _INFO_CONSOLE_BOLD_TEXT << tracking_throttle
+            << " climb_rate:" << _INFO_CONSOLE_BOLD_TEXT << demand.climb_rate_ms
             << _NORMAL_CONSOLE_TEXT_ << std::endl;
 #endif
 
   m_fcbMain2.updateTrackingControlChannels(rc_channels);
 }
+
 /**
  * Tracking behaviour for the camera looking down (MV-0035): keeps the
  * drone above the target in ALT_HOLD. The level-frame bearing plus the

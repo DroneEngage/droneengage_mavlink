@@ -18,8 +18,9 @@ namespace tracking {
 typedef enum TRACKING_TYPE {
   TRACKING_TARGET = 0,
   TRACKING_FOLLOW_ME = 1,
-  TRACKING_STANDING =
-      2 // when camera is looking at ground vertically on a drone.
+  // MV-0037: the up-camera behaviour was historically called "standing";
+  // it is the camera looking vertically up from a drone, not at the ground
+  TRACKING_STANDING = 2
 } TRACKING_TYPE;
 
 class CTrackerLogic {
@@ -35,10 +36,9 @@ public:
   /**
    * New tracking entry point (MV-0033): the target bearing in the level
    * body frame plus the tracked box size, resolved through the camera
-   * registry or the direction preset. The legacy onTrack(x, yz) path
-   * keeps driving the forward/standing behaviours until the new
-   * behaviours replace them; the base implementation stores the latest
-   * values so a behaviour can read them.
+   * registry or the direction preset. The base implementation stores
+   * the latest values so the active behaviour can consume them on the
+   * legacy onTrack(x, yz) dispatch.
    */
   virtual void onTrackBearing(const TrackingBearing &bearing, const double box_width, const double box_height);
 

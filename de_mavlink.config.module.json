@@ -785,35 +785,38 @@
                                                   // setpoints
                     "full_frame_ratio": 1.0       // FLY_TO setpoint - contact
                 },
-                "standing": {
-                    "x_axis": {
-                        "pid_p": 10.0,
-                        "pid_i": 1.5,
-                        "pid_d": 0.05,
-                        "ff_scale": 400.0,
-                        "max_accel": 0.8,
-                        "max_rate": 0.15,
-                        "deadband": 0.001,
-                        "integral_limit": 200.0,
-                        "output_limit": 500.0
-                    },
-                    "yz_axis": {
-                        "pid_p": 10.0,
-                        "pid_i": 1.5,
-                        "pid_d": 0.05,
-                        "ff_scale": 400.0,
-                        "max_accel": 0.8,
-                        "max_rate": 0.15,
-                        "deadband": 0.001,
-                        "integral_limit": 200.0,
-                        "output_limit": 500.0
-                    },
-                    "throttle": {
-                        "throttle_max": 1000,
-                        "throttle_min": 500,
-                        "throttle_boundary_threshold": 0.35,
-                        "throttle_boundary_reduction": 0.6
-                    }
+                // MV-0037: up camera - stay below the target in ALT_HOLD.
+                // The horizontal block is the down camera's controller on
+                // the up-corrected bearing; the vertical motion is the
+                // aim/range loop on the tracked box ratio. No key in this
+                // block climbs in KEEP: FLY_TO alone climbs, FLY_AWAY
+                // descends only toward min_altitude_m.
+                "up": {
+                    "pos_gain_per_s": 0.5,      // horizontal position error -> speed gain (1/s)
+                    "max_speed_mps": 1.0,       // cap on the horizontal velocity demand
+                    "rate_ff_gain": 0.8,        // feedforward on the bearing rate
+                    "rate_tau_s": 0.3,          // low-pass of the bearing-rate estimate
+                    "err_tau_s": 0.7,           // low-pass of the horizontal error
+                    "lean_deg_per_mps": 4.0,    // velocity -> lean angle model
+                    "max_lean_deg": 10.0,       // config lean-angle limit
+                    "deadband_m": 0.4,          // horizontal position-error dead band
+                    "range_min_m": 1.0,         // vertical-separation clamp, low
+                    "range_max_m": 150.0,       // vertical-separation clamp, high
+                    "vertical_range_gain": 0.35, // range-proxy error -> climb m/s
+                    "vertical_range_deadband_frac": 0.03, // |ratio - sp|/sp inside -> no vertical move
+                    "vertical_err_tau_s": 0.4,  // low-pass of the measured box ratio
+                    "vertical_rate_tau_s": 0.3, // low-pass of the range-error rate
+                    "vertical_rate_ff_gain": 0.5, // feedforward on that rate
+                    "max_climb_rate_ms": 1.5,   // absolute cap on the climb-rate demand
+                    "closing_speed_mps": 0.8,   // FLY_TO vertical closing-speed limit
+                    "setpoint_step_factor": 1.5, // ratio multiplier per operator `sd` step
+                    "min_setpoint_ratio": 0.00001, // lower clamp for stepped setpoints
+                    "full_frame_ratio": 1.0,    // FLY_TO setpoint - contact
+                    "min_altitude_m": 3.0,      // FLY_AWAY never descends below this altitude
+                    "away_descent_gain_per_s": 1.0, // altitude error -> descent speed (1/s)
+                    "away_altitude_deadband_m": 0.3, // altitude dead band above the floor
+                    "horizontal_reference_range_m": 10.0, // slant-range anchor of the session's first box
+                    "default_range_proxy": 10.0  // horizontal range before a valid box arrives
                 },
                 // MV-0035: down camera - stay above the target in ALT_HOLD.
                 // Bearing + altitude -> horizontal error -> velocity demand
