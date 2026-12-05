@@ -32,10 +32,6 @@ void CTrackingManager::init() {
 
 void CTrackingManager::reloadParametersIfConfigChanged() {
   readConfigParameters();
-  // the registry file and the default FOV may have changed: forget the
-  // active key so the next tracking message re-resolves and re-pushes
-  // the camera - an edited mount/FOV applies without a cam change
-  m_active_camera_key.clear();
   m_tracker_plan_logic.reloadParametersIfConfigChanged();
   m_tracker_quad_logic.reloadParametersIfConfigChanged();
 }
@@ -55,19 +51,10 @@ void CTrackingManager::readConfigParameters() {
   de::CConfigFile &cConfigFile = de::CConfigFile::getInstance();
   const Json_de &jsonConfig = cConfigFile.GetConfigJSON();
 
-  std::string registry_path;
-  trackingCameraConfigFromJson(jsonConfig, registry_path, m_default_camera);
-
-  if (registry_path.empty()) {
-    m_camera_registry_loaded = false;
-    m_camera_registry_path.clear();
-    return;
-  }
-
-  m_camera_registry_path = registry_path;
   std::string err;
-  m_camera_registry_loaded = m_camera_registry.load(registry_path, err);
-  if (!m_camera_registry_loaded) {
+  const bool camera_registry_loaded =
+      m_camera_state.reloadFromConfig(jsonConfig, err);
+  if (!camera_registry_loaded && !err.empty()) {
     std::cout << _ERROR_CONSOLE_BOLD_TEXT_
               << "tracking: " << err
               << " - direction presets apply" << _NORMAL_CONSOLE_TEXT_ << std::endl;
@@ -79,10 +66,12 @@ void CTrackingManager::readConfigParameters() {
 }
 
 void CTrackingManager::updateTrackingCamera(const std::string &cam_id) {
-  const TrackingCameraSource source = resolveTrackingCamera(
-      cam_id, m_tracking_camera_direction,
-      m_camera_registry_loaded ? &m_camera_registry.cameras() : nullptr,
-      m_default_camera);
+  // resolve + key-compare + key-adopt under the store lock (MV-0052):
+  // a scheduler-thread config reload cannot interleave and leave the
+  // key marked current while the resolved mount came from the old table
+  bool key_changed = false;
+  const TrackingCameraSource source =
+      m_camera_state.resolveForPush(cam_id, key_changed);
 
   if (!source.ok) {
     return;
@@ -91,12 +80,11 @@ void CTrackingManager::updateTrackingCamera(const std::string &cam_id) {
   // push when the resolved source changed, or when the active tracker
   // logic holds a different source (a vehicle-type switch picked the
   // other logic, which starts with no camera)
-  if ((source.key == m_active_camera_key) &&
+  if (!key_changed &&
       (source.key == getTracker().getTrackingCamera().key)) {
     return;
   }
 
-  m_active_camera_key = source.key;
   getTracker().onTrackingCameraChanged(source);
 
   std::cout << _INFO_CONSOLE_BOLD_TEXT
@@ -141,7 +129,7 @@ void CTrackingManager::onStatusChanged(const int status, const uint8_t tracking_
   // the next track. MV-0031: a stop carries a placeholder direction -
   // the stored direction and the mount it resolves must survive it
   if (trackingStatusStoresCameraDirection(status)) {
-    m_tracking_camera_direction = tracking_camera_direction;
+    m_camera_state.setDirection(tracking_camera_direction);
     updateTrackingCamera(cam_id);
   }
 
@@ -224,7 +212,7 @@ void CTrackingManager::onTrackMessage(const Json_de &cmd, const double x, const 
   // comes from the deltas and the box supplies only the size
   double offset_x, offset_y, box_w = 0.0, box_h = 0.0;
   bool fov_axes_swapped = false;
-  if (!trackingImageOffsetFromMessage(cmd, x, yz, m_tracking_camera_direction,
+  if (!trackingImageOffsetFromMessage(cmd, x, yz, m_camera_state.direction(),
                                       camera.from_registry,
                                       offset_x, offset_y, box_w, box_h,
                                       fov_axes_swapped)) {

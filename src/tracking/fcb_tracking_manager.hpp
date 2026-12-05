@@ -10,6 +10,7 @@
 #include "fcb_tracker_logic_plan.hpp"
 #include "fcb_tracker_logic_quad.hpp"
 #include "fcb_tracking_camera.hpp"
+#include "fcb_tracking_camera_store.hpp"
 
 #include "../de_common/helpers/json_nlohmann.hpp"
 using Json_de = nlohmann::json;
@@ -72,13 +73,10 @@ private:
   // MV-0033: camera resolution state. The registry path and the default
   // FOV come from de_pilot.tracking (camera_registry,
   // default_hfov_deg/default_vfov_deg; the geo_projection block supplies
-  // the fallback values).
-  uint8_t m_tracking_camera_direction = TRACKING_CAMERA_DIRECTION_FRONT;
-  de::camera::CCameraRegistry m_camera_registry;
-  bool m_camera_registry_loaded = false;
-  std::string m_camera_registry_path;
-  de::geo::GeoCameraParams m_default_camera;
-  std::string m_active_camera_key;
+  // the fallback values). MV-0052: the store serializes access - the
+  // scheduler-thread config reload rewrites the registry/active key
+  // while the bus thread resolves cameras from them.
+  CTrackingCameraStore m_camera_state;
 
   int m_tracking_status = TrackingTarget_STATUS_TRACKING_STOPPED;
   CTrackerPlanLogic &m_tracker_plan_logic = CTrackerPlanLogic::getInstance();
