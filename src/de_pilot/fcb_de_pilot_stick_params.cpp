@@ -43,8 +43,14 @@ void readConfigFallbacks (AltHoldStickConfig &config)
         config.stick_params.pilot_yaw_rate_degs = stick["pilot_yaw_rate_degs"].get<double>();
     if (stick.contains("pilot_yaw_expo"))
         config.stick_params.pilot_yaw_expo = stick["pilot_yaw_expo"].get<double>();
+    // the FC clamps the lean-angle limit to 10..80 deg, so the config
+    // fallback resolves through the same path the FC overlay uses -
+    // before any FC parameter list exists an out-of-range fallback
+    // lands on the bound the FC would apply, not the raw key (MV-0056)
     if (stick.contains("angle_max_deg"))
-        config.stick_params.angle_max_deg = stick["angle_max_deg"].get<double>();
+        config.stick_params.angle_max_deg = angleMaxDegFromFcParams(
+            false, 0.0, false, 0.0,
+            stick["angle_max_deg"].get<double>());
     if (stick.contains("throttle_trim_max"))
         config.throttle_trim_max = stick["throttle_trim_max"].get<double>();
     if (stick.contains("yaw_trim_max"))

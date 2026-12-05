@@ -23,6 +23,12 @@
  *  MV-0055: the FC constrains the lean-angle parameter to 10..80 deg
  *  before it uses it. The boundary resolver clamps the same way so
  *  the mapping works against the limit the FC actually applies.
+ *
+ *  MV-0056: before the FC parameter list exists the
+ *  de_pilot.stick_mapping.angle_max_deg config fallback is the limit
+ *  the mapping uses. The boundary resolves that key through the same
+ *  resolver, so an out-of-range fallback lands on the 10..80 deg
+ *  clamp too.
  */
 #include <cmath>
 #include <cstdint>
@@ -486,6 +492,62 @@ bool test_angle_max_fc_range_clamp ()
 }
 
 
+// MV-0056: before the FC parameter list exists (no ATC_ANGLE_MAX, no
+// ANGLE_MAX - or no list at all) the
+// de_pilot.stick_mapping.angle_max_deg config fallback is the limit
+// the mapping uses. The config read used to assign the raw key, so a
+// fallback of 5 or 120 deg became the mapping limit while the FC can
+// only lean 10..80 deg. The boundary now resolves the key through
+// angleMaxDegFromFcParams with no FC parameter present, which lands
+// on the same clamp the FC applies.
+bool test_angle_max_config_fallback_clamps ()
+{
+    std::cout << "Testing: an out-of-range angle_max_deg config fallback resolves to the 10..80 deg limit before any FC parameter list exists..." << std::endl;
+
+    // reproduce the bug first: the config read kept the raw key, so a
+    // 120 deg fallback became the mapping limit (internally capped at
+    // 85 deg). On that scale a 40 deg roll demand asks for ~0.47
+    // stick, which the FC - clamped to its real 80 deg limit - reads
+    // back as only ~37.7 deg: an under-command
+    AltHoldStickParams buggy = stockParams();
+    buggy.angle_max_deg = 120.0; // the raw config fallback, before the fix
+    const uint16_t buggy_pwm = rollPwmForRollAngle(buggy, 40.0);
+    ASSERT_TRUE(buggy_pwm < 1760);
+    AltHoldStickParams fc_side = buggy;
+    fc_side.angle_max_deg = 80.0; // what the FC actually applies
+    double rb_roll, rb_pitch;
+    readBackLeanAngles(fc_side, buggy_pwm,
+                       pitchPwmForPitchAngle(buggy, 0.0), rb_roll, rb_pitch);
+    ASSERT_TRUE(rb_roll < 39.0);
+
+    // the clamp: the boundary passes the config key through the
+    // resolver with no FC parameter present, so an out-of-range
+    // fallback lands on the same bound the FC would apply
+    ASSERT_NEAR(10.0, angleMaxDegFromFcParams(false, 0.0, false, 0.0, 5.0), 1e-9);
+    ASSERT_NEAR(80.0, angleMaxDegFromFcParams(false, 0.0, false, 0.0, 120.0), 1e-9);
+    ASSERT_NEAR(30.0, angleMaxDegFromFcParams(false, 0.0, false, 0.0, 30.0), 1e-9);
+
+    // and the clamped fallback flows into the mapping: at a 5 deg
+    // fallback the resolved limit is the 10 deg floor, so a 5 deg
+    // roll demand is half stick, not saturated
+    AltHoldStickParams p = stockParams();
+    p.angle_max_deg = angleMaxDegFromFcParams(false, 0.0, false, 0.0, 5.0);
+    ASSERT_EQ(1760, rollPwmForRollAngle(p, 5.0));
+    ASSERT_EQ(2000, rollPwmForRollAngle(p, 10.0));
+
+    // at a 120 deg fallback the resolved limit is the 80 deg cap: a
+    // 40 deg demand is half stick and reads back as 40 on the FC side
+    p.angle_max_deg = angleMaxDegFromFcParams(false, 0.0, false, 0.0, 120.0);
+    ASSERT_EQ(1760, rollPwmForRollAngle(p, 40.0));
+    readBackLeanAngles(p, rollPwmForRollAngle(p, 40.0),
+                       pitchPwmForPitchAngle(p, 0.0), rb_roll, rb_pitch);
+    ASSERT_NEAR(40.0, rb_roll, 0.25);
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 bool test_pid_integral_uses_measured_dt ()
 {
     std::cout << "Testing: the PID integral after 1 s at 10 Hz equals Ki * error * 1 s..." << std::endl;
@@ -563,6 +625,7 @@ int main ()
     RUN_TEST(test_reversed_channels_mirror_the_demand);
     RUN_TEST(test_angle_max_parameter_names_resolve);
     RUN_TEST(test_angle_max_fc_range_clamp);
+    RUN_TEST(test_angle_max_config_fallback_clamps);
     RUN_TEST(test_pid_integral_uses_measured_dt);
     RUN_TEST(test_trim_stays_bounded);
 
