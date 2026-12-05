@@ -76,20 +76,6 @@ inline double effectiveYawRateDeg (const double requested_rate_deg_s,
 }
 
 /**
- * @brief map a yaw PID output to the stick PWM. Inside the deadband the
- *  loop asks for 0 and the channel stays at the neutral 1500; outside
- *  it the channel must follow the correction - it is never pinned to
- *  1500 while a yaw target is active (GL-0404 B11).
- */
-inline int16_t yawPwmFromPidOutput (const double pid_output)
-{
-    int16_t pwm = static_cast<int16_t>(1500 + pid_output);
-    if (pwm > 1800) pwm = 1800;
-    if (pwm < 1200) pwm = 1200;
-    return pwm;
-}
-
-/**
  * @brief a CONDITION_YAW command goes out once per accepted target, not
  *  on every 100 ms update cycle - each repeat would re-add a relative
  *  angle and spin the drone (GL-0404 B7).

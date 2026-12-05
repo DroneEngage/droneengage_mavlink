@@ -1,5 +1,6 @@
 #include "fcb_de_pilot_yaw_control.hpp"
 #include "fcb_de_pilot_yaw_logic.hpp"
+#include "fcb_de_pilot_stick_params.hpp"
 #include "../de_common/de_databus/configFile.hpp"
 #include "../de_common/helpers/colors.hpp"
 #include "../de_common/helpers/helpers.hpp"
@@ -32,9 +33,8 @@ void CDEPilotYawControl::init() {
 
   m_yaw_pid_controller.reset();
 
-  m_last_heading_for_rate = 0.0;
-  m_yaw_rate_check_time = 0;
   m_current_yaw_rate = 0.0;
+  m_yaw_pid_last_update_us = 0;
 
   std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPilotYawControl: Initialized"
             << _NORMAL_CONSOLE_TEXT_ << std::endl;
@@ -76,22 +76,16 @@ void CDEPilotYawControl::readConfigParameters() {
       if (stabilization_config.contains("yaw_d")) {
         m_yaw_d = stabilization_config["yaw_d"].get<double>();
       }
-      if (stabilization_config.contains("yaw_integral_limit")) {
-        m_yaw_integral_limit = stabilization_config["yaw_integral_limit"].get<double>();
-      }
       if (stabilization_config.contains("yaw_max_accel")) {
         m_yaw_max_accel = stabilization_config["yaw_max_accel"].get<double>();
-      }
-      if (stabilization_config.contains("yaw_ff_scale")) {
-        m_yaw_ff_scale = stabilization_config["yaw_ff_scale"].get<double>();
       }
       if (stabilization_config.contains("yaw_deadband")) {
         m_yaw_deadband = stabilization_config["yaw_deadband"].get<double>();
       }
-      
+
+      // Configure the trim PID with loaded parameters - the dt is
+      // measured each update cycle (GL-0404 C15), not fixed
       m_yaw_pid_controller.setPID(m_yaw_p, m_yaw_i, m_yaw_d);
-      m_yaw_pid_controller.setFeedforwardGain(m_yaw_ff_scale);
-      m_yaw_pid_controller.setDeltaTime(0.01);
     }
   }
 }
@@ -99,8 +93,6 @@ void CDEPilotYawControl::readConfigParameters() {
 void CDEPilotYawControl::reloadParametersIfConfigChanged() {
   readConfigParameters();
   m_yaw_pid_controller.setPID(m_yaw_p, m_yaw_i, m_yaw_d);
-  m_yaw_pid_controller.setFeedforwardGain(m_yaw_ff_scale);
-  m_yaw_pid_controller.setDeltaTime(0.01);
 }
 
 void CDEPilotYawControl::setPhase(int phase) {
@@ -216,6 +208,7 @@ void CDEPilotYawControl::setYawTarget(double angle, double rate, bool is_clockwi
   m_is_clockwise = is_clockwise;
   m_is_relative = is_relative;
   m_yaw_command_sent = false; // B7: new target - send CONDITION_YAW once
+  m_yaw_pid_last_update_us = 0;
   m_yaw_control_enabled = true;
   m_active = true;
   m_phase = PHASE_ACTIVE;
@@ -262,23 +255,9 @@ void CDEPilotYawControl::updateYawControl() {
     current_heading -= 2 * M_PI;
 
   const uint64_t now = get_time_usec_monotonic();
-  if (m_yaw_rate_check_time > 0) {
-    const double dt = (now - m_yaw_rate_check_time) / 1000000.0;
-    if (dt > 0.2) {
-      double heading_diff = current_heading - m_last_heading_for_rate;
-      if (heading_diff > M_PI)
-        heading_diff -= 2 * M_PI;
-      if (heading_diff < -M_PI)
-        heading_diff += 2 * M_PI;
-      m_current_yaw_rate = heading_diff / dt;
-      m_last_heading_for_rate = current_heading;
-      m_yaw_rate_check_time = now;
-    }
-  } else {
-    m_last_heading_for_rate = current_heading;
-    m_yaw_rate_check_time = now;
-    m_current_yaw_rate = 0.0;
-  }
+  // GL-0404 C17: the yaw rate comes straight from ATTITUDE.yawspeed
+  // (rad/s), not from a heading difference every 0.2 s
+  m_current_yaw_rate = attitude.yawspeed;
 
   // Log yaw control progress every 3 seconds
   static uint64_t last_yaw_progress_log = 0;
@@ -320,6 +299,7 @@ void CDEPilotYawControl::applyYawToRCChannels(uint16_t rc_channels[], int flying
   if (flying_mode != VEHICLE_MODE_GUIDED && flying_mode != VEHICLE_MODE_BRAKE) {
     const auto &attitude = mavlinksdk::CVehicle::getInstance().getMsgAttitude();
     const double current_heading = wrapAngleRad(attitude.yaw);
+    const uint64_t now = get_time_usec_monotonic();
 
     // B7: m_target_yaw_angle is already the resolved absolute heading -
     // a relative request was folded into it in setYawTarget.
@@ -327,29 +307,40 @@ void CDEPilotYawControl::applyYawToRCChannels(uint16_t rc_channels[], int flying
 
     const double angle_error = angleErrorRad(target_heading - current_heading);
 
-    int16_t pwm = 1500;
-    double pid_output = 0.0;
-    float desired_yaw_rate = 0.0;
-    double rate_error = 0.0;
+    const AltHoldStickConfig stick = altHoldStickConfig();
+
+    uint16_t pwm = yawPwmForYawRate(stick.stick_params, 0.0); // channel trim
+    float desired_yaw_rate_degs = 0.0;
+    double rate_error_degs = 0.0;
+    double trim_pwm = 0.0;
 
     // Check if within deadband - if so, send neutral and let ArduPilot stabilize
     if (std::abs(angle_error) < m_yaw_deadband) {
       // Within deadband - send neutral PWM and reset PID
-      pwm = 1500;
       m_yaw_pid_controller.reset();
-#ifdef DEBUG      
+#ifdef DEBUG
       std::cout << "  - YAW Control (RC): WITHIN DEADBAND - Neutral" << std::endl;
 #endif
     } else {
-      // Outside deadband - apply PID control
-      desired_yaw_rate = calculateDesiredYawRate(angle_error);
-      rate_error = desired_yaw_rate - m_current_yaw_rate;
+      // GL-0404 C16/C17: the sqrt_controller desired yaw rate maps
+      // straight to the yaw stick position ArduPilot reads back as that
+      // rate (PILOT_Y_RATE), and the trim PID only nudges it on the
+      // measured rate error. Everything is in the degrees domain now.
+      desired_yaw_rate_degs = calculateDesiredYawRateDeg(angle_error);
+      const double current_yaw_rate_degs = m_current_yaw_rate * 180.0 / M_PI;
+      rate_error_degs = desired_yaw_rate_degs - current_yaw_rate_degs;
 
-      // Use rate error for PID control with feedforward for desired rate
-      // The sqrt_controller already handles angle-to-rate conversion
-      pid_output = m_yaw_pid_controller.calculate(rate_error, desired_yaw_rate);
+      // Measured dt for the trim PID (GL-0404 C15)
+      m_yaw_pid_controller.setDeltaTime(
+          measuredPidDt(now, m_yaw_pid_last_update_us));
+      m_yaw_pid_last_update_us = now;
 
-      pwm = yawPwmFromPidOutput(pid_output);
+      trim_pwm = m_yaw_pid_controller.calculate(rate_error_degs, 0.0);
+
+      pwm = stickPwmWithTrim(
+          yawPwmForYawRate(stick.stick_params, desired_yaw_rate_degs),
+          trim_pwm, stick.yaw_trim_max,
+          stick.stick_params.yaw_min_pwm, stick.stick_params.yaw_max_pwm);
     }
 
 #ifdef DEBUG
@@ -358,9 +349,9 @@ void CDEPilotYawControl::applyYawToRCChannels(uint16_t rc_channels[], int flying
     std::cout << "    - Target heading: " << target_heading << " rad" << std::endl;
     std::cout << "    - Angle error: " << angle_error << " rad" << std::endl;
     std::cout << "    - Current yaw rate: " << m_current_yaw_rate << " rad/s" << std::endl;
-    std::cout << "    - Desired yaw rate: " << desired_yaw_rate << " rad/s" << std::endl;
-    std::cout << "    - Rate error: " << rate_error << " rad/s" << std::endl;
-    std::cout << "    - Advanced PID output: " << pid_output << " PWM" << std::endl;
+    std::cout << "    - Desired yaw rate: " << desired_yaw_rate_degs << " deg/s" << std::endl;
+    std::cout << "    - Rate error: " << rate_error_degs << " deg/s" << std::endl;
+    std::cout << "    - Trim PID output: " << trim_pwm << " PWM" << std::endl;
     std::cout << "    - PWM: " << pwm << std::endl;
 #endif
 
@@ -395,15 +386,17 @@ std::string CDEPilotYawControl::getEventContext() const {
   return oss.str();
 }
 
-float CDEPilotYawControl::calculateDesiredYawRate(double angle_error_rad) const {
+float CDEPilotYawControl::calculateDesiredYawRateDeg(double angle_error_rad) const {
   const double error = angle_error_rad * 180.0 / M_PI;
   const double p_gain = m_yaw_p;
   const double max_accel = m_yaw_max_accel;
   // B7: the requested rate is the limit; 0 falls back to the default
   const double max_rate = effectiveYawRateDeg(m_target_yaw_rate, m_default_yaw_rate);
-      
-  double desired_rate_deg = CAdvancedPIDController::sqrt_controller(
+
+  // GL-0404 C17: the whole yaw chain works in the degrees domain - the
+  // desired rate stays in deg/s for the stick mapping and the trim PID
+  const double desired_rate_deg = CAdvancedPIDController::sqrt_controller(
       error, p_gain, max_accel, max_rate);
 
-  return static_cast<float>(desired_rate_deg * M_PI / 180.0);
+  return static_cast<float>(desired_rate_deg);
 }

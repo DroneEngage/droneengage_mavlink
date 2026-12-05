@@ -60,6 +60,9 @@ private:
     bool isAltitudeControlActive() const;
     void stopAltitudeControl();
     void determineAscendDescendPhase();
+    void sendNeutralSticks();
+    void sendAltHoldSticks(double current_altitude, uint64_t now_us,
+                           const ANDRUAV_VEHICLE_INFO &vehicle_info);
 private:
     enum AltitudeControlPhase {
         PHASE_IDLE,
@@ -86,32 +89,25 @@ private:
     
     // Configuration parameters
     double m_max_climb_rate = 2.5;          // m/s
-    double m_stabilize_time_ms = 2000;      // ms
     uint64_t m_timeout_ms = 10000;          // ms - smart timeout based on climb rate
     double m_pid_p = 0.5;
     double m_pid_i = 0.0;  // Disabled - use only P control
     double m_pid_d = 0.0;  // Disabled - use only P control
-    double m_ff_scale = 150.0;              // PWM per m/s feedforward
     double m_deadband = 0.5;                // meters
     double m_max_accel = 2.5;               // m/s^2 - max acceleration/deceleration for sqrt_controller
-    
-    // Altitude control specific parameters
-    double m_max_throttle_adjustment = 200; // PWM - from altitude module
-    double m_rate_limit = 100;              // PWM/s - from altitude module
-    uint64_t m_altitude_timeout_ms = 60000;  // ms - longer timeout for altitude changes
-    
-    // Climb rate tracking for smart timeout
-    double m_last_altitude_for_climb_rate = 0.0;
-    uint64_t m_climb_rate_check_time = 0;
+
+    // Climb rate tracking for smart timeout - the climb rate itself
+    // comes straight from GLOBAL_POSITION_INT.vz each cycle (GL-0404 C17)
     double m_current_climb_rate = 0.0;
     uint64_t m_zero_climb_rate_start_time = 0;  // Track when climb rate became zero
+    // last trim-PID update, us - the PID gets the measured dt (GL-0404 C15)
+    uint64_t m_throttle_pid_last_update_us = 0;
 
     // Guided altitude command dedup (B10): the command goes out once per
     // target altitude, not on every 100 ms update cycle
     bool m_guided_altitude_command_sent = false;
     double m_guided_command_altitude = 0.0;
-    
-    int16_t calculateThrottleAdjustment(double current_altitude);
+
     float calculateClimbRate(double current_altitude);
 };
 

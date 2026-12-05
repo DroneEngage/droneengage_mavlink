@@ -83,3 +83,4 @@ src/test/test_wait_gate
 src/test/test_tracking_safety_logic
 src/test/test_tracking_geometry
 src/test/test_tracking_camera
+src/test/test_stick_mapping

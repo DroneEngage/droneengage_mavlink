@@ -17,6 +17,7 @@
 #include <string>
 #include "../de_pilot/fcb_de_pilot_altitude_logic.hpp"
 #include "../de_pilot/fcb_de_pilot_yaw_logic.hpp"
+#include "../de_pilot/fcb_de_pilot_stick_mapping.hpp"
 
 using namespace de::fcb::depilot;
 
@@ -126,15 +127,17 @@ bool test_yaw_channel_follows_correction_not_fixed_1500 ()
     const double error_rad = angleErrorRad(target_rad - heading_rad);
     ASSERT_TRUE(std::abs(error_rad) > YAW_DEADBAND_RAD);
 
-    // a PID correction maps to a channel offset from 1500, clamped to
-    // the yaw stick range - never pinned at 1500 while correcting
-    ASSERT_TRUE(yawPwmFromPidOutput(150.0)  != 1500);
-    ASSERT_EQ (1650, yawPwmFromPidOutput(150.0));
-    ASSERT_EQ (1350, yawPwmFromPidOutput(-150.0));
-    ASSERT_EQ (1800, yawPwmFromPidOutput(1000.0));  // clamp high
-    ASSERT_EQ (1200, yawPwmFromPidOutput(-1000.0)); // clamp low
+    // a PID trim on top of the neutral stick maps to a channel offset
+    // from 1500, clamped to the yaw stick range - never pinned at 1500
+    // while correcting. The mapping lives in the stick-mapping unit
+    // (MV-0042): stickPwmWithTrim(base, trim, trim_max, min, max)
+    ASSERT_TRUE(stickPwmWithTrim(1500,  150.0, 1000.0, 1200, 1800) != 1500);
+    ASSERT_EQ (1650, stickPwmWithTrim(1500,  150.0, 1000.0, 1200, 1800));
+    ASSERT_EQ (1350, stickPwmWithTrim(1500, -150.0, 1000.0, 1200, 1800));
+    ASSERT_EQ (1800, stickPwmWithTrim(1500, 1000.0, 1000.0, 1200, 1800));  // clamp high
+    ASSERT_EQ (1200, stickPwmWithTrim(1500, -1000.0, 1000.0, 1200, 1800)); // clamp low
     // inside the deadband the loop asks for 0 and the channel is neutral
-    ASSERT_EQ (1500, yawPwmFromPidOutput(0.0));
+    ASSERT_EQ (1500, stickPwmWithTrim(1500, 0.0, 1000.0, 1200, 1800));
 
     std::cout << "passed" << std::endl;
     return true;

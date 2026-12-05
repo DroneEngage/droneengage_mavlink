@@ -1,5 +1,6 @@
 #include "fcb_de_pilot_stabilization.hpp"
 #include "fcb_de_pilot_altitude_logic.hpp"
+#include "fcb_de_pilot_stick_params.hpp"
 #include "fcb_de_pilot_yaw_control.hpp"
 #include "../de_common/de_databus/configFile.hpp"
 #include "../de_common/helpers/colors.hpp"
@@ -322,10 +323,18 @@ void CDEPilotStabilization::updateStabilization() {
 #endif
       uint16_t rc_channels[RC_CHANNELS_MAX];
       std::fill_n(rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
-      rc_channels[m_fcbMain.getRCChannelsMapInfo().rcmap_throttle] = 1500;
-      rc_channels[m_fcbMain.getRCChannelsMapInfo().rcmap_roll] = 1500;
-      rc_channels[m_fcbMain.getRCChannelsMapInfo().rcmap_pitch] = 1500;
-      rc_channels[m_fcbMain.getRCChannelsMapInfo().rcmap_yaw] = 1500;
+      // GL-0404 C16: neutral sticks come from the ArduPilot stick
+      // mapping (mid throttle inside THR_DZ, channel trims) - a zero
+      // demand on every axis, not a fixed 1500
+      const AltHoldStickParams &stick_params = altHoldStickConfig().stick_params;
+      rc_channels[m_fcbMain.getRCChannelsMapInfo().rcmap_throttle] =
+          throttlePwmForClimbRate(stick_params, 0.0);
+      rc_channels[m_fcbMain.getRCChannelsMapInfo().rcmap_roll] =
+          rollPwmForRollAngle(stick_params, 0.0);
+      rc_channels[m_fcbMain.getRCChannelsMapInfo().rcmap_pitch] =
+          pitchPwmForPitchAngle(stick_params, 0.0);
+      rc_channels[m_fcbMain.getRCChannelsMapInfo().rcmap_yaw] =
+          yawPwmForYawRate(stick_params, 0.0);
 
       // Apply YAW control from service
       CDEPilotYawControl::getInstance().applyYawToRCChannels(rc_channels, vehicle_info.flying_mode);

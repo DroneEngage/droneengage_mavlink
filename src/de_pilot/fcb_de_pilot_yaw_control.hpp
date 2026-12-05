@@ -61,8 +61,8 @@ public:
   void applyYawToRCChannels(uint16_t rc_channels[], int flying_mode);
 
 private:
-  // Helper to compute desired yaw rate using sqrt_controller
-  float calculateDesiredYawRate(double angle_error_rad) const;
+  // Helper to compute the desired yaw rate in deg/s using sqrt_controller
+  float calculateDesiredYawRateDeg(double angle_error_rad) const;
 
 private:
   enum YawControlPhase { PHASE_IDLE, PHASE_ACTIVE, PHASE_COMPLETE };
@@ -78,25 +78,24 @@ private:
   bool m_is_relative = false;      // Mode: true = relative, false = absolute
   bool m_yaw_command_sent = false; // CONDITION_YAW already sent for the current target
 
-  // Advanced PID controller for yaw control
+  // Advanced PID controller for the yaw trim term
   CAdvancedPIDController m_yaw_pid_controller;
 
-  // Yaw rate tracking for rate-based control
-  double m_last_heading_for_rate = 0.0;
-  uint64_t m_yaw_rate_check_time = 0;
+  // Measured yaw rate from ATTITUDE.yawspeed, rad/s (GL-0404 C17)
   double m_current_yaw_rate = 0.0;
+  // last trim-PID update, us - the PID gets the measured dt (GL-0404 C15)
+  uint64_t m_yaw_pid_last_update_us = 0;
 
   // Configuration parameters
   double m_default_yaw_rate = 30.0; // deg/sec
   double m_yaw_deadband = 0.05;     // rad (~2.86 degrees) - angle error deadband
 
-  // Yaw PID parameters - balanced for good response with damping
+  // Yaw PID parameters - all in the degrees domain: the sqrt_controller
+  // works on deg, the trim PID on deg/s (GL-0404 C17 unit fix)
   double m_yaw_p = 8.0;               // Proportional gain
   double m_yaw_i = 0.2;               // Integral gain
   double m_yaw_d = 0.5;               // Derivative gain for damping
-  double m_yaw_integral_limit = 50.0; // Integral windup limit
   double m_yaw_max_accel = 180.0;     // deg/s^2 - max angular acceleration for sqrt_controller
-  double m_yaw_ff_scale = 120.0;      // PWM per rad/s feedforward
 };
 
 } // namespace depilot

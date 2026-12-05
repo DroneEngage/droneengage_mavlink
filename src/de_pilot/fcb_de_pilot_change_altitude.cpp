@@ -6,6 +6,7 @@
 #include <vehicle.h>
 #include "fcb_de_pilot_change_altitude.hpp"
 #include "fcb_de_pilot_altitude_logic.hpp"
+#include "fcb_de_pilot_stick_params.hpp"
 #include "fcb_de_pilot_yaw_control.hpp"
 #include "../fcb_main.hpp"
 #include "../de_common/helpers/colors.hpp"
@@ -38,10 +39,9 @@ void CDEPilotChangeAltitude::init() {
     m_start_time = 0;
     
     // Reset climb rate tracking variables
-    m_last_altitude_for_climb_rate = 0.0;
-    m_climb_rate_check_time = 0;
     m_current_climb_rate = 0.0;
     m_zero_climb_rate_start_time = 0;
+    m_throttle_pid_last_update_us = 0;
 
     // Reset guided command dedup
     m_guided_altitude_command_sent = false;
@@ -156,9 +156,6 @@ void CDEPilotChangeAltitude::readConfigParameters() {
             if (change_altitude_config.contains("max_climb_rate")) {
                 m_max_climb_rate = change_altitude_config["max_climb_rate"].get<double>();
             }
-            if (change_altitude_config.contains("stabilize_time_ms")) {
-                m_stabilize_time_ms = change_altitude_config["stabilize_time_ms"].get<double>();
-            }
             if (change_altitude_config.contains("timeout_ms")) {
                 m_timeout_ms = change_altitude_config["timeout_ms"].get<uint64_t>();
             }
@@ -171,21 +168,16 @@ void CDEPilotChangeAltitude::readConfigParameters() {
             if (change_altitude_config.contains("pid_d")) {
                 m_pid_d = change_altitude_config["pid_d"].get<double>();
             }
-            if (change_altitude_config.contains("ff_scale")) {
-                m_ff_scale = change_altitude_config["ff_scale"].get<double>();
-            }
             if (change_altitude_config.contains("deadband")) {
                 m_deadband = change_altitude_config["deadband"].get<double>();
             }
             if (change_altitude_config.contains("max_accel")) {
                 m_max_accel = change_altitude_config["max_accel"].get<double>();
             }
-            
-            // Configure the advanced PID controller with loaded parameters
+
+            // Configure the trim PID with loaded parameters - the dt is
+            // measured each update cycle (GL-0404 C15), not fixed
             m_throttle_pid_controller.setPID(m_pid_p, m_pid_i, m_pid_d);
-            m_throttle_pid_controller.setFeedforwardGain(m_ff_scale);
-            // Set delta time to 0.01s (10ms) which matches typical update rate
-            m_throttle_pid_controller.setDeltaTime(0.01);
         }
     }
 }
@@ -193,11 +185,8 @@ void CDEPilotChangeAltitude::readConfigParameters() {
 
 void CDEPilotChangeAltitude::reloadParametersIfConfigChanged() {
     readConfigParameters();
-    // Reconfigure the advanced PID controller with loaded parameters
+    // Reconfigure the trim PID with loaded parameters
     m_throttle_pid_controller.setPID(m_pid_p, m_pid_i, m_pid_d);
-    m_throttle_pid_controller.setFeedforwardGain(m_ff_scale);
-    // Set delta time to 0.01s (10ms) which matches typical update rate
-    m_throttle_pid_controller.setDeltaTime(0.01);
 }
 
 
@@ -232,6 +221,7 @@ void CDEPilotChangeAltitude::startAltitudeChange(double target_altitude) {
     
     // Reset advanced PID controller for new altitude change
     m_throttle_pid_controller.reset();
+    m_throttle_pid_last_update_us = 0;
 
     // New target - the guided command is due again once (B10)
     m_guided_altitude_command_sent = false;
@@ -308,51 +298,34 @@ void CDEPilotChangeAltitude::updateTakeoff() {
         }
     }
 
-    // Calculate current climb rate
-    if (m_climb_rate_check_time > 0) {
-        const double dt = (now - m_climb_rate_check_time) / 1000000.0; // seconds
-        if (dt > 0.2) { // Update climb rate every 0.2 seconds for better responsiveness
-            m_current_climb_rate = (current_altitude - m_last_altitude_for_climb_rate) / dt;
-            m_last_altitude_for_climb_rate = current_altitude;
-            m_climb_rate_check_time = now;
-            
-            std::cout << "  - Current climb rate: " << m_current_climb_rate << " m/s" << std::endl;
-            
-            // Track when climb rate becomes inappropriate for current phase
-            if (m_phase == PHASE_ASCENDING) {
-                // For ascending: track when climb rate becomes zero or negative
-                if (m_current_climb_rate <= 0.0) {
-                    if (m_zero_climb_rate_start_time == 0) {
-                        m_zero_climb_rate_start_time = now;
-                    }
-                } else {
-                    // Reset zero climb rate timer if climbing again
-                    m_zero_climb_rate_start_time = 0;
-                }
-            } else if (m_phase == PHASE_DESCENDING) {
-                // For descending: track when climb rate becomes zero or positive (not descending)
-                if (m_current_climb_rate >= 0.0) {
-                    if (m_zero_climb_rate_start_time == 0) {
-                        m_zero_climb_rate_start_time = now;
-                    }
-                } else {
-                    // Reset zero descent rate timer if descending again
-                    m_zero_climb_rate_start_time = 0;
-                }
+    // GL-0404 C17: the climb rate comes straight from
+    // GLOBAL_POSITION_INT.vz (cm/s, positive down -> m/s, positive up)
+    // each cycle, not from an altitude difference every 0.2 s
+    const double current_climb_rate =
+        -mavlinksdk::CVehicle::getInstance().getMsgGlobalPositionInt().vz / 100.0;
+    m_current_climb_rate = current_climb_rate;
+
+    // Track when climb rate becomes inappropriate for current phase
+    if (m_phase == PHASE_ASCENDING) {
+        // For ascending: track when climb rate becomes zero or negative
+        if (m_current_climb_rate <= 0.0) {
+            if (m_zero_climb_rate_start_time == 0) {
+                m_zero_climb_rate_start_time = now;
             }
-        }
-    } else {
-        // Initialize climb rate tracking
-        m_last_altitude_for_climb_rate = current_altitude;
-        m_climb_rate_check_time = now;
-        
-        // Set initial climb rate based on phase to avoid false timeout
-        if (m_phase == PHASE_DESCENDING) {
-            m_current_climb_rate = -0.1; // Initialize with small negative value for descending
         } else {
-            m_current_climb_rate = 0.1; // Initialize with small positive value for ascending
+            // Reset zero climb rate timer if climbing again
+            m_zero_climb_rate_start_time = 0;
         }
-        m_zero_climb_rate_start_time = 0;
+    } else if (m_phase == PHASE_DESCENDING) {
+        // For descending: track when climb rate becomes zero or positive (not descending)
+        if (m_current_climb_rate >= 0.0) {
+            if (m_zero_climb_rate_start_time == 0) {
+                m_zero_climb_rate_start_time = now;
+            }
+        } else {
+            // Reset zero descent rate timer if descending again
+            m_zero_climb_rate_start_time = 0;
+        }
     }
 
     // Note: Smart timeout logic is now handled within each phase (ASCENDING/DESCENDING)
@@ -458,26 +431,9 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                 CDEPilotYawControl::getInstance().applyYawToRCChannels(
                     nullptr, vehicle_info.flying_mode);
             } else {
-                // ALT-HOLD or STABILIZE - use RC override
-                int16_t throttle_adj = calculateThrottleAdjustment(current_altitude);
-#ifdef DEBUG
-                std::cout << "  - Manual mode: Calculated throttle adjustment: " << throttle_adj << std::endl;
-                std::cout << "  - Manual mode: Sending throttle PWM: " << (1500 + throttle_adj) << std::endl;
-#endif
-                uint16_t rc_channels[RC_CHANNELS_MAX];
-                std::fill_n(rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
-                const RCMAP_CHANNELS_MAP_INFO_STRUCT rc_map = fcbMain.getRCChannelsMapInfo();
-                rc_channels[rc_map.rcmap_throttle] = 1500 + throttle_adj;
-                // Force roll, pitch, and yaw to neutral (1500) to prevent drift and max PWM values
-                rc_channels[rc_map.rcmap_roll] = 1500;
-                rc_channels[rc_map.rcmap_pitch] = 1500;
-                rc_channels[rc_map.rcmap_yaw] = 1500;
-                // B11: an active yaw target steers the yaw channel - the
-                // operation declares isYawSupported()
-                CDEPilotYawControl::getInstance().applyYawToRCChannels(
-                    rc_channels, vehicle_info.flying_mode);
-                mavlinksdk::CMavlinkCommand::getInstance().sendRCChannels2(
-                    rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
+                // ALT-HOLD or STABILIZE - RC override through the ArduPilot
+                // stick mapping (GL-0404 C16)
+                sendAltHoldSticks(current_altitude, now, vehicle_info);
             }
 
             m_last_update_time = now;
@@ -540,19 +496,10 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                     std::cout << _INFO_CONSOLE_TEXT << "DEPILOT: GUIDED mode - flight controller handles stabilization" 
                               << _NORMAL_CONSOLE_TEXT_ << std::endl;
                 } else {
-                    std::cout << _INFO_CONSOLE_TEXT << "DEPILOT: ALT-HOLD mode - starting stabilization" 
+                    std::cout << _INFO_CONSOLE_TEXT << "DEPILOT: ALT-HOLD mode - starting stabilization"
                               << _NORMAL_CONSOLE_TEXT_ << std::endl;
-                    // Send neutral throttle for manual modes
-                    uint16_t rc_channels[RC_CHANNELS_MAX];
-                    std::fill_n(rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
-                    const RCMAP_CHANNELS_MAP_INFO_STRUCT rc_map = fcbMain.getRCChannelsMapInfo();
-                    rc_channels[rc_map.rcmap_throttle] = 1500;
-                    // Force roll, pitch, and yaw to neutral (1500) to prevent drift and max PWM values
-                    rc_channels[rc_map.rcmap_roll] = 1500;
-                    rc_channels[rc_map.rcmap_pitch] = 1500;
-                    rc_channels[rc_map.rcmap_yaw] = 1500;
-                    mavlinksdk::CMavlinkCommand::getInstance().sendRCChannels2(
-                        rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
+                    // Send neutral sticks for manual modes
+                    sendNeutralSticks();
                 }
                 
                 m_phase = PHASE_COMPLETE;
@@ -593,27 +540,9 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                 CDEPilotYawControl::getInstance().applyYawToRCChannels(
                     nullptr, vehicle_info.flying_mode);
             } else {
-                // ALT-HOLD or STABILIZE - use RC override
-                int16_t throttle_adj = calculateThrottleAdjustment(current_altitude);
-#ifdef DEBUG
-                std::cout << "  - Manual mode: Calculated throttle adjustment: " << throttle_adj << std::endl;
-                std::cout << "  - Manual mode: Sending throttle PWM: " << (1500 + throttle_adj) << std::endl;
-#endif
-
-                uint16_t rc_channels[RC_CHANNELS_MAX];
-                std::fill_n(rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
-                const RCMAP_CHANNELS_MAP_INFO_STRUCT rc_map = fcbMain.getRCChannelsMapInfo();
-                rc_channels[rc_map.rcmap_throttle] = 1500 + throttle_adj;
-                // Force roll, pitch, and yaw to neutral (1500) to prevent drift and max PWM values
-                rc_channels[rc_map.rcmap_roll] = 1500;
-                rc_channels[rc_map.rcmap_pitch] = 1500;
-                rc_channels[rc_map.rcmap_yaw] = 1500;
-                // B11: an active yaw target steers the yaw channel - the
-                // operation declares isYawSupported()
-                CDEPilotYawControl::getInstance().applyYawToRCChannels(
-                    rc_channels, vehicle_info.flying_mode);
-                mavlinksdk::CMavlinkCommand::getInstance().sendRCChannels2(
-                    rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
+                // ALT-HOLD or STABILIZE - RC override through the ArduPilot
+                // stick mapping (GL-0404 C16)
+                sendAltHoldSticks(current_altitude, now, vehicle_info);
             }
 
             m_last_update_time = now;
@@ -645,16 +574,7 @@ void CDEPilotChangeAltitude::abortAltitudeChange() {
     
     // For ground-based abort: send neutral control first, then transition to aborted state
     if (vehicle_info.flying_mode != VEHICLE_MODE_GUIDED) {
-        uint16_t rc_channels[RC_CHANNELS_MAX];
-        std::fill_n(rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
-        const RCMAP_CHANNELS_MAP_INFO_STRUCT rc_map = fcbMain.getRCChannelsMapInfo();
-        rc_channels[rc_map.rcmap_throttle] = 1500;
-        // Force roll, pitch, and yaw to neutral (1500) to prevent drift and max PWM values
-        rc_channels[rc_map.rcmap_roll] = 1500;
-        rc_channels[rc_map.rcmap_pitch] = 1500;
-        rc_channels[rc_map.rcmap_yaw] = 1500;
-        mavlinksdk::CMavlinkCommand::getInstance().sendRCChannels2(
-            rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
+        sendNeutralSticks();
     }
     
     // Clear operation flag and transition to aborted state
@@ -673,26 +593,73 @@ bool CDEPilotChangeAltitude::isTakeoffActive() const {
     return m_phase != PHASE_IDLE && m_phase != PHASE_COMPLETE && m_phase != PHASE_ABORTED;
 }
 
-int16_t CDEPilotChangeAltitude::calculateThrottleAdjustment(double current_altitude) {
+/**
+ * @brief neutral ALT_HOLD sticks through the ArduPilot stick mapping -
+ *  mid throttle (inside the THR_DZ dead zone) and channel trims from
+ *  the FC parameters instead of a fixed 1500 (GL-0404 C16).
+ */
+void CDEPilotChangeAltitude::sendNeutralSticks() {
+    const AltHoldStickParams &stick_params = altHoldStickConfig().stick_params;
+
+    uint16_t rc_channels[RC_CHANNELS_MAX];
+    std::fill_n(rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
+    const RCMAP_CHANNELS_MAP_INFO_STRUCT rc_map = m_fcbMain.getRCChannelsMapInfo();
+    rc_channels[rc_map.rcmap_throttle] = throttlePwmForClimbRate(stick_params, 0.0);
+    rc_channels[rc_map.rcmap_roll]    = rollPwmForRollAngle(stick_params, 0.0);
+    rc_channels[rc_map.rcmap_pitch]   = pitchPwmForPitchAngle(stick_params, 0.0);
+    rc_channels[rc_map.rcmap_yaw]     = yawPwmForYawRate(stick_params, 0.0);
+    mavlinksdk::CMavlinkCommand::getInstance().sendRCChannels2(
+        rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
+}
+
+/**
+ * @brief ALT_HOLD stick commands through the ArduPilot stick mapping
+ *  (GL-0404 C16): the sqrt_controller desired climb rate maps straight
+ *  to the throttle stick position ArduPilot reads back as exactly that
+ *  rate, and the PID only adds a small bounded trim on the rate error -
+ *  the two controllers no longer fight. Roll, pitch and yaw stay
+ *  neutral; an active yaw target steers the yaw channel (B11).
+ */
+void CDEPilotChangeAltitude::sendAltHoldSticks(const double current_altitude,
+                                               const uint64_t now_us,
+                                               const ANDRUAV_VEHICLE_INFO &vehicle_info) {
+    const AltHoldStickConfig stick = altHoldStickConfig();
     const float desired_rate = calculateClimbRate(current_altitude);
     const double rate_error = desired_rate - m_current_climb_rate;
 #ifdef DEBUG
     std::cout << "  - Desired climb rate: " << desired_rate << " m/s" << std::endl;
+    std::cout << "  - Current climb rate: " << m_current_climb_rate << " m/s" << std::endl;
 #endif
-    // Use advanced PID controller with feedforward
-    // The controller handles PID calculation, anti-windup, and feedforward internally
-    const double pid_output = m_throttle_pid_controller.calculate(rate_error, desired_rate);
-#ifdef DEBUG    
-    std::cout << "  - Advanced PID output: " << pid_output << " PWM" << std::endl;
-#endif    
-    // Convert to throttle adjustment (PWM range)
-    int16_t throttle_adj = static_cast<int16_t>(pid_output);
-    
-    // Clamp to safe range (widened from +400/-300 to +/- 500 to allow full stick authority)
-    if (throttle_adj > 500) throttle_adj = 500;
-    if (throttle_adj < -500) throttle_adj = -500;
-    
-    return throttle_adj;
+    // Measured dt for the trim PID (GL-0404 C15): updateOperations()
+    // runs at 10 Hz, not the fixed 10 ms the controller assumed
+    m_throttle_pid_controller.setDeltaTime(
+        measuredPidDt(now_us, m_throttle_pid_last_update_us));
+    m_throttle_pid_last_update_us = now_us;
+
+    // The stick mapping is the feedforward; the PID adds a bounded trim
+    const double trim_pwm = m_throttle_pid_controller.calculate(rate_error, 0.0);
+    const uint16_t base_pwm =
+        throttlePwmForClimbRate(stick.stick_params, desired_rate);
+#ifdef DEBUG
+    std::cout << "  - Stick base PWM: " << base_pwm
+              << ", trim: " << trim_pwm << " PWM" << std::endl;
+#endif
+
+    uint16_t rc_channels[RC_CHANNELS_MAX];
+    std::fill_n(rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
+    const RCMAP_CHANNELS_MAP_INFO_STRUCT rc_map = m_fcbMain.getRCChannelsMapInfo();
+    rc_channels[rc_map.rcmap_throttle] = stickPwmWithTrim(
+        base_pwm, trim_pwm, stick.throttle_trim_max,
+        stick.stick_params.throttle_min_pwm, stick.stick_params.throttle_max_pwm);
+    rc_channels[rc_map.rcmap_roll]  = rollPwmForRollAngle(stick.stick_params, 0.0);
+    rc_channels[rc_map.rcmap_pitch] = pitchPwmForPitchAngle(stick.stick_params, 0.0);
+    rc_channels[rc_map.rcmap_yaw]   = yawPwmForYawRate(stick.stick_params, 0.0);
+    // B11: an active yaw target steers the yaw channel - the
+    // operation declares isYawSupported()
+    CDEPilotYawControl::getInstance().applyYawToRCChannels(
+        rc_channels, vehicle_info.flying_mode);
+    mavlinksdk::CMavlinkCommand::getInstance().sendRCChannels2(
+        rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
 }
 
 float CDEPilotChangeAltitude::calculateClimbRate(double current_altitude) {
@@ -733,16 +700,7 @@ void CDEPilotChangeAltitude::stopAltitudeControl() {
     
     // Send neutral control for manual modes only
     if (vehicle_info.flying_mode != VEHICLE_MODE_GUIDED) {
-        uint16_t rc_channels[RC_CHANNELS_MAX];
-        std::fill_n(rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
-        const RCMAP_CHANNELS_MAP_INFO_STRUCT rc_map = fcbMain.getRCChannelsMapInfo();
-        rc_channels[rc_map.rcmap_throttle] = 1500;
-        // Force roll, pitch, and yaw to neutral (1500) to prevent drift and max PWM values
-        rc_channels[rc_map.rcmap_roll] = 1500;
-        rc_channels[rc_map.rcmap_pitch] = 1500;
-        rc_channels[rc_map.rcmap_yaw] = 1500;
-        mavlinksdk::CMavlinkCommand::getInstance().sendRCChannels2(
-            rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
+        sendNeutralSticks();
     }
     
     // Set phase to complete so manager can detect completion
