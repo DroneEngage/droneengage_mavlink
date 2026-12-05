@@ -5,13 +5,21 @@
  * @file fcb_de_pilot_stick_mapping.hpp
  * @brief bus-free ALT_HOLD stick mapping for DE-Pilot (GL-0404 C16 /
  *  MV-0042). In ALT_HOLD the ArduPilot throttle stick commands a climb
- *  rate (PILOT_SPEED_UP / PILOT_SPEED_DN around the THR_DZ dead zone),
- *  the yaw stick a yaw rate (PILOT_Y_RATE) and the roll and pitch
- *  sticks a lean angle (ANGLE_MAX). This unit is the inverse of that
- *  mapping: it takes a desired climb rate, yaw rate, roll angle and
- *  pitch angle and returns the RC PWM per channel that ArduPilot maps
- *  back to exactly that demand, so the DE-Pilot rate controller and
- *  the ArduPilot rate controller do not fight.
+ *  rate (PILOT_SPD_UP / PILOT_SPD_DN - PILOT_SPEED_UP / PILOT_SPEED_DN
+ *  on older firmware - around the THR_DZ dead zone), the yaw stick a
+ *  yaw rate (PILOT_Y_RATE) and the roll and pitch sticks a lean angle
+ *  (ANGLE_MAX). This unit is the inverse of that mapping: it takes a
+ *  desired climb rate, yaw rate, roll angle and pitch angle and returns
+ *  the RC PWM per channel that ArduPilot maps back to exactly that
+ *  demand, so the DE-Pilot rate controller and the ArduPilot rate
+ *  controller do not fight.
+ *
+ *  The trimmed channels (roll, pitch, yaw) mirror
+ *  RC_Channel::norm_input_dz: the RCn_DZ dead zone sits around the
+ *  trim, the usable span starts at trim +- dz, and RCn_REVERSED flips
+ *  the sign of the demand a PWM produces. The throttle channel mirrors
+ *  pwm_to_range_dz: its RCn_DZ eats into the bottom of the range and
+ *  RCn_REVERSED mirrors the stick around the channel span.
  *
  *  Primitives only - no MAVLink SDK, no bus, no module state. The
  *  caller fills AltHoldStickParams at the boundary from the FC
@@ -55,37 +63,53 @@ namespace depilot
  */
 struct AltHoldStickParams
 {
-    double pilot_speed_up_ms;      // PILOT_SPEED_UP (param cm/s) -> m/s
-    double pilot_speed_dn_ms;      // PILOT_SPEED_DN (param cm/s) -> m/s, resolved (0 = same as up)
+    double pilot_speed_up_ms;      // PILOT_SPD_UP (param m/s; legacy PILOT_SPEED_UP cm/s) -> m/s
+    double pilot_speed_dn_ms;      // PILOT_SPD_DN (param m/s; legacy PILOT_SPEED_DN cm/s) -> m/s, resolved (0 = same as up)
     double throttle_deadzone;      // THR_DZ in throttle-control units 0..1000
     double pilot_yaw_rate_degs;    // PILOT_Y_RATE, deg/s
     double angle_max_deg;          // ANGLE_MAX (param cdeg) -> deg
 
     uint16_t throttle_min_pwm;
     uint16_t throttle_max_pwm;     // neutral is the midpoint, ArduPilot get_throttle_mid() = 500
+    uint16_t throttle_dz_pwm;      // RCn_DZ of the throttle channel - dead zone at the bottom of the range
+    bool     throttle_reversed;    // RCn_REVERSED of the throttle channel
     uint16_t roll_min_pwm;
     uint16_t roll_trim_pwm;
     uint16_t roll_max_pwm;
+    uint16_t roll_dz_pwm;          // RCn_DZ of the roll channel - dead zone around the trim
+    bool     roll_reversed;        // RCn_REVERSED of the roll channel
     uint16_t pitch_min_pwm;
     uint16_t pitch_trim_pwm;
     uint16_t pitch_max_pwm;
+    uint16_t pitch_dz_pwm;         // RCn_DZ of the pitch channel
+    bool     pitch_reversed;       // RCn_REVERSED of the pitch channel
     uint16_t yaw_min_pwm;
     uint16_t yaw_trim_pwm;
     uint16_t yaw_max_pwm;
+    uint16_t yaw_dz_pwm;           // RCn_DZ of the yaw channel
+    bool     yaw_reversed;         // RCn_REVERSED of the yaw channel
 };
 
 // stock ArduPilot copter values used when neither the FC parameter nor
 // a config fallback supplies a value
 constexpr AltHoldStickParams ALT_HOLD_STICK_DEFAULTS = {
-    2.5,     // PILOT_SPEED_UP default 250 cm/s
-    2.5,     // PILOT_SPEED_DN resolved (0 falls back to up)
+    2.5,     // PILOT_SPD_UP default 2.5 m/s
+    2.5,     // PILOT_SPD_DN resolved (0 falls back to up)
     100.0,   // THR_DZ default 100 (+-10 % dead zone)
-    90.0,    // PILOT_Y_RATE default 90 deg/s
+    202.5,   // PILOT_Y_RATE default 202.5 deg/s
     30.0,    // ANGLE_MAX default 3000 cdeg
     1000, 2000,
+    30,      // RCn_DZ stock 30 us on the throttle channel
+    false,
     1000, 1500, 2000,
+    20,      // RCn_DZ stock 20 us on roll
+    false,
     1000, 1500, 2000,
+    20,      // RCn_DZ stock 20 us on pitch
+    false,
     1000, 1500, 2000,
+    20,      // RCn_DZ stock 20 us on yaw
+    false,
 };
 
 inline uint16_t clampPwmToRange (const double pwm,
@@ -97,14 +121,26 @@ inline uint16_t clampPwmToRange (const double pwm,
                    static_cast<int>(pwm_min), static_cast<int>(pwm_max)));
 }
 
-// throttle PWM <-> ArduPilot throttle-control units [0, 1000]
+// throttle PWM <-> ArduPilot throttle-control units [0, 1000] - the
+// same scale RC_Channel::pwm_to_range_dz produces: the RCn_DZ of the
+// throttle channel is a dead zone at the bottom of the range, and
+// RCn_REVERSED mirrors the stick around the channel span
 inline double throttleControlFromPwm (const AltHoldStickParams &params,
                                       const uint16_t pwm)
 {
     const double span = static_cast<double>(params.throttle_max_pwm) -
                         static_cast<double>(params.throttle_min_pwm);
-    if (span <= 0.0) return 500.0;
-    return (static_cast<double>(pwm) - params.throttle_min_pwm) * 1000.0 / span;
+    const double dz = std::clamp(static_cast<double>(params.throttle_dz_pwm),
+                                 0.0, std::max(span, 0.0));
+    const double usable = span - dz;
+    if (usable <= 0.0) return 500.0;
+    const double r_in = params.throttle_reversed
+        ? static_cast<double>(params.throttle_max_pwm) -
+          (static_cast<double>(pwm) - params.throttle_min_pwm)
+        : static_cast<double>(pwm);
+    const double bottom = static_cast<double>(params.throttle_min_pwm) + dz;
+    if (r_in <= bottom) return 0.0;
+    return std::min((r_in - bottom) * 1000.0 / usable, 1000.0);
 }
 
 inline uint16_t throttlePwmFromControl (const AltHoldStickParams &params,
@@ -113,8 +149,15 @@ inline uint16_t throttlePwmFromControl (const AltHoldStickParams &params,
     const double clamped = std::clamp(control, 0.0, 1000.0);
     const double span = static_cast<double>(params.throttle_max_pwm) -
                         static_cast<double>(params.throttle_min_pwm);
-    return clampPwmToRange(params.throttle_min_pwm + clamped / 1000.0 * span,
-                           params.throttle_min_pwm, params.throttle_max_pwm);
+    const double dz = std::clamp(static_cast<double>(params.throttle_dz_pwm),
+                                 0.0, std::max(span, 0.0));
+    const double r_in = params.throttle_min_pwm + dz +
+                        clamped / 1000.0 * (span - dz);
+    const double pwm = params.throttle_reversed
+        ? static_cast<double>(params.throttle_max_pwm) -
+          (r_in - params.throttle_min_pwm)
+        : r_in;
+    return clampPwmToRange(pwm, params.throttle_min_pwm, params.throttle_max_pwm);
 }
 
 /**
@@ -166,22 +209,64 @@ inline double climbRateFromThrottlePwm (const AltHoldStickParams &params,
 }
 
 /**
- * @brief a [-1, 1] stick fraction onto a trimmed channel: the neutral
- *  sits at trim, the high side spans to max, the low side to min -
- *  the same normalization ArduPilot norm_input uses. fraction > 0
- *  gives a PWM above trim.
+ * @brief a [-1, 1] stick fraction onto a trimmed channel, the inverse
+ *  of RC_Channel::norm_input_dz: the RCn_DZ dead zone sits around the
+ *  trim so the usable span starts at trim +- dz and zero demand lands
+ *  at the trim itself; on an RCn_REVERSED channel the demand is
+ *  mirrored, so a positive fraction lands BELOW the trim.
  */
 inline uint16_t stickPwmFromFraction (const uint16_t pwm_min,
                                       const uint16_t pwm_trim,
                                       const uint16_t pwm_max,
+                                      const uint16_t pwm_dz,
+                                      const bool reversed,
                                       const double fraction)
 {
     const double f = std::clamp(fraction, -1.0, 1.0);
-    const double span = (f >= 0.0)
-        ? static_cast<double>(pwm_max) - static_cast<double>(pwm_trim)
-        : static_cast<double>(pwm_trim) - static_cast<double>(pwm_min);
-    return clampPwmToRange(static_cast<double>(pwm_trim) + f * span,
-                           pwm_min, pwm_max);
+    const double raw = reversed ? -f : f;
+    const double dz_min = static_cast<double>(pwm_trim) - pwm_dz;
+    const double dz_max = static_cast<double>(pwm_trim) + pwm_dz;
+
+    double pwm;
+    if (raw > 0.0) {
+        const double span = static_cast<double>(pwm_max) - dz_max;
+        pwm = (span > 0.0) ? dz_max + raw * span
+                           : static_cast<double>(pwm_trim);
+    } else if (raw < 0.0) {
+        const double span = dz_min - static_cast<double>(pwm_min);
+        pwm = (span > 0.0) ? dz_min + raw * span
+                           : static_cast<double>(pwm_trim);
+    } else {
+        pwm = pwm_trim;
+    }
+    return clampPwmToRange(pwm, pwm_min, pwm_max);
+}
+
+// the forward map - RC_Channel::norm_input_dz on a PWM input, kept for
+// tests and for callers that verify a stick position
+inline double fractionFromStickPwm (const uint16_t pwm_min,
+                                    const uint16_t pwm_trim,
+                                    const uint16_t pwm_max,
+                                    const uint16_t pwm_dz,
+                                    const bool reversed,
+                                    const uint16_t pwm)
+{
+    const double dz_min = static_cast<double>(pwm_trim) - pwm_dz;
+    const double dz_max = static_cast<double>(pwm_trim) + pwm_dz;
+    const double reverse_mul = reversed ? -1.0 : 1.0;
+    if (static_cast<double>(pwm) < dz_min && dz_min > pwm_min) {
+        return std::clamp(
+            reverse_mul * (static_cast<double>(pwm) - dz_min) /
+                (dz_min - static_cast<double>(pwm_min)),
+            -1.0, 1.0);
+    }
+    if (static_cast<double>(pwm) > dz_max && pwm_max > dz_max) {
+        return std::clamp(
+            reverse_mul * (static_cast<double>(pwm) - dz_max) /
+                (static_cast<double>(pwm_max) - dz_max),
+            -1.0, 1.0);
+    }
+    return 0.0;
 }
 
 /**
@@ -196,7 +281,8 @@ inline uint16_t yawPwmForYawRate (const AltHoldStickParams &params,
     const double fraction = (params.pilot_yaw_rate_degs > 0.0)
         ? yaw_rate_degs / params.pilot_yaw_rate_degs : 0.0;
     return stickPwmFromFraction(params.yaw_min_pwm, params.yaw_trim_pwm,
-                                params.yaw_max_pwm, fraction);
+                                params.yaw_max_pwm, params.yaw_dz_pwm,
+                                params.yaw_reversed, fraction);
 }
 
 /**
@@ -210,7 +296,8 @@ inline uint16_t rollPwmForRollAngle (const AltHoldStickParams &params,
     const double fraction = (params.angle_max_deg > 0.0)
         ? roll_angle_deg / params.angle_max_deg : 0.0;
     return stickPwmFromFraction(params.roll_min_pwm, params.roll_trim_pwm,
-                                params.roll_max_pwm, fraction);
+                                params.roll_max_pwm, params.roll_dz_pwm,
+                                params.roll_reversed, fraction);
 }
 
 /**
@@ -225,7 +312,8 @@ inline uint16_t pitchPwmForPitchAngle (const AltHoldStickParams &params,
     const double fraction = (params.angle_max_deg > 0.0)
         ? -pitch_angle_deg / params.angle_max_deg : 0.0;
     return stickPwmFromFraction(params.pitch_min_pwm, params.pitch_trim_pwm,
-                                params.pitch_max_pwm, fraction);
+                                params.pitch_max_pwm, params.pitch_dz_pwm,
+                                params.pitch_reversed, fraction);
 }
 
 /**

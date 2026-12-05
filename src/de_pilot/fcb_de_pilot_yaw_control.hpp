@@ -22,13 +22,11 @@ public:
 
 private:
   CDEPilotYawControl() 
-    : m_yaw_pid_controller(8.0, 0.2, 0.5, 0.01, 500.0, 600.0, 120.0, true, 0.2) {
-    // Initialize with balanced yaw PID parameters
+    : m_yaw_pid_controller(0.5, 0.2, 0.0, 0.01, 500.0, 600.0, 120.0, true, 0.2) {
+    // Initialize with small yaw trim PID parameters - the stick
+    // mapping carries the demand, the PID only nudges it on the
+    // measured rate error (deg/s -> PWM)
     // Parameters: kp, ki, kd, dt, integral_max, max_min_value, feedforward_gain, advanced_antiwindup, derivative_filter_alpha
-    // kp: 8.0 (balanced for good response without excessive oscillation)
-    // ki: 0.2 (moderate integral for steady-state error correction)
-    // kd: 0.5 (strong damping to prevent oscillation)
-    // feedforward_gain: 120.0 (sufficient for responsive control)
   }
 
 public:
@@ -90,11 +88,15 @@ private:
   double m_default_yaw_rate = 30.0; // deg/sec
   double m_yaw_deadband = 0.05;     // rad (~2.86 degrees) - angle error deadband
 
-  // Yaw PID parameters - all in the degrees domain: the sqrt_controller
-  // works on deg, the trim PID on deg/s (GL-0404 C17 unit fix)
-  double m_yaw_p = 8.0;               // Proportional gain
-  double m_yaw_i = 0.2;               // Integral gain
-  double m_yaw_d = 0.5;               // Derivative gain for damping
+  // Yaw controller parameters - all in the degrees domain (GL-0404 C17
+  // unit fix): m_yaw_p is the angle-domain gain of the sqrt_controller
+  // (deg -> deg/s), the trim PID has its own small gains in PWM per
+  // deg/s - sharing the angle gain made the trim stronger than the
+  // stick slope itself
+  double m_yaw_p = 8.0;               // sqrt_controller angle-domain gain
+  double m_yaw_trim_p = 0.5;          // trim PID proportional gain, PWM per deg/s
+  double m_yaw_trim_i = 0.2;          // trim PID integral gain
+  double m_yaw_trim_d = 0.0;          // trim PID derivative gain
   double m_yaw_max_accel = 180.0;     // deg/s^2 - max angular acceleration for sqrt_controller
 };
 

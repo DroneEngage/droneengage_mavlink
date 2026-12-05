@@ -70,11 +70,14 @@ void CDEPilotYawControl::readConfigParameters() {
       if (stabilization_config.contains("yaw_p")) {
         m_yaw_p = stabilization_config["yaw_p"].get<double>();
       }
-      if (stabilization_config.contains("yaw_i")) {
-        m_yaw_i = stabilization_config["yaw_i"].get<double>();
+      if (stabilization_config.contains("yaw_trim_p")) {
+        m_yaw_trim_p = stabilization_config["yaw_trim_p"].get<double>();
       }
-      if (stabilization_config.contains("yaw_d")) {
-        m_yaw_d = stabilization_config["yaw_d"].get<double>();
+      if (stabilization_config.contains("yaw_trim_i")) {
+        m_yaw_trim_i = stabilization_config["yaw_trim_i"].get<double>();
+      }
+      if (stabilization_config.contains("yaw_trim_d")) {
+        m_yaw_trim_d = stabilization_config["yaw_trim_d"].get<double>();
       }
       if (stabilization_config.contains("yaw_max_accel")) {
         m_yaw_max_accel = stabilization_config["yaw_max_accel"].get<double>();
@@ -83,16 +86,16 @@ void CDEPilotYawControl::readConfigParameters() {
         m_yaw_deadband = stabilization_config["yaw_deadband"].get<double>();
       }
 
-      // Configure the trim PID with loaded parameters - the dt is
+      // Configure the trim PID with its own small gains - the dt is
       // measured each update cycle (GL-0404 C15), not fixed
-      m_yaw_pid_controller.setPID(m_yaw_p, m_yaw_i, m_yaw_d);
+      m_yaw_pid_controller.setPID(m_yaw_trim_p, m_yaw_trim_i, m_yaw_trim_d);
     }
   }
 }
 
 void CDEPilotYawControl::reloadParametersIfConfigChanged() {
   readConfigParameters();
-  m_yaw_pid_controller.setPID(m_yaw_p, m_yaw_i, m_yaw_d);
+  m_yaw_pid_controller.setPID(m_yaw_trim_p, m_yaw_trim_i, m_yaw_trim_d);
 }
 
 void CDEPilotYawControl::setPhase(int phase) {
@@ -316,8 +319,10 @@ void CDEPilotYawControl::applyYawToRCChannels(uint16_t rc_channels[], int flying
 
     // Check if within deadband - if so, send neutral and let ArduPilot stabilize
     if (std::abs(angle_error) < m_yaw_deadband) {
-      // Within deadband - send neutral PWM and reset PID
+      // Within deadband - send neutral PWM and reset PID; the timestamp
+      // resets too or the first dt after the deadband is the whole gap
       m_yaw_pid_controller.reset();
+      m_yaw_pid_last_update_us = 0;
 #ifdef DEBUG
       std::cout << "  - YAW Control (RC): WITHIN DEADBAND - Neutral" << std::endl;
 #endif

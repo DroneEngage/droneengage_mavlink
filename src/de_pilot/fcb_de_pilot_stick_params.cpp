@@ -68,13 +68,23 @@ void readConfigFallbacks (AltHoldStickConfig &config)
         config.stick_params.pitch_max_pwm = v;
         config.stick_params.yaw_max_pwm = v;
     }
+    if (stick.contains("rc_dz_pwm")) {
+        const uint16_t v = stick["rc_dz_pwm"].get<uint16_t>();
+        config.stick_params.throttle_dz_pwm = v;
+        config.stick_params.roll_dz_pwm = v;
+        config.stick_params.pitch_dz_pwm = v;
+        config.stick_params.yaw_dz_pwm = v;
+    }
 }
 
-// RCn_MIN/TRIM/MAX of the channel a stick function sits on (1-based
-// RCMAP index + 1)
+// RCn_MIN/TRIM/MAX/DZ/REVERSED of the channel a stick function sits on
+// (1-based RCMAP index + 1). The DZ and REVERSED params drive
+// RC_Channel::norm_input_dz (roll, pitch, yaw) and pwm_to_range_dz
+// (throttle), so the inverse mapping needs them too.
 void readChannelRange (const mavlinksdk::CMavlinkParameterManager &pm,
                        const uint16_t channel,
-                       uint16_t &min_pwm, uint16_t &trim_pwm, uint16_t &max_pwm)
+                       uint16_t &min_pwm, uint16_t &trim_pwm,
+                       uint16_t &max_pwm, uint16_t &dz_pwm, bool &reversed)
 {
     char name[16];
     std::snprintf(name, sizeof(name), "RC%u_MIN", channel);
@@ -86,6 +96,12 @@ void readChannelRange (const mavlinksdk::CMavlinkParameterManager &pm,
     std::snprintf(name, sizeof(name), "RC%u_MAX", channel);
     if (pm.isParameterExistsByName(name))
         max_pwm = static_cast<uint16_t>(pm.getParameterByName(name).param_value);
+    std::snprintf(name, sizeof(name), "RC%u_DZ", channel);
+    if (pm.isParameterExistsByName(name))
+        dz_pwm = static_cast<uint16_t>(pm.getParameterByName(name).param_value);
+    std::snprintf(name, sizeof(name), "RC%u_REVERSED", channel);
+    if (pm.isParameterExistsByName(name))
+        reversed = (pm.getParameterByName(name).param_value != 0.0f);
 }
 
 // live FC parameters win over the config fallbacks and the compiled
@@ -98,16 +114,19 @@ void overlayFcParameters (AltHoldStickConfig &config)
 
     AltHoldStickParams &p = config.stick_params;
 
-    // climb-rate scale, cm/s on the wire -> m/s inside
-    if (pm.isParameterExistsByName("PILOT_SPEED_UP"))
+    // climb-rate scale: current firmware reports PILOT_SPD_UP/DN in
+    // m/s; the legacy PILOT_SPEED_UP/DN names are cm/s on older
+    // firmware. PILOT_SPD_DN / PILOT_SPEED_DN = 0 means "same as up" -
+    // the <= 0 resolution at the end applies it. When neither name
+    // exists the config fallback pilot_speed_dn_ms stays untouched.
+    if (pm.isParameterExistsByName("PILOT_SPD_UP"))
+        p.pilot_speed_up_ms = pm.getParameterByName("PILOT_SPD_UP").param_value;
+    else if (pm.isParameterExistsByName("PILOT_SPEED_UP"))
         p.pilot_speed_up_ms = pm.getParameterByName("PILOT_SPEED_UP").param_value / 100.0;
-    // PILOT_SPEED_DN = 0 means "same as up" in ArduPilot
-    if (pm.isParameterExistsByName("PILOT_SPEED_DN")) {
-        const double dn = pm.getParameterByName("PILOT_SPEED_DN").param_value / 100.0;
-        p.pilot_speed_dn_ms = (dn > 0.0) ? dn : p.pilot_speed_up_ms;
-    } else {
-        p.pilot_speed_dn_ms = p.pilot_speed_up_ms;
-    }
+    if (pm.isParameterExistsByName("PILOT_SPD_DN"))
+        p.pilot_speed_dn_ms = pm.getParameterByName("PILOT_SPD_DN").param_value;
+    else if (pm.isParameterExistsByName("PILOT_SPEED_DN"))
+        p.pilot_speed_dn_ms = pm.getParameterByName("PILOT_SPEED_DN").param_value / 100.0;
     // throttle dead zone, already in the 0..1000 control space
     if (pm.isParameterExistsByName("THR_DZ"))
         p.throttle_deadzone = pm.getParameterByName("THR_DZ").param_value;
@@ -124,13 +143,17 @@ void overlayFcParameters (AltHoldStickConfig &config)
 
     uint16_t trim_unused;
     readChannelRange(pm, static_cast<uint16_t>(rc_map.rcmap_throttle + 1),
-                     p.throttle_min_pwm, trim_unused, p.throttle_max_pwm);
+                     p.throttle_min_pwm, trim_unused, p.throttle_max_pwm,
+                     p.throttle_dz_pwm, p.throttle_reversed);
     readChannelRange(pm, static_cast<uint16_t>(rc_map.rcmap_roll + 1),
-                     p.roll_min_pwm, p.roll_trim_pwm, p.roll_max_pwm);
+                     p.roll_min_pwm, p.roll_trim_pwm, p.roll_max_pwm,
+                     p.roll_dz_pwm, p.roll_reversed);
     readChannelRange(pm, static_cast<uint16_t>(rc_map.rcmap_pitch + 1),
-                     p.pitch_min_pwm, p.pitch_trim_pwm, p.pitch_max_pwm);
+                     p.pitch_min_pwm, p.pitch_trim_pwm, p.pitch_max_pwm,
+                     p.pitch_dz_pwm, p.pitch_reversed);
     readChannelRange(pm, static_cast<uint16_t>(rc_map.rcmap_yaw + 1),
-                     p.yaw_min_pwm, p.yaw_trim_pwm, p.yaw_max_pwm);
+                     p.yaw_min_pwm, p.yaw_trim_pwm, p.yaw_max_pwm,
+                     p.yaw_dz_pwm, p.yaw_reversed);
 }
 
 } // namespace

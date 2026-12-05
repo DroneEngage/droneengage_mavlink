@@ -33,9 +33,10 @@ using namespace de::fcb::depilot;
 #define ASSERT_NEAR(val1, val2, tol) ASSERT_TRUE(std::abs((val1) - (val2)) <= (tol))
 
 // the documented stock values, spelled out for the expectations below:
-// throttle 1000..2000 (mid 1500), other channels 1000/1500/2000,
-// PILOT_SPEED_UP 2.5 m/s, PILOT_SPEED_DN 2.5 m/s, THR_DZ 100,
-// PILOT_Y_RATE 90 deg/s, ANGLE_MAX 30 deg
+// throttle 1000..2000 with RCn_DZ 30 at the bottom, roll/pitch/yaw
+// 1000/1500/2000 with RCn_DZ 20 around the trim, PILOT_SPD_UP 2.5 m/s,
+// PILOT_SPD_DN 2.5 m/s, THR_DZ 100, PILOT_Y_RATE 202.5 deg/s (the tests
+// pass 90 explicitly where the acceptance asks for it), ANGLE_MAX 30 deg
 static AltHoldStickParams stockParams ()
 {
     return ALT_HOLD_STICK_DEFAULTS;
@@ -44,15 +45,16 @@ static AltHoldStickParams stockParams ()
 
 bool test_climb_rate_maps_to_ardupilot_throttle_pwm ()
 {
-    std::cout << "Testing: PILOT_SPEED_UP=250 cm/s + THR_DZ=100 maps a 1.25 m/s climb to the ArduPilot stick PWM..." << std::endl;
+    std::cout << "Testing: PILOT_SPD_UP=2.5 m/s + THR_DZ=100 maps a 1.25 m/s climb to the ArduPilot stick PWM..." << std::endl;
 
     const AltHoldStickParams p = stockParams();
 
     // ArduPilot forward check: deadband top is mid stick + THR_DZ =
-    // 600 of 0..1000, so 1.25 m/s (half of 2.5 m/s) sits halfway
-    // between 1600 and 2000 us -> 1800
+    // 600 of 0..1000, so 1.25 m/s (half of 2.5 m/s) sits at control
+    // 800. The RCn_DZ=30 eats the bottom of the channel, so control
+    // 800 is 1030 + 0.8 * 970 = 1806
     const uint16_t pwm = throttlePwmForClimbRate(p, 1.25);
-    ASSERT_EQ(1800, pwm);
+    ASSERT_EQ(1806, pwm);
 
     // outside the dead zone: the PWM is above mid + dead zone
     const uint16_t deadband_top_pwm =
@@ -62,17 +64,19 @@ bool test_climb_rate_maps_to_ardupilot_throttle_pwm ()
     // and ArduPilot maps that PWM back to exactly 1.25 m/s
     ASSERT_NEAR(1.25, climbRateFromThrottlePwm(p, pwm), 0.001);
 
-    // inside the dead zone the stick stays at mid
-    ASSERT_EQ(1500, throttlePwmForClimbRate(p, 0.0));
-    ASSERT_NEAR(0.0, climbRateFromThrottlePwm(p, 1500), 0.001);
+    // a zero demand gives the control mid point: 1030 + 0.5 * 970 = 1515,
+    // which reads as 500 of 0..1000 - inside the THR_DZ dead zone
+    ASSERT_EQ(1515, throttlePwmForClimbRate(p, 0.0));
+    ASSERT_NEAR(0.0, climbRateFromThrottlePwm(p, 1515), 0.001);
 
     // full deflection reaches the speed limit, more saturates at the
     // channel end points
     ASSERT_EQ(2000, throttlePwmForClimbRate(p, 2.5));
     ASSERT_EQ(2000, throttlePwmForClimbRate(p, 9.0));
-    ASSERT_EQ(1000, throttlePwmForClimbRate(p, -2.5));
-    ASSERT_EQ(1000, throttlePwmForClimbRate(p, -9.0));
-    // a descend demand maps through PILOT_SPEED_DN
+    // a full descend demand lands at the top of the channel dead zone
+    ASSERT_EQ(1030, throttlePwmForClimbRate(p, -2.5));
+    ASSERT_EQ(1030, throttlePwmForClimbRate(p, -9.0));
+    // a descend demand maps through PILOT_SPD_DN
     ASSERT_NEAR(-1.25, climbRateFromThrottlePwm(p,
                     throttlePwmForClimbRate(p, -1.25)), 0.001);
 
@@ -85,18 +89,31 @@ bool test_yaw_rate_maps_to_ardupilot_yaw_pwm ()
 {
     std::cout << "Testing: PILOT_Y_RATE=90 deg/s maps a 45 deg/s yaw rate to the ArduPilot stick PWM..." << std::endl;
 
-    const AltHoldStickParams p = stockParams();
+    AltHoldStickParams p = stockParams();
+    p.pilot_yaw_rate_degs = 90.0; // explicit input - the stock default is 202.5
 
-    // 45 deg/s is half of PILOT_Y_RATE -> half stick -> 1750
-    ASSERT_EQ(1750, yawPwmForYawRate(p, 45.0));
-    // a left yaw (counter-clockwise) lands below the trim
-    ASSERT_EQ(1250, yawPwmForYawRate(p, -45.0));
+    // 45 deg/s is half of PILOT_Y_RATE -> half stick. The RCn_DZ=20
+    // dead zone sits around the trim, so the usable high side is
+    // 1520..2000 and half of it is 1760
+    ASSERT_EQ(1760, yawPwmForYawRate(p, 45.0));
+    // a left yaw (counter-clockwise) lands below the trim dead zone
+    ASSERT_EQ(1240, yawPwmForYawRate(p, -45.0));
     // neutral is the channel trim
     ASSERT_EQ(1500, yawPwmForYawRate(p, 0.0));
     // at and past the rate limit the stick saturates at the end points
     ASSERT_EQ(2000, yawPwmForYawRate(p, 90.0));
     ASSERT_EQ(2000, yawPwmForYawRate(p, 180.0));
     ASSERT_EQ(1000, yawPwmForYawRate(p, -180.0));
+
+    // ArduPilot reads that PWM back through norm_input_dz: 1760 is
+    // (1760 - 1520) / (2000 - 1520) = 0.5 -> 0.5 * 90 = 45 deg/s
+    ASSERT_NEAR(0.5, fractionFromStickPwm(p.yaw_min_pwm, p.yaw_trim_pwm,
+                                          p.yaw_max_pwm, p.yaw_dz_pwm,
+                                          p.yaw_reversed, 1760), 0.001);
+    // anything inside the dead zone reads as zero demand
+    ASSERT_NEAR(0.0, fractionFromStickPwm(p.yaw_min_pwm, p.yaw_trim_pwm,
+                                          p.yaw_max_pwm, p.yaw_dz_pwm,
+                                          p.yaw_reversed, 1510), 0.001);
 
     std::cout << "passed" << std::endl;
     return true;
@@ -109,21 +126,22 @@ bool test_lean_angle_maps_to_ardupilot_roll_pitch_pwm ()
 
     const AltHoldStickParams p = stockParams();
 
-    // 15 deg is half of ANGLE_MAX (30 deg) -> half stick -> 1750
-    ASSERT_EQ(1750, rollPwmForRollAngle(p, 15.0));
+    // 15 deg is half of ANGLE_MAX (30 deg) -> half of the usable stick
+    // span above the RCn_DZ=20 dead zone -> 1760
+    ASSERT_EQ(1760, rollPwmForRollAngle(p, 15.0));
     // a right roll is a positive angle and lands above the trim;
     // a left roll lands below it
     ASSERT_TRUE(rollPwmForRollAngle(p, 15.0) > 1500);
     ASSERT_TRUE(rollPwmForRollAngle(p, -15.0) < 1500);
-    ASSERT_EQ(1250, rollPwmForRollAngle(p, -15.0));
+    ASSERT_EQ(1240, rollPwmForRollAngle(p, -15.0));
 
     // a forward pitch (nose down) maps BELOW the trim - the ArduPilot
     // pitch channel maps high PWM to nose-up
     ASSERT_TRUE(pitchPwmForPitchAngle(p, 15.0) < 1500);
-    ASSERT_EQ(1250, pitchPwmForPitchAngle(p, 15.0));
+    ASSERT_EQ(1240, pitchPwmForPitchAngle(p, 15.0));
     // a backward pitch lands above the trim
     ASSERT_TRUE(pitchPwmForPitchAngle(p, -15.0) > 1500);
-    ASSERT_EQ(1750, pitchPwmForPitchAngle(p, -15.0));
+    ASSERT_EQ(1760, pitchPwmForPitchAngle(p, -15.0));
 
     // neutral on a zero demand, saturation at ANGLE_MAX
     ASSERT_EQ(1500, rollPwmForRollAngle(p, 0.0));
@@ -131,6 +149,73 @@ bool test_lean_angle_maps_to_ardupilot_roll_pitch_pwm ()
     ASSERT_EQ(2000, rollPwmForRollAngle(p, 30.0));
     ASSERT_EQ(2000, rollPwmForRollAngle(p, 90.0));
     ASSERT_EQ(1000, pitchPwmForPitchAngle(p, 30.0));
+
+    // and the FC reads 15 deg back from that PWM through norm_input_dz
+    ASSERT_NEAR(0.5, fractionFromStickPwm(p.roll_min_pwm, p.roll_trim_pwm,
+                                          p.roll_max_pwm, p.roll_dz_pwm,
+                                          p.roll_reversed,
+                                          rollPwmForRollAngle(p, 15.0)), 0.001);
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_rc_dead_zone_moves_the_usable_span ()
+{
+    std::cout << "Testing: a larger RCn_DZ moves the span start and a small demand still registers..." << std::endl;
+
+    AltHoldStickParams p = stockParams();
+    p.pilot_yaw_rate_degs = 90.0;
+    p.yaw_dz_pwm = 40;
+
+    // usable high side is now 1540..2000 - half stick is 1770
+    ASSERT_EQ(1770, yawPwmForYawRate(p, 45.0));
+    ASSERT_NEAR(45.0, 90.0 * fractionFromStickPwm(p.yaw_min_pwm, p.yaw_trim_pwm,
+                                                 p.yaw_max_pwm, p.yaw_dz_pwm,
+                                                 p.yaw_reversed, 1770), 0.01);
+    // a small demand lands just outside the dead zone and still
+    // registers: 4.5 deg/s -> 1540 + 0.05 * 460 = 1563 -> back to 4.5
+    const uint16_t small = yawPwmForYawRate(p, 4.5);
+    ASSERT_TRUE(small > 1540);
+    ASSERT_NEAR(4.5, 90.0 * fractionFromStickPwm(p.yaw_min_pwm, p.yaw_trim_pwm,
+                                                p.yaw_max_pwm, p.yaw_dz_pwm,
+                                                p.yaw_reversed, small), 0.01);
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_reversed_channels_mirror_the_demand ()
+{
+    std::cout << "Testing: RCn_REVERSED mirrors the stick demand like norm_input_dz / pwm_to_range_dz..." << std::endl;
+
+    AltHoldStickParams p = stockParams();
+    p.pilot_yaw_rate_degs = 90.0;
+    p.yaw_reversed = true;
+
+    // on a reversed yaw channel a 45 deg/s (clockwise) demand lands
+    // below the trim dead zone: 1480 - 0.5 * 480 = 1240, and
+    // norm_input_dz reads it back as +0.5 -> +45 deg/s
+    ASSERT_EQ(1240, yawPwmForYawRate(p, 45.0));
+    ASSERT_NEAR(0.5, fractionFromStickPwm(p.yaw_min_pwm, p.yaw_trim_pwm,
+                                          p.yaw_max_pwm, p.yaw_dz_pwm,
+                                          p.yaw_reversed, 1240), 0.001);
+
+    // same on a reversed pitch channel: a forward pitch demand still
+    // needs a nose-down fraction, which is +0.5 raw on the wire
+    p.pitch_reversed = true;
+    ASSERT_EQ(1760, pitchPwmForPitchAngle(p, 15.0));
+    ASSERT_NEAR(-0.5, fractionFromStickPwm(p.pitch_min_pwm, p.pitch_trim_pwm,
+                                           p.pitch_max_pwm, p.pitch_dz_pwm,
+                                           p.pitch_reversed, 1760), 0.001);
+
+    // a reversed throttle mirrors around the channel span: the 1.25 m/s
+    // demand is control 800 -> r_in 1806 -> pwm 2000 - 806 = 1194
+    p.throttle_reversed = true;
+    ASSERT_EQ(1194, throttlePwmForClimbRate(p, 1.25));
+    ASSERT_NEAR(1.25, climbRateFromThrottlePwm(p, 1194), 0.001);
 
     std::cout << "passed" << std::endl;
     return true;
@@ -207,6 +292,8 @@ int main ()
     RUN_TEST(test_climb_rate_maps_to_ardupilot_throttle_pwm);
     RUN_TEST(test_yaw_rate_maps_to_ardupilot_yaw_pwm);
     RUN_TEST(test_lean_angle_maps_to_ardupilot_roll_pitch_pwm);
+    RUN_TEST(test_rc_dead_zone_moves_the_usable_span);
+    RUN_TEST(test_reversed_channels_mirror_the_demand);
     RUN_TEST(test_pid_integral_uses_measured_dt);
     RUN_TEST(test_trim_stays_bounded);
 
