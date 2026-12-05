@@ -465,11 +465,13 @@ bool test_orientation_180_box_bug_reproduced ()
                       TRACKING_CAMERA_DIRECTION_FRONT, wx, wy);
 
     double ox = 0, oy = 0, w = 0, h = 0;
+    bool swapped = true;
     ASSERT_TRUE(trackingImageOffsetFromMessage(
         cmd, wx, wy, TRACKING_CAMERA_DIRECTION_FRONT,
-        /*from_registry*/ false, ox, oy, w, h));
+        /*from_registry*/ false, ox, oy, w, h, swapped));
     ASSERT_NEAR(ox, px, 1e-9);          // corrected position, not the raw box
     ASSERT_NEAR(oy, py, 1e-9);
+    ASSERT_FALSE(swapped);              // 180 keeps the sensor axes
 
     const GeoMountParams front =
         trackingMountPreset(TRACKING_CAMERA_DIRECTION_FRONT);
@@ -513,12 +515,14 @@ bool test_preset_mount_box_matches_deltas ()
         trackerWireDeltas(raw_x, raw_y, o, f == 1, dir, wx, wy);
 
         double ox = 0, oy = 0, w = 0, h = 0;
+        bool swapped = true;
         ASSERT_TRUE(trackingImageOffsetFromMessage(
-            cmd, wx, wy, dir, /*from_registry*/ false, ox, oy, w, h));
+            cmd, wx, wy, dir, /*from_registry*/ false, ox, oy, w, h, swapped));
         ASSERT_NEAR(ox, px, 1e-9);
         ASSERT_NEAR(oy, py, 1e-9);
-        ASSERT_NEAR(w, 0.10, 1e-9);
+        ASSERT_NEAR(w, 0.10, 1e-9);     // square box: swap-invariant
         ASSERT_NEAR(h, 0.10, 1e-9);
+        ASSERT_FALSE(swapped);          // no `o` on the wire -> no swap
 
         // the bearing from the box message equals the deltas' bearing
         const GeoMountParams mount = trackingMountPreset(dir);
@@ -556,11 +560,13 @@ bool test_registry_mount_box_no_double_rotation ()
                       TRACKING_CAMERA_DIRECTION_FRONT, wx, wy);
 
     double ox = 0, oy = 0, w = 0, h = 0;
+    bool swapped = true;
     ASSERT_TRUE(trackingImageOffsetFromMessage(
         cmd, wx, wy, TRACKING_CAMERA_DIRECTION_FRONT,
-        /*from_registry*/ true, ox, oy, w, h));
+        /*from_registry*/ true, ox, oy, w, h, swapped));
     ASSERT_NEAR(ox, raw_x, 1e-9);        // the raw box, not the deltas
     ASSERT_NEAR(oy, raw_y, 1e-9);
+    ASSERT_FALSE(swapped);               // the raw box stays in sensor axes
 
     // mount roll 180 on the raw centre lands on the mount-frame position;
     // the tracker-corrected value through the same mount would rotate twice
@@ -585,18 +591,200 @@ bool test_registry_mount_box_no_double_rotation ()
     const nlohmann::json no_box = nlohmann::json::object();
     ASSERT_TRUE(trackingImageOffsetFromMessage(
         no_box, wx, wy, TRACKING_CAMERA_DIRECTION_FRONT,
-        /*from_registry*/ true, ox, oy, w, h));
+        /*from_registry*/ true, ox, oy, w, h, swapped));
     ASSERT_NEAR(ox, px, 1e-9);
 
     // direction NONE: the deltas are unusable, the box centre is the
     // last-resort position; without a box there is no position at all
     ASSERT_TRUE(trackingImageOffsetFromMessage(
         cmd, wx, wy, TRACKING_CAMERA_DIRECTION_NONE,
-        /*from_registry*/ false, ox, oy, w, h));
+        /*from_registry*/ false, ox, oy, w, h, swapped));
     ASSERT_NEAR(ox, raw_x, 1e-9);
+    ASSERT_FALSE(swapped);               // raw box centre: sensor axes
     ASSERT_FALSE(trackingImageOffsetFromMessage(
         no_box, wx, wy, TRACKING_CAMERA_DIRECTION_NONE,
-        /*from_registry*/ false, ox, oy, w, h));
+        /*from_registry*/ false, ox, oy, w, h, swapped));
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+// ---------------------------------------------------------------------
+// MV-0057: the deltas live in the corrected frame. For camera_orientation
+// 90/270 (wire `o`) the corrected x axis is the raw sensor vertical, so
+// the sensor vfov spans it - and the box size follows the offset frame.
+
+/// the camera FOV the geometry must use for a resolved offset: swapped
+/// axes -> the corrected x axis spans the sensor vfov (the same swap
+/// CTrackingManager::onTrackMessage applies)
+static GeoCameraParams fovForOffset (const GeoCameraParams& cam,
+                                     const bool swapped)
+{
+    GeoCameraParams c = cam;
+    if (swapped) std::swap(c.hfov_deg, c.vfov_deg);
+    return c;
+}
+
+bool test_orientation_wire_field ()
+{
+    std::cout << "Testing: `o` wire field parse" << std::endl;
+
+    ASSERT_TRUE(trackingOrientationFromMessage(nlohmann::json::object()) == 0);
+    ASSERT_TRUE(trackingOrientationFromMessage({{"o", 1}}) == 1);
+    ASSERT_TRUE(trackingOrientationFromMessage({{"o", 3}}) == 3);
+    ASSERT_TRUE(trackingOrientationFromMessage({{"o", 5}}) == 0);   // out of range
+    ASSERT_TRUE(trackingOrientationFromMessage({{"o", "x"}}) == 0); // malformed
+    ASSERT_TRUE(trackingOrientationFromMessage({{"o", 1.5}}) == 0); // non-integer
+
+    ASSERT_TRUE(trackingOrientationSwapsAxes(1));    // 90 deg
+    ASSERT_TRUE(trackingOrientationSwapsAxes(3));    // 270 deg
+    ASSERT_FALSE(trackingOrientationSwapsAxes(0));
+    ASSERT_FALSE(trackingOrientationSwapsAxes(2));   // 180 keeps the axes
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+bool test_orientation_90_angle_bug_reproduced ()
+{
+    std::cout << "Testing: orientation 90 + preset mount - the FOV axis bug" << std::endl;
+
+    // default FOV 62.2 x 48.8, camera_orientation 90 on a front preset:
+    // the tracker stamps `o`=1 and the deltas are in the corrected
+    // frame. The corrected x axis is the raw sensor vertical - it spans
+    // the 48.8 deg vfov, but the pre-fix read applied the 62.2 deg
+    // hfov: a corrected x offset of 0.25 read as ~16.8 deg instead of
+    // ~12.8 deg (the numbers the bug report measured)
+    const double px = 0.25, py = 0.0;
+    double raw_x, raw_y;
+    mountToRawOffset(px, py, 1, false, raw_x, raw_y);
+
+    const nlohmann::json cmd =
+        {{"box", trackerBoxAround(raw_x, raw_y, 0.10, 0.10)}, {"o", 1}};
+    double wx, wy;
+    trackerWireDeltas(raw_x, raw_y, 1, false,
+                      TRACKING_CAMERA_DIRECTION_FRONT, wx, wy);
+
+    double ox = 0, oy = 0, w = 0, h = 0;
+    bool swapped = false;
+    ASSERT_TRUE(trackingImageOffsetFromMessage(
+        cmd, wx, wy, TRACKING_CAMERA_DIRECTION_FRONT,
+        /*from_registry*/ false, ox, oy, w, h, swapped));
+    ASSERT_TRUE(swapped);
+    ASSERT_NEAR(ox, px, 1e-9);
+    ASSERT_NEAR(oy, py, 1e-9);
+
+    const GeoMountParams front =
+        trackingMountPreset(TRACKING_CAMERA_DIRECTION_FRONT);
+    const TrackingBearing buggy =       // the pre-fix read: hfov on x
+        offsetToBearing(ox, oy, DEFAULT_CAM, front, 0.0, 0.0);
+    const TrackingBearing fixed =
+        offsetToBearing(ox, oy, fovForOffset(DEFAULT_CAM, swapped),
+                        front, 0.0, 0.0);
+    ASSERT_TRUE(buggy.ok && fixed.ok);
+    ASSERT_NEAR(buggy.azimuth_deg, 16.8, 0.1);   // hfov on the sensor height
+    ASSERT_NEAR(fixed.azimuth_deg, 12.8, 0.1);   // vfov - the physical axis
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+bool test_rotated_preset_bearing_matches_physical_ray ()
+{
+    std::cout << "Testing: preset bearing = the physical camera ray" << std::endl;
+
+    // the physical check: a camera_orientation index o IS a sensor roll
+    // of -90*o on the mount. The reference rolls the raw sensor ray
+    // through the mount; the deltas path with the FOV swap must give
+    // the same bearing
+    const double px = 0.25, py = 0.10;
+    const int orientations[] = {0, 1, 2, 3};
+
+    for (const int o : orientations)
+    {
+        double raw_x, raw_y;
+        mountToRawOffset(px, py, o, false, raw_x, raw_y);
+
+        const nlohmann::json cmd =
+            {{"box", trackerBoxAround(raw_x, raw_y, 0.10, 0.20)}, {"o", o}};
+        double wx, wy;
+        trackerWireDeltas(raw_x, raw_y, o, false,
+                          TRACKING_CAMERA_DIRECTION_FRONT, wx, wy);
+
+        double ox = 0, oy = 0, w = 0, h = 0;
+        bool swapped = true;
+        ASSERT_TRUE(trackingImageOffsetFromMessage(
+            cmd, wx, wy, TRACKING_CAMERA_DIRECTION_FRONT,
+            /*from_registry*/ false, ox, oy, w, h, swapped));
+        ASSERT_TRUE(swapped == ((o == 1) || (o == 3)));
+        ASSERT_NEAR(ox, px, 1e-9);
+        ASSERT_NEAR(oy, py, 1e-9);
+
+        const GeoMountParams mount =
+            trackingMountPreset(TRACKING_CAMERA_DIRECTION_FRONT);
+        const TrackingBearing fixed = offsetToBearing(
+            ox, oy, fovForOffset(DEFAULT_CAM, swapped), mount, 0.0, 0.0);
+
+        // reference: the raw sensor offset through the raw FOV on the
+        // physically rolled mount
+        GeoMountParams rolled = mount;
+        rolled.roll_deg = -90.0 * o;
+        const TrackingBearing physical = offsetToBearing(
+            raw_x, raw_y, DEFAULT_CAM, rolled, 0.0, 0.0);
+
+        ASSERT_TRUE(fixed.ok && physical.ok);
+        ASSERT_NEAR(fixed.azimuth_deg,   physical.azimuth_deg,   1e-9);
+        ASSERT_NEAR(fixed.elevation_deg, physical.elevation_deg, 1e-9);
+    }
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+bool test_box_size_follows_offset_frame ()
+{
+    std::cout << "Testing: box size is in the same frame as the offset" << std::endl;
+
+    // a preset mount reads the position from the deltas (corrected
+    // frame): the box size must be in the same frame - a raw w=0.10,
+    // h=0.20 rect is 0.20 wide in the corrected view of a 90 deg camera
+    double raw_x, raw_y;
+    mountToRawOffset(0.15, -0.10, 1, false, raw_x, raw_y);
+    const nlohmann::json cmd =
+        {{"box", trackerBoxAround(raw_x, raw_y, 0.10, 0.20)}, {"o", 1}};
+    double wx, wy;
+    trackerWireDeltas(raw_x, raw_y, 1, false,
+                      TRACKING_CAMERA_DIRECTION_FRONT, wx, wy);
+
+    double ox = 0, oy = 0, w = 0, h = 0;
+    bool swapped = false;
+    ASSERT_TRUE(trackingImageOffsetFromMessage(
+        cmd, wx, wy, TRACKING_CAMERA_DIRECTION_FRONT,
+        /*from_registry*/ false, ox, oy, w, h, swapped));
+    ASSERT_TRUE(swapped);
+    ASSERT_NEAR(w, 0.20, 1e-9);     // raw height -> corrected width
+    ASSERT_NEAR(h, 0.10, 1e-9);
+
+    // orientation 0: the box size passes through unchanged
+    const nlohmann::json cmd0 =
+        {{"box", trackerBoxAround(0.15, -0.10, 0.10, 0.20)}, {"o", 0}};
+    trackerWireDeltas(0.15, -0.10, 0, false,
+                      TRACKING_CAMERA_DIRECTION_FRONT, wx, wy);
+    ASSERT_TRUE(trackingImageOffsetFromMessage(
+        cmd0, wx, wy, TRACKING_CAMERA_DIRECTION_FRONT,
+        /*from_registry*/ false, ox, oy, w, h, swapped));
+    ASSERT_FALSE(swapped);
+    ASSERT_NEAR(w, 0.10, 1e-9);
+    ASSERT_NEAR(h, 0.20, 1e-9);
+
+    // a registry mount reads the raw box: the size stays in sensor
+    // axes even when `o` stamps a rotated tracker
+    ASSERT_TRUE(trackingImageOffsetFromMessage(
+        cmd, wx, wy, TRACKING_CAMERA_DIRECTION_FRONT,
+        /*from_registry*/ true, ox, oy, w, h, swapped));
+    ASSERT_FALSE(swapped);
+    ASSERT_NEAR(w, 0.10, 1e-9);
+    ASSERT_NEAR(h, 0.20, 1e-9);
 
     std::cout << "passed" << std::endl;
     return true;
@@ -622,6 +810,10 @@ int main ()
     if (!test_orientation_180_box_bug_reproduced()) ++failures;
     if (!test_preset_mount_box_matches_deltas()) ++failures;
     if (!test_registry_mount_box_no_double_rotation()) ++failures;
+    if (!test_orientation_wire_field()) ++failures;
+    if (!test_orientation_90_angle_bug_reproduced()) ++failures;
+    if (!test_rotated_preset_bearing_matches_physical_ray()) ++failures;
+    if (!test_box_size_follows_offset_frame()) ++failures;
 
     if (failures == 0)
     {

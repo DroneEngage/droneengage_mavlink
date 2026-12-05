@@ -214,9 +214,11 @@ void CTrackingManager::onTrackMessage(const Json_de &cmd, const double x, const 
   // direction preset cannot express sensor rotation, so the position
   // comes from the deltas and the box supplies only the size
   double offset_x, offset_y, box_w = 0.0, box_h = 0.0;
+  bool fov_axes_swapped = false;
   if (!trackingImageOffsetFromMessage(cmd, x, yz, m_tracking_camera_direction,
                                       camera.from_registry,
-                                      offset_x, offset_y, box_w, box_h)) {
+                                      offset_x, offset_y, box_w, box_h,
+                                      fov_axes_swapped)) {
     return;
   }
 
@@ -225,8 +227,15 @@ void CTrackingManager::onTrackMessage(const Json_de &cmd, const double x, const 
   const mavlink_attitude_t &att =
       mavlinksdk::CVehicle::getInstance().getMsgAttitude();
 
+  // MV-0057: a corrected-frame offset from a 90/270 deg camera measures
+  // x along the raw image height - the sensor vfov spans it, not the hfov
+  de::geo::GeoCameraParams cam = camera.camera;
+  if (fov_axes_swapped) {
+    std::swap(cam.hfov_deg, cam.vfov_deg);
+  }
+
   const TrackingBearing bearing = offsetToBearing(
-      offset_x, offset_y, camera.camera, camera.mount, att.roll, att.pitch);
+      offset_x, offset_y, cam, camera.mount, att.roll, att.pitch);
   if (!bearing.ok) {
     return;
   }

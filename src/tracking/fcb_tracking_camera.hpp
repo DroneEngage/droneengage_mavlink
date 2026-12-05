@@ -33,6 +33,15 @@
  *  cannot express sensor rotation, so the deltas carry the position and
  *  the box supplies only the size.
  *
+ *  The FOV axis rule (MV-0057): the FOV applied to an offset must be
+ *  measured in the same frame as the offset. The deltas live in the
+ *  corrected frame - for camera_orientation 90/270 (wire `o`) the
+ *  corrected x axis is the raw sensor vertical, so the sensor vfov
+ *  spans it, not the hfov. The deltas path then reports
+ *  fov_axes_swapped and hands the box size back in the corrected frame
+ *  (w/h exchanged); the raw box centre a registry mount uses stays in
+ *  sensor axes.
+ *
  *  Pure header: no bus, no module state - unit-testable standalone.
  */
 
@@ -259,8 +268,31 @@ namespace tracking
     }
 
     /**
+     * @brief the camera_orientation index the tracker stamped on 1043
+     *  (`o` - the DEF_TRACK_ORIENTATION_DEG_* value the deltas were
+     *  corrected with: 0,1,2,3 for 0,90,180,270 deg; de_tracker
+     *  camera_orientation.hpp). Absent or malformed -> 0: an old
+     *  tracker keeps the unswapped-axes behaviour.
+     */
+    inline uint8_t trackingOrientationFromMessage (const nlohmann::json& cmd)
+    {
+        if (!cmd.contains("o") || !cmd["o"].is_number_integer()) return 0;
+        const int orientation = cmd["o"].get<int>();
+        return ((orientation >= 0) && (orientation <= 3))
+                 ? static_cast<uint8_t>(orientation) : 0;
+    }
+
+    /// true when the corrected frame swaps the sensor axes: orientation
+    /// index 1 (90 deg) and 3 (270 deg) put the raw image height on the
+    /// corrected x axis - a corrected x offset spans the sensor vfov
+    inline bool trackingOrientationSwapsAxes (const uint8_t orientation)
+    {
+        return (orientation == 1) || (orientation == 3);
+    }
+
+    /**
      * @brief resolve the image offset for the geometry (MV-0050 frame
-     *  rule).
+     *  rule, MV-0057 FOV axis rule).
      *
      *  - a registry mount owns the whole camera attitude including the
      *    sensor roll: the raw box centre is the right input and no
@@ -272,11 +304,22 @@ namespace tracking
      *    -> the box centre as a last resort; a registry stream without
      *    a box -> deltas (an old tracker).
      *
+     *  The deltas live in the corrected frame. For camera_orientation
+     *  90/270 (wire `o`) the corrected x axis is the raw sensor
+     *  vertical: fov_axes_swapped is set so the caller applies the
+     *  sensor vfov to offset_x and the hfov to offset_y, and the box
+     *  size is exchanged into the same frame. A raw box centre
+     *  (registry mount, or the direction-NONE fallback) stays in
+     *  sensor axes - no swap.
+     *
      * @param cmd           the 1043 message
      * @param wire_x,wire_y the `t` deltas as received
      * @param direction     last known direction b
      * @param from_registry the resolved source came from the registry
      *                      (TrackingCameraSource::from_registry)
+     * @param fov_axes_swapped  out: the resolved offset is in the
+     *                      corrected frame with the sensor axes swapped
+     *                      - apply cam.vfov to x and cam.hfov to y
      * @return false when no usable position exists
      */
     inline bool trackingImageOffsetFromMessage (
@@ -285,8 +328,10 @@ namespace tracking
         const uint8_t direction,
         const bool from_registry,
         double& offset_x, double& offset_y,
-        double& box_w, double& box_h)
+        double& box_w, double& box_h,
+        bool& fov_axes_swapped)
     {
+        fov_axes_swapped = false;
         const bool have_box =
             trackingBoxFromMessage(cmd, offset_x, offset_y, box_w, box_h);
         if (from_registry && have_box) return true;
@@ -294,6 +339,11 @@ namespace tracking
         if (trackingImageOffsetFromDeltas(wire_x, wire_y, direction,
                                         offset_x, offset_y))
         {
+            if (trackingOrientationSwapsAxes(trackingOrientationFromMessage(cmd)))
+            {
+                fov_axes_swapped = true;
+                std::swap(box_w, box_h);   // the box is in raw sensor axes
+            }
             return true;
         }
         return have_box;
