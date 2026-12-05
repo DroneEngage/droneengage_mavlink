@@ -32,3 +32,26 @@ void CTrackerLogic::onStatusChanged(const int status, const uint8_t tracking_cam
 
   m_tracking_camera_direction = tracking_camera_direction;
 }
+
+void CTrackerLogic::onTrackBearing(const TrackingBearing &bearing, const double box_width, const double box_height) {
+  // base behaviour: store the latest cue - the concrete behaviours that
+  // consume it land in the follow-up tasks (down/front/up mounts)
+  m_last_bearing = bearing;
+  m_last_box_width = box_width;
+  m_last_box_height = box_height;
+}
+
+void CTrackerLogic::onTrackingCameraChanged(const TrackingCameraSource &camera) {
+#ifdef DEBUG
+  std::cout << _INFO_CONSOLE_BOLD_TEXT
+            << "onTrackingCameraChanged:" << _LOG_CONSOLE_BOLD_TEXT
+            << camera.key << _NORMAL_CONSOLE_TEXT_ << std::endl;
+#endif
+
+  m_tracking_camera = camera;
+  resetControllers();
+}
+
+void CTrackerLogic::resetControllers() {
+  // base class owns no controllers
+}

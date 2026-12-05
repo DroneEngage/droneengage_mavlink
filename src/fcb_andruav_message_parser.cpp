@@ -956,7 +956,7 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
 
     std::cout << cmd.dump() << std::endl;
 
-    float x_ratio, yz_ratio;
+    float x_ratio = 0.0f, yz_ratio = 0.0f;
     for (const auto &target_item : cmd["t"]) {
       x_ratio = target_item["x"].get<double>();
 
@@ -966,6 +966,9 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       } 
     }
     de::fcb::depilot::CDEPilotTracking::getInstance().processTrackingData(x_ratio, yz_ratio);
+    // MV-0033: `cam`/`box` ride on the same message - resolve the camera
+    // mount and feed the level-frame bearing to the tracker logic
+    m_tracking_manager.onTrackMessage(cmd, x_ratio, yz_ratio);
   } break;
 
   case TYPE_AndruavMessage_TrackingTarget_STATUS: {
@@ -975,8 +978,11 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       const int status= cmd["a"].get<int>();
       const uint8_t tracking_camera_direction= cmd["b"].get<int>();
       const bool ai_priority= cmd["c"].get<bool>();
-      
-      m_tracking_manager.onStatusChanged(status, tracking_camera_direction, ai_priority);
+      const std::string tracking_cam_id =
+          (cmd.contains("cam") && cmd["cam"].is_string())
+              ? cmd["cam"].get<std::string>() : std::string();
+
+      m_tracking_manager.onStatusChanged(status, tracking_camera_direction, ai_priority, tracking_cam_id);
   } break;
 
   case TYPE_AndruavMessage_PRECLAND_TARGET: {

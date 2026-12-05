@@ -709,6 +709,14 @@
         "tracking": {
             "auto_enable_on_detection":false,
             "tracking_timeout_us": 5000000,
+            // MV-0033: per-unit cam_id table (the same file
+            // geo_projection.camera_registry uses; a tracking-level key
+            // wins over the geo_projection one). With no registry the
+            // direction field b drives a legacy preset mount with
+            // default_*_deg as its FOV.
+            // "camera_registry": "camera_registry.json",
+            "default_hfov_deg": 62.2,
+            "default_vfov_deg": 48.8,
             "quad": {
                 "loose_altitude": false,
                 // NOTE: forward.* values are seeded from the old (pre-refactor) quad tracking

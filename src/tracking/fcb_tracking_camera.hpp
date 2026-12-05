@@ -1,0 +1,209 @@
+#ifndef FCB_TRACKING_CAMERA_H_
+#define FCB_TRACKING_CAMERA_H_
+
+/**
+ * @file fcb_tracking_camera.hpp
+ * @brief bus-free camera resolution for tracking (MV-0033): turns the
+ *  `cam` id the tracker stamps on 1043/1044 into the intrinsics and mount
+ *  the geometry unit (fcb_tracking_geometry.hpp) needs.
+ *
+ *  Resolution order:
+ *   1. `cam` names an entry in the per-unit camera registry (de_common
+ *      de_libs/camera_registry.hpp - the same table geo_projection uses):
+ *      intrinsics and mount come from that entry.
+ *   2. no `cam`, no registry, or an unknown cam_id: a legacy preset from
+ *      the direction field b (front = pitch 0, back = yaw 180,
+ *      down = pitch -90, up = pitch +90) with a default FOV from the
+ *      config - an old de_tracker keeps working unchanged.
+ *
+ *  TrackingCameraSource::key identifies "what drives the geometry" - the
+ *  manager compares it between messages: a different key means the mount
+ *  changed and the controllers reset. A registry hit keys on the cam_id;
+ *  a preset keys on the direction (plus the unresolved cam_id when one
+ *  was sent, so a cam switch between two unknown cameras still resets).
+ *
+ *  Wire helpers recover the image offset the geometry wants (camera
+ *  frame, x right, y down, centred -0.5..0.5): the `box` field carries
+ *  the tracked rectangle [x,y,w,h] top-left 0..1; without it the wire
+ *  deltas in `t` are inverted by direction (the tracker already
+ *  re-mapped them per mount, see de_tracker tracker_main.cpp).
+ *
+ *  Pure header: no bus, no module state - unit-testable standalone.
+ */
+
+#include <algorithm>
+#include <map>
+#include <string>
+
+#include "../de_common/de_databus/messages.hpp"
+#include "../de_common/de_libs/camera_registry.hpp"
+#include "../de_common/de_libs/geo_projection.hpp"
+#include "../de_common/helpers/json_nlohmann.hpp"
+
+namespace de
+{
+namespace fcb
+{
+namespace tracking
+{
+
+    /// the camera+mount a tracking stream currently resolves to
+    struct TrackingCameraSource
+    {
+        bool ok = false;
+        /// true when intrinsics+mount came from a registry entry
+        bool from_registry = false;
+        /// cam_id on the wire ("" when none was sent)
+        std::string cam_id;
+        /// identity of the resolved source - a change means a new mount
+        std::string key;
+        de::geo::GeoCameraParams camera;
+        de::geo::GeoMountParams  mount;
+    };
+
+    /// legacy mount preset for a TRACKING_CAMERA_DIRECTION_* value;
+    /// unknown/none falls back to front (the tracker's default direction)
+    inline de::geo::GeoMountParams trackingMountPreset (const uint8_t direction)
+    {
+        de::geo::GeoMountParams mount;
+        switch (direction)
+        {
+            case TRACKING_CAMERA_DIRECTION_FRONT: mount.pitch_deg =   0.0; break;
+            case TRACKING_CAMERA_DIRECTION_BACK:  mount.yaw_deg   = 180.0;
+                                                  mount.pitch_deg =   0.0; break;
+            case TRACKING_CAMERA_DIRECTION_DOWN:  mount.pitch_deg = -90.0; break;
+            case TRACKING_CAMERA_DIRECTION_UP:    mount.pitch_deg =  90.0; break;
+            default:                              mount.pitch_deg =   0.0; break;
+        }
+        return mount;
+    }
+
+    /// registry entry -> source: hfov from the stored value or fx, vfov
+    /// from fy, k1/k2 from the first OpenCV distortion coefficients
+    /// (same mapping geo_projector_core::entryFromRegistry applies)
+    inline TrackingCameraSource trackingCameraFromRegistry (
+        const std::string& cam_id, const de::camera::CameraRegistryEntry& entry)
+    {
+        TrackingCameraSource source;
+        source.ok = true;
+        source.from_registry = true;
+        source.cam_id = cam_id;
+        source.key = "cam:" + cam_id;
+        source.camera.hfov_deg = entry.hfovDeg();
+        source.camera.vfov_deg = entry.vfovDeg();
+        if (entry.distortion.size() > 0) source.camera.k1 = entry.distortion[0];
+        if (entry.distortion.size() > 1) source.camera.k2 = entry.distortion[1];
+        source.mount.pitch_deg = entry.mount_pitch_deg;
+        source.mount.yaw_deg   = entry.mount_yaw_deg;
+        source.mount.roll_deg  = entry.mount_roll_deg;
+        return source;
+    }
+
+    /// direction preset -> source: default FOV camera on the legacy mount
+    inline TrackingCameraSource trackingCameraPreset (
+        const uint8_t direction, const std::string& cam_id,
+        const de::geo::GeoCameraParams& default_cam)
+    {
+        TrackingCameraSource source;
+        source.ok = true;
+        source.from_registry = false;
+        source.cam_id = cam_id;
+        source.key = "preset:" + std::to_string(direction)
+                   + (cam_id.empty() ? std::string() : ":" + cam_id);
+        source.camera = default_cam;
+        source.mount = trackingMountPreset(direction);
+        return source;
+    }
+
+    /**
+     * @brief resolve the camera+mount for one tracking message.
+     * @param cam_id      `cam` field value ("" when absent)
+     * @param direction   last known direction b
+     * @param cameras     registry table (CCameraRegistry::cameras()) or
+     *                    nullptr when no registry is configured
+     * @param default_cam default FOV used by the preset path
+     */
+    inline TrackingCameraSource resolveTrackingCamera (
+        const std::string& cam_id, const uint8_t direction,
+        const std::map<std::string, de::camera::CameraRegistryEntry>* cameras,
+        const de::geo::GeoCameraParams& default_cam)
+    {
+        if (!cam_id.empty() && (cameras != nullptr))
+        {
+            const auto it = cameras->find(cam_id);
+            if (it != cameras->end())
+            {
+                return trackingCameraFromRegistry(cam_id, it->second);
+            }
+        }
+        return trackingCameraPreset(direction, cam_id, default_cam);
+    }
+
+    /**
+     * @brief parse the `box` field of 1043: [x,y,w,h] normalized,
+     *  top-left, 0..1 -> image offset of the box centre (camera frame,
+     *  x right, y down, -0.5..0.5) plus the box size (0..1).
+     * @return false when the field is absent or malformed
+     */
+    inline bool trackingBoxFromMessage (
+        const nlohmann::json& cmd,
+        double& offset_x, double& offset_y, double& box_w, double& box_h)
+    {
+        if (!cmd.contains("box") || !cmd["box"].is_array()) return false;
+        const nlohmann::json& box = cmd["box"];
+        if (box.size() < 4) return false;
+        for (size_t i = 0; i < 4; ++i)
+        {
+            if (!box[i].is_number()) return false;
+        }
+
+        const auto c01 = [](const double v) { return std::clamp(v, 0.0, 1.0); };
+        const double x = c01(box[0].get<double>());
+        const double y = c01(box[1].get<double>());
+        box_w = c01(box[2].get<double>());
+        box_h = c01(box[3].get<double>());
+
+        offset_x = std::clamp(x + box_w * 0.5 - 0.5, -0.5, 0.5);
+        offset_y = std::clamp(y + box_h * 0.5 - 0.5, -0.5, 0.5);
+        return true;
+    }
+
+    /**
+     * @brief invert the per-direction mapping de_tracker applies to the
+     *  wire deltas in `t` to recover the image offset (camera frame,
+     *  x right, y down):
+     *    front  wire_x = +img_x, wire_y = -img_y
+     *    back   wire_x = -img_x, wire_y = +img_y
+     *    down   wire_x = +img_x, wire_y = +img_y
+     *    up     wire_x = +img_x, wire_y = -img_y
+     * @return false for TRACKING_CAMERA_DIRECTION_NONE (de_tracker sends
+     *  nothing then); unknown values fall back to the front mapping
+     */
+    inline bool trackingImageOffsetFromDeltas (
+        const double wire_x, const double wire_y, const uint8_t direction,
+        double& offset_x, double& offset_y)
+    {
+        if (direction == TRACKING_CAMERA_DIRECTION_NONE) return false;
+
+        offset_x = wire_x;
+        switch (direction)
+        {
+            case TRACKING_CAMERA_DIRECTION_BACK:
+                offset_x = -wire_x;
+                offset_y =  wire_y;
+                break;
+            case TRACKING_CAMERA_DIRECTION_DOWN:
+                offset_y =  wire_y;
+                break;
+            default:    // front, up and unknown share the front mapping
+                offset_y = -wire_y;
+                break;
+        }
+        return true;
+    }
+
+} // namespace tracking
+} // namespace fcb
+} // namespace de
+
+#endif

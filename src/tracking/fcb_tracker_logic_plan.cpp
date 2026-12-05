@@ -22,18 +22,22 @@ void CTrackerPlanLogic::onStatusChanged(const int status, const uint8_t tracking
   case TrackingTarget_STATUS_TRACKING_LOST:
   case TrackingTarget_STATUS_TRACKING_ENABLED:
   case TrackingTarget_STATUS_TRACKING_STOPPED:
-    m_forward_pid_x.reset();
-    m_forward_pid_yz.reset();
-    m_forward_last_x_for_rate = 0.0;
-    m_forward_last_yz_for_rate = 0.0;
-    m_forward_last_rate_time = 0;
-    m_forward_current_rate_x = 0.0;
-    m_forward_current_rate_yz = 0.0;
+    resetControllers();
     break;
 
   default:
     break;
   }
+}
+
+void CTrackerPlanLogic::resetControllers() {
+  m_forward_pid_x.reset();
+  m_forward_pid_yz.reset();
+  m_forward_last_x_for_rate = 0.0;
+  m_forward_last_yz_for_rate = 0.0;
+  m_forward_last_rate_time = 0;
+  m_forward_current_rate_x = 0.0;
+  m_forward_current_rate_yz = 0.0;
 }
 
 void CTrackerPlanLogic::readConfigParameters() {

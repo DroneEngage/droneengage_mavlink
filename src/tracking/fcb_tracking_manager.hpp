@@ -1,10 +1,14 @@
 #ifndef FCB_TRACKING_MANAGER_H_
 #define FCB_TRACKING_MANAGER_H_
 
+#include <string>
+
 #include "../de_common/de_databus/messages.hpp"
+#include "../de_common/de_libs/camera_registry.hpp"
 
 #include "fcb_tracker_logic_plan.hpp"
 #include "fcb_tracker_logic_quad.hpp"
+#include "fcb_tracking_camera.hpp"
 
 #include "../de_common/helpers/json_nlohmann.hpp"
 using Json_de = nlohmann::json;
@@ -33,17 +37,28 @@ public:
 public:
   void init();
   void onTrack(const double x, const double yz);
-  void onStatusChanged(const int status, const uint8_t tracking_camera_direction, const bool ai_priority);
+  /**
+   * New entry point for 1043 (MV-0033): resolves `cam`/`box` from the
+   * wire message, updates the mount on a cam change and feeds the
+   * level-frame bearing plus box size to the tracker logic. Runs beside
+   * the legacy onTrack(x, yz) path.
+   */
+  void onTrackMessage(const Json_de &cmd, const double x, const double yz);
+  /// cam_id is the `cam` field of 1044 ("" when absent - the direction
+  /// preset applies then, which keeps old trackers working)
+  void onStatusChanged(const int status, const uint8_t tracking_camera_direction, const bool ai_priority, const std::string &cam_id = "");
   void reloadParametersIfConfigChanged();
 
 public:
   inline int getTrackingStatus() const { return m_tracking_status; }
 
 private:
-  void readConfigParameters()
-  {
-    // can be used to load settings if needed.
-  };
+  void readConfigParameters();
+
+  /// resolve cam_id -> registry mount or direction preset; on a key
+  /// change the tracker logic gets the new source and its controllers
+  /// reset
+  void updateTrackingCamera(const std::string &cam_id);
 
   CTrackerLogic &getTracker();
 
@@ -52,6 +67,17 @@ private:
   bool m_object_detected = false;
 
   TRACKING_TYPE m_tracking_type = TRACKING_STANDING;
+
+  // MV-0033: camera resolution state. The registry path and the default
+  // FOV come from de_pilot.tracking (camera_registry,
+  // default_hfov_deg/default_vfov_deg; the geo_projection block supplies
+  // the fallback values).
+  uint8_t m_tracking_camera_direction = TRACKING_CAMERA_DIRECTION_FRONT;
+  de::camera::CCameraRegistry m_camera_registry;
+  bool m_camera_registry_loaded = false;
+  std::string m_camera_registry_path;
+  de::geo::GeoCameraParams m_default_camera;
+  std::string m_active_camera_key;
 
   int m_tracking_status = TrackingTarget_STATUS_TRACKING_STOPPED;
   CTrackerPlanLogic &m_tracker_plan_logic = CTrackerPlanLogic::getInstance();

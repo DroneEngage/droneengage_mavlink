@@ -35,6 +35,9 @@ public:
   
   void onTrack(const double x, const double yz) override;
 
+  /// a camera/mount change drops all PID and rate-tracking state
+  void resetControllers() override { resetTrackerCopterStatus(); }
+
   
 public:
   void readConfigParameters() override;
