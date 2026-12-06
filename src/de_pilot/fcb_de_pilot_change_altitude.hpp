@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include "fcb_de_pilot_operation_base.hpp"
+#include "fcb_de_pilot_altitude_logic.hpp"
 #include "advanced_pid_controller.hpp"
 
 namespace de {
@@ -23,6 +24,7 @@ public:
 private:
     CDEPilotChangeAltitude() 
         : m_throttle_pid_controller(0.5, 0.0, 0.0, 0.01, 400.0, 500.0, 150.0, true, 0.2) {
+        m_my_operation = DEPILOT_OP_CHANGE_ALTITUDE;
         // Initialize with default PID parameters
         // Parameters: kp, ki, kd, dt, integral_max, max_min_value, feedforward_gain, advanced_antiwindup, derivative_filter_alpha
         // integral_max: 400.0 (matches original max_integral = 4.0 * 100 scale factor)
@@ -54,7 +56,9 @@ private:
     // Class-specific interface
     
     void updateTakeoff();
-    void abortAltitudeChange();
+    void abortAltitudeChange(const std::string &failure_reason = std::string());
+    void notifyAltitudeStart(double target_altitude);
+    void notifyAltitudeTerminal(bool failure, const std::string &detail);
     bool isTakeoffComplete() const;
     bool isTakeoffActive() const;
     bool isAltitudeReached() const;
@@ -109,6 +113,10 @@ private:
     // target altitude, not on every 100 ms update cycle
     bool m_guided_altitude_command_sent = false;
     double m_guided_command_altitude = 0.0;
+
+    // Operator text notice budget (GL-0404 D20): one start notice and one
+    // terminal completion/failure notice for one altitude operation
+    AltitudeOperatorNoticeState m_operator_notice_state;
 
 };
 

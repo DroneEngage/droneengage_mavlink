@@ -103,12 +103,13 @@ private:
   // Internal helper methods
   void setOperation(DRONEENGAGE_PILOT_OPERATION operation);
   void deactivateAllOperations();
-  bool isCompatibleMode();
+  bool isCompatibleMode(bool notify = true);
   bool rejectIfInactive(const char *operation_name) const;
   CDEPilotOperationBase *
   getOperationInstance(DRONEENGAGE_PILOT_OPERATION operation) const;
 
-  // Sub-operation event dispatcher
+  // Operation and sub-operation event dispatchers
+  void emitOperationEvent(CDEPilotOperationBase& operation);
   void emitSubOperationEvent(const CDEPilotTaskBase& task);
 
   // Transition policy

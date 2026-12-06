@@ -76,21 +76,6 @@ void CDEPilotChangeAltitude::setPhase(int phase) {
             << "DEPILOT: Altitude phase changed from " << old_phase 
             << " to " << m_phase 
             << _NORMAL_CONSOLE_TEXT_ << std::endl;
-            
-  // Send context notification for phase change
-  std::string target;
-  target = "_GD_";
-  std::string phase_names[] = {"IDLE", "ARM_CHECK", "ARMED", "ASCENDING", "DESCENDING", "COMPLETE", "ABORTED"};
-  std::string old_phase_name = (old_phase >= 0 && old_phase < 7) ? phase_names[old_phase] : "UNKNOWN";
-  std::string new_phase_name = (m_phase >= 0 && m_phase < 7) ? phase_names[m_phase] : "UNKNOWN";
-  std::string notification_msg = "DE-Pilot: Altitude control phase changed from " + old_phase_name + " to " + new_phase_name;
-  
-  de::comm::CFacade_Base::getInstance().sendErrorMessage(
-      target,
-      ERROR_USER_DEFINED,
-      ERROR_TYPE_ERROR_MODULE,
-      NOTIFICATION_TYPE_INFO,
-      notification_msg);
 }
 
 int CDEPilotChangeAltitude::getPhase() const {
@@ -106,40 +91,45 @@ void CDEPilotChangeAltitude::setActive(bool active) {
               << "DEPILOT: Altitude control activated (was " 
               << (old_active ? "active" : "inactive") << ")"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
-              
-    // Send context notification for activation
-    std::string target;
-    target = "_GD_";
-    std::string notification_msg = "DE-Pilot: Altitude control activated";
-    
-    de::comm::CFacade_Base::getInstance().sendErrorMessage(
-        target,
-        ERROR_USER_DEFINED,
-        ERROR_TYPE_ERROR_MODULE,
-        NOTIFICATION_TYPE_INFO,
-        notification_msg);
   } else {
     std::cout << _INFO_CONSOLE_BOLD_TEXT 
               << "DEPILOT: Altitude control deactivated"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
-              
-    // Send context notification for deactivation
-    std::string target;
-    target = "_GD_";
-    std::string notification_msg = "DE-Pilot: Altitude control deactivated";
-    
-    de::comm::CFacade_Base::getInstance().sendErrorMessage(
-        target,
-        ERROR_USER_DEFINED,
-        ERROR_TYPE_ERROR_MODULE,
-        NOTIFICATION_TYPE_INFO,
-        notification_msg);
   }
   m_generic_phase = static_cast<int>(m_phase);
 }
 
 bool CDEPilotChangeAltitude::getActive() const {
     return m_active;
+}
+
+void CDEPilotChangeAltitude::notifyAltitudeStart(double target_altitude) {
+    altitudeOperatorNoticeBegin(m_operator_notice_state);
+    de::comm::CFacade_Base::getInstance().sendErrorMessage(
+        std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
+        ERROR_USER_DEFINED,
+        ERROR_TYPE_ERROR_MODULE,
+        NOTIFICATION_TYPE_INFO,
+        "DE-Pilot: Altitude change started - target " +
+            std::to_string(target_altitude) + " m");
+}
+
+void CDEPilotChangeAltitude::notifyAltitudeTerminal(bool failure, const std::string &detail) {
+    if (!altitudeOperatorTerminalNoticeDue(m_operator_notice_state)) return;
+
+    std::string notification_msg = failure
+        ? "DE-Pilot: Altitude change failed"
+        : "DE-Pilot: Altitude change completed";
+    if (!detail.empty()) {
+        notification_msg += " - " + detail;
+    }
+
+    de::comm::CFacade_Base::getInstance().sendErrorMessage(
+        std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
+        ERROR_USER_DEFINED,
+        ERROR_TYPE_ERROR_MODULE,
+        failure ? NOTIFICATION_TYPE_WARNING : NOTIFICATION_TYPE_INFO,
+        notification_msg);
 }
 
 void CDEPilotChangeAltitude::readConfigParameters() {
@@ -254,6 +244,8 @@ void CDEPilotChangeAltitude::startAltitudeChange(double target_altitude) {
 
     std::cout << _SUCCESS_CONSOLE_TEXT_ << "DEPILOT: Altitude control initialized successfully" 
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
+
+    notifyAltitudeStart(target_altitude);
 }
 
 void CDEPilotChangeAltitude::updateTakeoff() {
@@ -274,10 +266,11 @@ void CDEPilotChangeAltitude::updateTakeoff() {
     const uint64_t now = get_time_usec_monotonic();
     const double current_altitude = mavlinksdk::CVehicle::getInstance().getMsgGlobalPositionInt().relative_alt / 1000.0;
 
-    // Log phase progress every 3 seconds for active phases
+#ifdef DEBUG
+    // Log phase progress at most once every 5 seconds for active phases
     static uint64_t last_phase_progress_log = 0;
     if (m_phase == PHASE_ASCENDING || m_phase == PHASE_DESCENDING) {
-        if (now - last_phase_progress_log > 3000000) { // 3 seconds
+        if (now - last_phase_progress_log > 5000000) { // 5 seconds
             const uint64_t phase_elapsed = (now - m_phase_start_time) / 1000;
             std::cout << _INFO_CONSOLE_BOLD_TEXT 
                       << "DEPILOT: Altitude " 
@@ -285,22 +278,9 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                       << " phase - " << phase_elapsed << "ms elapsed"
                       << _NORMAL_CONSOLE_TEXT_ << std::endl;
             last_phase_progress_log = now;
-            
-            // Send context notification for phase progress
-            std::string target;
-            target = "_GD_";
-            std::string phase_name = (m_phase == PHASE_ASCENDING) ? "ASCENDING" : "DESCENDING";
-            std::string notification_msg = "DE-Pilot: Altitude " + phase_name + " phase in progress - " + 
-                                         std::to_string(phase_elapsed / 1000) + " seconds elapsed";
-            
-            de::comm::CFacade_Base::getInstance().sendErrorMessage(
-                target,
-                ERROR_USER_DEFINED,
-                ERROR_TYPE_ERROR_MODULE,
-                NOTIFICATION_TYPE_INFO,
-                notification_msg);
         }
     }
+#endif
 
     // GL-0404 C17: the climb rate comes straight from
     // GLOBAL_POSITION_INT.vz (cm/s, positive down -> m/s, positive up)
@@ -380,22 +360,15 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                           << "  - Zero climb rate detected for: " << ((now - m_zero_climb_rate_start_time) / 1000000.0) << " seconds"
                           << _NORMAL_CONSOLE_TEXT_ << std::endl;
                 
-                std::string target;
-                target = "_GD_";
-                std::string error_msg;
-                error_msg = "DE-Pilot: Altitude control timeout - failed to descend for " +
-                           std::to_string((int)((now - m_zero_climb_rate_start_time) / 1000000.0)) + " seconds";
-                de::comm::CFacade_Base::getInstance().sendErrorMessage(
-                    target,
-                    ERROR_USER_DEFINED,
-                    ERROR_TYPE_ERROR_MODULE,
-                    NOTIFICATION_TYPE_WARNING,
-                    error_msg);
+                const std::string failure_reason =
+                    "timeout after " +
+                    std::to_string((int)((now - m_zero_climb_rate_start_time) / 1000000.0)) +
+                    " seconds without descending";
 
                 // B13: a timed-out descend is a failure - report ABORTED
                 static_assert(altitudePhaseAfterTimeout() == ALTITUDE_PHASE_ABORTED,
                               "fcb_de_pilot_altitude_logic.hpp literal out of sync");
-                abortAltitudeChange();
+                abortAltitudeChange(failure_reason);
                 return;
             }
 
@@ -465,20 +438,13 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                           << "  - Zero climb rate detected for: " << ((now - m_zero_climb_rate_start_time) / 1000000.0) << " seconds"
                           << _NORMAL_CONSOLE_TEXT_ << std::endl;
  #endif                 
-                std::string target;
-                target = "_GD_";
-                std::string error_msg;
-                error_msg = "DE-Pilot: Takeoff timeout - failed to climb for " + 
-                           std::to_string((int)((now - m_zero_climb_rate_start_time) / 1000000.0)) + " seconds";
-                de::comm::CFacade_Base::getInstance().sendErrorMessage(
-                    target,
-                    ERROR_USER_DEFINED,
-                    ERROR_TYPE_ERROR_MODULE,
-                    NOTIFICATION_TYPE_WARNING,
-                    error_msg);
+                const std::string failure_reason =
+                    "timeout after " +
+                    std::to_string((int)((now - m_zero_climb_rate_start_time) / 1000000.0)) +
+                    " seconds without climbing";
                 
                 // abortAltitudeChange() will send 1500 to maintain current altitude
-                abortAltitudeChange();
+                abortAltitudeChange(failure_reason);
                 return;
             }
 
@@ -506,6 +472,8 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                     sendNeutralSticks();
                 }
                 
+                notifyAltitudeTerminal(false,
+                    "target " + std::to_string(m_target_altitude) + " m reached");
                 m_phase = PHASE_COMPLETE;
                 m_active = false;
                 
@@ -561,7 +529,7 @@ void CDEPilotChangeAltitude::updateTakeoff() {
     }
 }
 
-void CDEPilotChangeAltitude::abortAltitudeChange() {
+void CDEPilotChangeAltitude::abortAltitudeChange(const std::string &failure_reason) {
 
 
     std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "DEPILOT: Aborting altitude change"
@@ -575,6 +543,9 @@ void CDEPilotChangeAltitude::abortAltitudeChange() {
     std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPILOT: Drone is in midair, switching to stabilization" 
                   << _NORMAL_CONSOLE_TEXT_ << std::endl;
         
+    if (!failure_reason.empty()) {
+        notifyAltitudeTerminal(true, failure_reason);
+    }
     
     // For ground-based abort: send neutral control first, then transition to aborted state
     if (vehicle_info.flying_mode != VEHICLE_MODE_GUIDED) {
@@ -707,6 +678,9 @@ void CDEPilotChangeAltitude::stopAltitudeControl() {
         sendNeutralSticks();
     }
     
+    notifyAltitudeTerminal(false,
+        "target " + std::to_string(m_target_altitude) + " m reached");
+
     // Set phase to complete so manager can detect completion
     setPhase(PHASE_COMPLETE);
     // Clear operation flag

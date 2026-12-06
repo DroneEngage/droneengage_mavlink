@@ -974,8 +974,6 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
     if (!cmd.contains("t") || !cmd["t"].is_array())
       break;
 
-    std::cout << cmd.dump() << std::endl;
-
     // MV-0031: only a t[] item with numeric x and y feeds the tracker -
     // an empty array or a malformed item sends nothing instead of
     // fabricated zero deltas or a json exception

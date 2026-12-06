@@ -7,7 +7,10 @@
  *  takeOff, a guided command goes out once per target, a relative yaw
  *  resolves once to an absolute heading and sends CONDITION_YAW one
  *  time, the yaw RC channel follows the correction instead of a fixed
- *  1500, and a descend timeout ends ABORTED.
+ *  1500, and a descend timeout ends ABORTED. MV-0044 adds the operator
+ *  text-message budget: one altitude operation sends one start notice and
+ *  at most one terminal completion/failure notice, never a stream of
+ *  activation, phase or progress messages.
  *
  *  Same style as the other tests in this dir: primitives only, no
  *  MAVLink SDK, no module state.
@@ -159,6 +162,61 @@ bool test_descend_timeout_reports_aborted ()
     ASSERT_TRUE (armWaitWarnDue(t0 + 10000001, t0));        // just past 10 s
     ASSERT_FALSE(armWaitWarnDue(t0 + 99999999, 0));         // timer reset
 
+    // D20: the console line prints at most one time every 5 s
+    ASSERT_EQ(5000000ULL, ARM_WAIT_CONSOLE_LOG_US);
+    ASSERT_TRUE (armWaitConsoleLogDue(t0, 0));              // first line
+    ASSERT_FALSE(armWaitConsoleLogDue(t0 + 4999999, t0));   // inside 5 s
+    ASSERT_TRUE (armWaitConsoleLogDue(t0 + 5000000, t0));   // 5 s boundary
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_change_altitude_operator_notice_budget ()
+{
+    std::cout << "Testing: one change altitude sends no more than 3 GCS text messages..." << std::endl;
+
+    // Model the production sequence in fcb_de_pilot_change_altitude.cpp:
+    // startAltitudeChange consumes the begin marker and sends the start
+    // notice; a completion consumes the one terminal notice; uninit() then
+    // aborts the same object but cannot send a second terminal notice.
+    AltitudeOperatorNoticeState notice_state;
+    int send_error_message_calls = 0;
+
+    altitudeOperatorNoticeBegin(notice_state);
+    ++send_error_message_calls;                     // operation start notice
+
+    if (altitudeOperatorTerminalNoticeDue(notice_state)) {
+        ++send_error_message_calls;                 // completion notice
+    }
+    if (altitudeOperatorTerminalNoticeDue(notice_state)) {
+        ++send_error_message_calls;                 // shutdown after completion: suppressed
+    }
+
+    ASSERT_EQ(2, send_error_message_calls);
+    ASSERT_TRUE(send_error_message_calls <= 3);
+
+    // The failure path has the same budget: one start and one failure,
+    // even when the abort path runs again during shutdown.
+    notice_state = AltitudeOperatorNoticeState();
+    send_error_message_calls = 0;
+    altitudeOperatorNoticeBegin(notice_state);
+    ++send_error_message_calls;
+    if (altitudeOperatorTerminalNoticeDue(notice_state)) {
+        ++send_error_message_calls;                 // timeout failure notice
+    }
+    if (altitudeOperatorTerminalNoticeDue(notice_state)) {
+        ++send_error_message_calls;                 // repeated abort: suppressed
+    }
+
+    ASSERT_EQ(2, send_error_message_calls);
+    ASSERT_TRUE(send_error_message_calls <= 3);
+
+    // A shutdown before any start sends no terminal notice at all.
+    notice_state = AltitudeOperatorNoticeState();
+    ASSERT_FALSE(altitudeOperatorTerminalNoticeDue(notice_state));
+
     std::cout << "passed" << std::endl;
     return true;
 }
@@ -181,6 +239,7 @@ int main ()
     RUN_TEST(test_relative_yaw_rc_target_is_heading_plus_angle);
     RUN_TEST(test_yaw_channel_follows_correction_not_fixed_1500);
     RUN_TEST(test_descend_timeout_reports_aborted);
+    RUN_TEST(test_change_altitude_operator_notice_budget);
 
     std::cout << "\n" << passed << "/" << total << " tests passed" << std::endl;
     return (passed == total) ? 0 : 1;

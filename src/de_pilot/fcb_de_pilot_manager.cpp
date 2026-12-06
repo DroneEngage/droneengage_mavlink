@@ -89,7 +89,7 @@ void CDEPilotManager::reloadParametersIfConfigChanged() {
 
 }
 
-bool CDEPilotManager::isCompatibleMode() {
+bool CDEPilotManager::isCompatibleMode(bool notify) {
   de::fcb::CFCBMain &fcbMain = de::fcb::CFCBMain::getInstance();
   const ANDRUAV_VEHICLE_INFO &vehicle_info = fcbMain.getAndruavVehicleInfo();
   const int flying_mode = vehicle_info.flying_mode;
@@ -98,12 +98,15 @@ bool CDEPilotManager::isCompatibleMode() {
   if (!depilot_compatible) {
     std::cout << "DE-Pilot: Current flight mode [" << flying_mode
               << "] is not compatible with DE pilot." << std::endl;
-    de::comm::CFacade_Base::getInstance().sendErrorMessage(
-        std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
-        ERROR_USER_DEFINED,
-        ERROR_TYPE_ERROR_MODULE,
-        NOTIFICATION_TYPE_INFO,
-        "DE-Pilot: Flight mode " + std::to_string(flying_mode) + " detected - pilot operations disabled");
+    if (notify) {
+      de::comm::CFacade_Base::getInstance().sendErrorMessage(
+          std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
+          ERROR_USER_DEFINED,
+          ERROR_TYPE_ERROR_MODULE,
+          NOTIFICATION_TYPE_WARNING,
+          "DE-Pilot: Flight mode " + std::to_string(flying_mode) +
+              " is not compatible with DE-Pilot");
+    }
     return false;
   }
 
@@ -115,7 +118,16 @@ void CDEPilotManager::OnFlightModeChanged() {
   // AUTO/LOITER switch while DE-Pilot is not flying the drone
   if (!getActive()) return;
 
-  if (!isCompatibleMode()) {
+  if (!isCompatibleMode(false)) {
+    const int flying_mode = de::fcb::CFCBMain::getInstance()
+        .getAndruavVehicleInfo().flying_mode;
+    de::comm::CFacade_Base::getInstance().sendErrorMessage(
+        std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
+        ERROR_USER_DEFINED,
+        ERROR_TYPE_ERROR_MODULE,
+        NOTIFICATION_TYPE_WARNING,
+        "DE-Pilot: System disabled - incompatible flight mode " +
+            std::to_string(flying_mode));
     setActive(false);
     return;
   }
@@ -171,7 +183,12 @@ void CDEPilotManager::setActive(bool active) {
     m_allow_RCControl = true;
     m_target_altitude = 0.0;
     clearOperationQueue();
-    CDEPilotYawControl::getInstance().clearYawTarget();
+    CDEPilotYawControl &yaw_control = CDEPilotYawControl::getInstance();
+    const bool yaw_target_was_active = yaw_control.isYawControlActive();
+    yaw_control.clearYawTarget();
+    if (yaw_target_was_active) {
+      emitSubOperationEvent(yaw_control);
+    }
 
     // ArduPilot releases an overridden channel when its RC override value
     // is 0; without this packet the last DE-Pilot stick values can remain
@@ -203,7 +220,7 @@ void CDEPilotManager::setActive(bool active) {
   }
 
   // Check if mode is compatible
-  if (!isCompatibleMode()) {
+  if (!isCompatibleMode(false)) {
     de::comm::CFacade_Base::getInstance().sendErrorMessage(
         std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
         ERROR_USER_DEFINED,
@@ -322,8 +339,26 @@ void CDEPilotManager::updateOperations() {
   // Update the active operation
   CDEPilotOperationBase *operation = getOperationInstance(current_op);
   if (operation != nullptr) {
+    CDEPilotYawControl &yaw_control = CDEPilotYawControl::getInstance();
+    const int operation_phase_before = operation->getPhase();
+    const bool operation_active_before = operation->getActive();
+    const int yaw_phase_before = yaw_control.getPhase();
+    const bool yaw_active_before = yaw_control.getActive();
+    const DEPILOT_TASK_STATE yaw_state_before = yaw_control.getTaskState();
+
     // Step Execution
     operation->update();
+
+    // Phase detail stays on the DE-Pilot events, not on operator text messages (GL-0404 D20)
+    if ((operation->getPhase() != operation_phase_before) ||
+        (operation->getActive() != operation_active_before)) {
+      emitOperationEvent(*operation);
+    }
+    if ((yaw_control.getPhase() != yaw_phase_before) ||
+        (yaw_control.getActive() != yaw_active_before) ||
+        (yaw_control.getTaskState() != yaw_state_before)) {
+      emitSubOperationEvent(yaw_control);
+    }
 
     // No queued operation: keep legacy fallback behavior.
     // Completed TRACKING/CHANGE_ALTITUDE returns to STABILIZATION.
@@ -427,7 +462,7 @@ bool CDEPilotManager::rejectIfInactive(const char *operation_name) const {
 }
 
 void CDEPilotManager::do_ChangeAltitude(double target_altitude, bool enqueue) {
-  if (!isCompatibleMode()) {
+  if (!isCompatibleMode(false)) {
     de::comm::CFacade_Base::getInstance().sendErrorMessage(
         std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
         ERROR_USER_DEFINED,
@@ -485,7 +520,7 @@ void CDEPilotManager::do_ChangeAltitude(double target_altitude, bool enqueue) {
 }
 
 void CDEPilotManager::do_Stabilize(bool enqueue) {
-  if (!isCompatibleMode()) {
+  if (!isCompatibleMode(false)) {
     de::comm::CFacade_Base::getInstance().sendErrorMessage(
         std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
         ERROR_USER_DEFINED,
@@ -539,7 +574,7 @@ void CDEPilotManager::do_Stabilize(bool enqueue) {
 }
 
 void CDEPilotManager::do_Stabilize(uint64_t duration_ms, bool enqueue) {
-  if (!isCompatibleMode()) {
+  if (!isCompatibleMode(false)) {
     de::comm::CFacade_Base::getInstance().sendErrorMessage(
         std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
         ERROR_USER_DEFINED,
@@ -562,20 +597,6 @@ void CDEPilotManager::do_Stabilize(uint64_t duration_ms, bool enqueue) {
               << "DE-Pilot: Enqueued Stabilize for " << duration_ms
               << "ms (queue size: " << m_operation_queue.size() << ")"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
-
-    // Send context notification for enqueued stabilization
-    std::string target;
-    target = "_GD_";
-    std::string notification_msg = "DE-Pilot: Stabilization enqueued for " +
-                                 std::to_string(duration_ms) + "ms (queue size: " +
-                                 std::to_string(m_operation_queue.size()) + ")";
-
-    de::comm::CFacade_Base::getInstance().sendErrorMessage(
-        target,
-        ERROR_USER_DEFINED,
-        ERROR_TYPE_ERROR_MODULE,
-        NOTIFICATION_TYPE_INFO,
-        notification_msg);
     return;
   }
 
@@ -611,7 +632,7 @@ void CDEPilotManager::do_Stabilize(uint64_t duration_ms, bool enqueue) {
 }
 
 void CDEPilotManager::do_Tracking(bool enqueue) {
-  if (!isCompatibleMode()) {
+  if (!isCompatibleMode(false)) {
     de::comm::CFacade_Base::getInstance().sendErrorMessage(
         std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
         ERROR_USER_DEFINED,
@@ -685,7 +706,7 @@ void CDEPilotManager::do_SetYaw(double angle, double rate, bool is_clockwise,
     return;
   }
 
-  if (!isCompatibleMode()) {
+  if (!isCompatibleMode(false)) {
     std::cout << _INFO_CONSOLE_BOLD_TEXT
               << "DE-Pilot: Incompatible mode, cannot set yaw"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
@@ -707,7 +728,7 @@ void CDEPilotManager::do_SetYaw(double angle, double rate, bool is_clockwise,
 }
 
 void CDEPilotManager::do_Land(bool enqueue) {
-  if (!isCompatibleMode()) {
+  if (!isCompatibleMode(false)) {
     std::cout << "DE-PILOT: Failed to switch to LAND mode." << std::endl;
     de::comm::CFacade_Base::getInstance().sendErrorMessage(
         std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
@@ -763,11 +784,7 @@ void CDEPilotManager::setOperation(DRONEENGAGE_PILOT_OPERATION operation) {
     m_operation_instance = operation_instance;
     depilotActivateOperation(m_operation_instance);
 
-    Json_de event_message = Json_de::object();
-    event_message["p"] = m_operation_instance->getPhase();
-    event_message["a"] = m_operation_instance->getActive();
-    event_message["o"] = m_operation_instance->getOperation();
-    m_fcb_facade.sendSyncFireEvent(std::string(), DRONE_DEPILOT_MODE_ACTIVATED, event_message, false);
+    emitOperationEvent(*m_operation_instance);
 
   }
 
@@ -801,6 +818,14 @@ void CDEPilotManager::deactivateAllOperations() {
   CDEPilotTracking::getInstance().setActive(false);
   CDEPilotMissionGuided::getInstance().setActive(false);
   CDEPilotMissionHold::getInstance().setActive(false);
+}
+
+void CDEPilotManager::emitOperationEvent(CDEPilotOperationBase& operation) {
+  Json_de event_message = Json_de::object();
+  event_message["p"] = operation.getPhase();
+  event_message["a"] = operation.getActive();
+  event_message["o"] = operation.getOperation();
+  m_fcb_facade.sendSyncFireEvent(std::string(), DRONE_DEPILOT_MODE_ACTIVATED, event_message, false);
 }
 
 void CDEPilotManager::emitSubOperationEvent(const CDEPilotTaskBase& task) {

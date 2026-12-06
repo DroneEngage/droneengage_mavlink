@@ -67,6 +67,12 @@ bool CDEPilotStabilization::isCompleted() {
               << "DEPILOT: Stabilization duration completed after " 
               << elapsed_time << " ms (target: " << m_stabilize_duration_ms << " ms)"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    de::comm::CFacade_Base::getInstance().sendErrorMessage(
+        std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
+        ERROR_USER_DEFINED,
+        ERROR_TYPE_ERROR_MODULE,
+        NOTIFICATION_TYPE_INFO,
+        "DE-Pilot: Stabilization completed");
     return true;
   }
   
@@ -83,31 +89,6 @@ void CDEPilotStabilization::setPhase(int phase) {
             << "DEPILOT: Phase changed from " << old_phase 
             << " to " << m_phase 
             << _NORMAL_CONSOLE_TEXT_ << std::endl;
-            
-  // Send context notification for phase change
-  std::string target;
-  target = "_GD_";
-  const char* phase_names[] = {"IDLE", "STABILIZING", "COMPLETE"};
-  std::string old_phase_name;
-  std::string new_phase_name;
-  if (old_phase >= 0 && old_phase < 3) {
-    old_phase_name = phase_names[old_phase];
-  } else {
-    old_phase_name = "UNKNOWN";
-  }
-  if (m_phase >= 0 && m_phase < 3) {
-    new_phase_name = phase_names[m_phase];
-  } else {
-    new_phase_name = "UNKNOWN";
-  }
-  std::string notification_msg = "DE-Pilot: Stabilization phase changed from " + old_phase_name + " to " + new_phase_name;
-  
-  de::comm::CFacade_Base::getInstance().sendErrorMessage(
-      target,
-      ERROR_USER_DEFINED,
-      ERROR_TYPE_ERROR_MODULE,
-      NOTIFICATION_TYPE_INFO,
-      notification_msg);
 }
 
 int CDEPilotStabilization::getPhase() const { return m_generic_phase; }
@@ -124,37 +105,11 @@ void CDEPilotStabilization::setActive(bool active) {
               << "DEPILOT: Stabilization activated (was " 
               << (old_active ? "active" : "inactive") << ")"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
-              
-    // Send context notification for activation
-    std::string target;
-    target = "_GD_";
-    std::string notification_msg;
-    notification_msg = "DE-Pilot: Stabilization activated";
-    
-    de::comm::CFacade_Base::getInstance().sendErrorMessage(
-        target,
-        ERROR_USER_DEFINED,
-        ERROR_TYPE_ERROR_MODULE,
-        NOTIFICATION_TYPE_INFO,
-        notification_msg);
   } else {
     m_active = false;
     std::cout << _INFO_CONSOLE_BOLD_TEXT 
               << "DEPILOT: Stabilization deactivated"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
-              
-    // Send context notification for deactivation
-    std::string target;
-    target = "_GD_";
-    std::string notification_msg;
-    notification_msg = "DE-Pilot: Stabilization deactivated";
-    
-    de::comm::CFacade_Base::getInstance().sendErrorMessage(
-        target,
-        ERROR_USER_DEFINED,
-        ERROR_TYPE_ERROR_MODULE,
-        NOTIFICATION_TYPE_INFO,
-        notification_msg);
   }
 }
 
@@ -189,37 +144,10 @@ void CDEPilotStabilization::startStabilization(uint64_t duration_ms) {
     if (duration_ms == 0) {
       std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPILOT: Continuing stabilization (infinite)"
                 << _NORMAL_CONSOLE_TEXT_ << std::endl;
-                
-      // Send context notification for continuing stabilization
-      std::string target;
-      target = "_GD_";
-      std::string notification_msg;
-      notification_msg = "DE-Pilot: Continuing stabilization (infinite duration)";
-      
-      de::comm::CFacade_Base::getInstance().sendErrorMessage(
-          target,
-          ERROR_USER_DEFINED,
-          ERROR_TYPE_ERROR_MODULE,
-          NOTIFICATION_TYPE_INFO,
-          notification_msg);
     } else {
       std::cout << _INFO_CONSOLE_BOLD_TEXT 
                 << "DEPILOT: Reset stabilization duration to " 
                 << duration_ms << " ms" << _NORMAL_CONSOLE_TEXT_ << std::endl;
-                
-      // Send context notification for duration reset
-      std::string target;
-      target = "_GD_";
-      std::string notification_msg;
-      notification_msg = "DE-Pilot: Reset stabilization duration to " + 
-                         std::to_string(duration_ms) + " ms";
-      
-      de::comm::CFacade_Base::getInstance().sendErrorMessage(
-          target,
-          ERROR_USER_DEFINED,
-          ERROR_TYPE_ERROR_MODULE,
-          NOTIFICATION_TYPE_INFO,
-          notification_msg);
     }
     return;
   }
@@ -228,44 +156,27 @@ void CDEPilotStabilization::startStabilization(uint64_t duration_ms) {
   if (duration_ms == 0) {
     std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPILOT: Starting stabilization"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
-              
-    // Send context notification for starting stabilization
-    std::string target;
-    target = "_GD_";
-    std::string notification_msg;
-    notification_msg = "DE-Pilot: Starting stabilization (infinite duration)";
-    
-    de::comm::CFacade_Base::getInstance().sendErrorMessage(
-        target,
-        ERROR_USER_DEFINED,
-        ERROR_TYPE_ERROR_MODULE,
-        NOTIFICATION_TYPE_INFO,
-        notification_msg);
   } else {
     std::cout << _INFO_CONSOLE_BOLD_TEXT 
               << "DEPILOT: Starting stabilization with minimum duration " 
               << duration_ms << " ms" << _NORMAL_CONSOLE_TEXT_ << std::endl;
-              
-    // Send context notification for starting stabilization with duration
-    std::string target;
-    target = "_GD_";
-    std::string notification_msg;
-    notification_msg = "DE-Pilot: Starting stabilization with " + 
-                       std::to_string(duration_ms) + " ms minimum duration";
-    
-    de::comm::CFacade_Base::getInstance().sendErrorMessage(
-        target,
-        ERROR_USER_DEFINED,
-        ERROR_TYPE_ERROR_MODULE,
-        NOTIFICATION_TYPE_INFO,
-        notification_msg);
   }
+
+  de::comm::CFacade_Base::getInstance().sendErrorMessage(
+      std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
+      ERROR_USER_DEFINED,
+      ERROR_TYPE_ERROR_MODULE,
+      NOTIFICATION_TYPE_INFO,
+      "DE-Pilot: Stabilization started");
 
   m_active = true;
   m_phase = PHASE_STABILIZING;
   m_generic_phase = static_cast<int>(m_phase);
   m_phase_start_time = get_time_usec_monotonic() / 1000;
   m_last_update_time = m_phase_start_time;
+  m_arm_wait_start_time = 0;
+  m_arm_wait_log_time_us = 0;
+  m_arm_wait_warning_sent = false;
 }
 
 void CDEPilotStabilization::updateStabilization() {
@@ -277,23 +188,23 @@ void CDEPilotStabilization::updateStabilization() {
   const uint64_t now = get_time_usec_monotonic();
 
   if (!vehicle_info.is_armed) {
-    std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPILOT: Waiting for arm..."
-              << _NORMAL_CONSOLE_TEXT_ << std::endl;
-    // Only send error message if we've been waiting for more than 10 seconds
+    if (armWaitConsoleLogDue(now, m_arm_wait_log_time_us)) {
+      std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPILOT: Waiting for arm..."
+                << _NORMAL_CONSOLE_TEXT_ << std::endl;
+      m_arm_wait_log_time_us = now;
+    }
+
+    // Send one warning when this wait episode passes 10 seconds
     if (m_arm_wait_start_time == 0) {
       m_arm_wait_start_time = now;
-    } else if (armWaitWarnDue(now, m_arm_wait_start_time)) { // 10 seconds
-      std::string target;
-      target = "_GD_";
-      std::string error_msg;
-      error_msg = "DE-Pilot: Stabilization waiting for arm - drone may not be armed";
+    } else if (!m_arm_wait_warning_sent && armWaitWarnDue(now, m_arm_wait_start_time)) { // 10 seconds
       de::comm::CFacade_Base::getInstance().sendErrorMessage(
-          target,
+          std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
           ERROR_USER_DEFINED,
           ERROR_TYPE_ERROR_MODULE,
-          NOTIFICATION_TYPE_INFO,
-          error_msg);
-      m_arm_wait_start_time = now; // Reset timer to avoid spam
+          NOTIFICATION_TYPE_WARNING,
+          "DE-Pilot: Stabilization waiting for arm - drone may not be armed");
+      m_arm_wait_warning_sent = true;
     }
     return;
   }
@@ -301,6 +212,8 @@ void CDEPilotStabilization::updateStabilization() {
   // Armed again - reset the arm-wait timer (B12: the old else branch
   // reset a leaked heap variable, not the timer)
   m_arm_wait_start_time = 0;
+  m_arm_wait_log_time_us = 0;
+  m_arm_wait_warning_sent = false;
 
   
   switch (m_phase) {
