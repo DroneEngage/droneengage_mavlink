@@ -5,8 +5,8 @@
  *  on a plane or a rover type is refused and getActive() stays false,
  *  QUAD/TRI and a hexacopter type are accepted in ALT_HOLD, the
  *  beginMission* refusals name the vehicle type, the per-family
- *  operation set holds the copter operations only, and the flight
- *  mode list is unchanged.
+ *  operation set holds the copter operations only, and the health-
+ *  aware mode gate used by the manager accepts the expected modes.
  *
  *  The manager calls the gate at the boundary; this test mirrors that
  *  boundary with the same call order. Same style as the other tests
@@ -17,6 +17,7 @@
 #include <iostream>
 #include <string>
 #include "../de_pilot/fcb_de_pilot_vehicle_logic.hpp"
+#include "../de_pilot/fcb_de_pilot_hold_logic.hpp"
 #include "../fcb_modes.hpp"   // CFCBModes::getAndruavVehicleType + ANDRUAV enums
 #include <ardupilotmega/mavlink.h> // MAV_TYPE_HEXAROTOR
 
@@ -61,7 +62,8 @@ static bool simulatedSetActive (const int vehicle_type,
                                 int &operation_out)
 {
     const DepilotVehicleGateDecision gate = depilotVehicleGate (vehicle_type);
-    if (!gate.allowed || !depilotModeCompatible (flying_mode))
+    const DepilotHoldHealth health {true, false, false};
+    if (!gate.allowed || !depilotModeCompatibleWithHealth (flying_mode, health))
     {
         operation_out = DEPILOT_OP_DISABLED;
         return false;
@@ -83,7 +85,8 @@ static bool simulatedBeginMission (const int vehicle_type,
         reason = gate.reason;
         return false;
     }
-    if (!depilotModeCompatible (flying_mode))
+    const DepilotHoldHealth health {true, false, false};
+    if (!depilotModeCompatibleWithHealth (flying_mode, health))
     {
         reason = "flight mode not compatible with DE-Pilot";
         return false;
@@ -229,20 +232,25 @@ bool test_family_operation_sets ()
 }
 
 
-bool test_mode_compatibility_unchanged ()
+bool test_mode_compatibility_health_gate ()
 {
-    std::cout << "Testing: DE-Pilot compatible mode list..." << std::endl;
+    std::cout << "Testing: DE-Pilot health-aware compatible modes..." << std::endl;
 
-    ASSERT_TRUE (depilotModeCompatible (VEHICLE_MODE_ALT_HOLD));
-    ASSERT_TRUE (depilotModeCompatible (VEHICLE_MODE_LAND));
-    ASSERT_TRUE (depilotModeCompatible (VEHICLE_MODE_BRAKE));
-    ASSERT_TRUE (depilotModeCompatible (VEHICLE_MODE_GUIDED));
+    const DepilotHoldHealth absolute {true, false, false};
+    const DepilotHoldHealth none     {false, false, false};
 
-    ASSERT_FALSE(depilotModeCompatible (VEHICLE_MODE_STABILIZE));
-    ASSERT_FALSE(depilotModeCompatible (VEHICLE_MODE_AUTO));
-    ASSERT_FALSE(depilotModeCompatible (VEHICLE_MODE_RTL));
-    ASSERT_FALSE(depilotModeCompatible (VEHICLE_MODE_LOITER));
-    ASSERT_FALSE(depilotModeCompatible (VEHICLE_MODE_MANUAL));
+    ASSERT_TRUE (depilotModeCompatibleWithHealth (VEHICLE_MODE_ALT_HOLD, none));
+    ASSERT_TRUE (depilotModeCompatibleWithHealth (VEHICLE_MODE_LAND, none));
+    ASSERT_TRUE (depilotModeCompatibleWithHealth (VEHICLE_MODE_BRAKE, none));
+    ASSERT_TRUE (depilotModeCompatibleWithHealth (VEHICLE_MODE_GUIDED, absolute));
+    ASSERT_TRUE (depilotModeCompatibleWithHealth (VEHICLE_MODE_LOITER, absolute));
+
+    ASSERT_FALSE(depilotModeCompatibleWithHealth (VEHICLE_MODE_GUIDED, none));
+    ASSERT_FALSE(depilotModeCompatibleWithHealth (VEHICLE_MODE_LOITER, none));
+    ASSERT_FALSE(depilotModeCompatibleWithHealth (VEHICLE_MODE_STABILIZE, absolute));
+    ASSERT_FALSE(depilotModeCompatibleWithHealth (VEHICLE_MODE_AUTO, absolute));
+    ASSERT_FALSE(depilotModeCompatibleWithHealth (VEHICLE_MODE_RTL, absolute));
+    ASSERT_FALSE(depilotModeCompatibleWithHealth (VEHICLE_MODE_MANUAL, absolute));
 
     std::cout << "passed" << std::endl;
     return true;
@@ -265,7 +273,7 @@ int main ()
     RUN_TEST(test_set_active_accepted_on_multirotors_in_alt_hold);
     RUN_TEST(test_begin_missions_refused_on_plane_name_vehicle_type);
     RUN_TEST(test_family_operation_sets);
-    RUN_TEST(test_mode_compatibility_unchanged);
+    RUN_TEST(test_mode_compatibility_health_gate);
 
     std::cout << "\n" << passed << "/" << total << " tests passed" << std::endl;
     return (passed == total) ? 0 : 1;

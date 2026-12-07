@@ -29,6 +29,8 @@
 #include "nav_adapter.hpp"
 #include "mission_manager.hpp"
 #include "../de_pilot/fcb_de_pilot_manager.hpp"
+#include "../de_pilot/fcb_de_pilot_hold_logic.hpp"
+#include "../de_pilot/fcb_de_pilot_hold_health.hpp"
 
 using namespace de::fcb::mission;
 
@@ -1237,13 +1239,11 @@ bool CNavAdapter::startReadback ()
 
 int CNavAdapter::navHoldMode () const
 {
-    // copter: GUIDED with no target; rover/boat: HOLD (VEHICLE_MODE_BRAKE
-    // maps ROVER_MODE_HOLD for rovers); plane and anything else: LOITER.
-    // P4B-10: copter LOITER follows the throttle stick and SINKS with no
-    // RC input (autonomous / SITL: 82 m -> 75 m in a 2.6 s orbit upload,
-    // onto the layer below); BRAKE stops hard and the supervisor classes
-    // it as a failsafe. GUIDED entered with no target holds position and
-    // altitude at the stopping point, stick-free.
+    // copter: the MV-0063 health policy. GUIDED keeps the pinned-target
+    // hold with absolute position; FLOWHOLD is the primary optical-flow
+    // no-GPS hold; relative-position GUIDED is the non-flow fallback.
+    // rover/boat: HOLD (VEHICLE_MODE_BRAKE maps ROVER_MODE_HOLD for
+    // rovers); plane and anything else: LOITER.
     const ANDRUAV_VEHICLE_INFO& vi =
         CFCBMain::getInstance().getAndruavVehicleInfo();
     switch (vi.vehicle_type)
@@ -1251,7 +1251,13 @@ int CNavAdapter::navHoldMode () const
         case VEHICLE_TYPE_TRI:
         case VEHICLE_TYPE_QUAD:
         case VEHICLE_TYPE_HELI:
-            return VEHICLE_MODE_GUIDED;
+        {
+            const int hold_mode = de::fcb::depilot::depilotCopterHoldMode(
+                de::fcb::depilot::depilotReadHoldHealth());
+            return hold_mode == de::fcb::depilot::DEPILOT_HOLD_MODE_NONE
+                   ? E_UNDEFINED_MODE
+                   : hold_mode;
+        }
         case VEHICLE_TYPE_ROVER:
         case VEHICLE_TYPE_BOAT:
             return VEHICLE_MODE_BRAKE;
@@ -1264,7 +1270,16 @@ bool CNavAdapter::enterHold (const int hold_mode)
 {
     const ANDRUAV_VEHICLE_INFO& vi =
         CFCBMain::getInstance().getAndruavVehicleInfo();
-    if (hold_mode == VEHICLE_MODE_GUIDED)
+    if ((vi.vehicle_type == VEHICLE_TYPE_TRI ||
+         vi.vehicle_type == VEHICLE_TYPE_QUAD ||
+         vi.vehicle_type == VEHICLE_TYPE_HELI) &&
+        hold_mode == E_UNDEFINED_MODE)
+    {
+        m_hold_deny = "no healthy horizontal position or optical-flow hold";
+        return false;
+    }
+    if (hold_mode == VEHICLE_MODE_GUIDED ||
+        hold_mode == VEHICLE_MODE_FLOWHOLD)
     {
         // P4B-11: an owned copter hold. Record the request altitude NOW;
         // the pin lands at it once GUIDED is confirmed (confirmHold).
@@ -1306,23 +1321,30 @@ bool CNavAdapter::enterHold (const int hold_mode)
                         .getMsgGlobalPositionInt().relative_alt / 1000.0;
             }
             if (!m_hold.active)
+            {
                 m_hold.requested = true;
+                m_hold.hold_mode = hold_mode;
+            }
             hold_active = m_hold.active;
         }
 
-        if (hold_active || vi.flying_mode == VEHICLE_MODE_GUIDED)
+        if (hold_active || vi.flying_mode == hold_mode)
         {
-            // already holding: re-pin at the request altitude. Already in
-            // GUIDED but not yet owned: confirm now - a GUIDED->GUIDED
-            // mode set is a no-op on the FC
+            // already holding: GUIDED re-pins at the request altitude;
+            // FLOWHOLD holds inside the FC and has no target to pin.
+            // Already in the mode but not yet owned: confirm now - a
+            // mode set to the same mode is a no-op on the FC.
             if (hold_active)
             {
-                double alt;
+                if (vi.flying_mode == VEHICLE_MODE_GUIDED)
                 {
-                    std::lock_guard<std::mutex> lock(m_mutex);
-                    alt = m_hold.req_alt_m;
+                    double alt;
+                    {
+                        std::lock_guard<std::mutex> lock(m_mutex);
+                        alt = m_hold.req_alt_m;
+                    }
+                    pinHoldTarget(alt);
                 }
-                pinHoldTarget(alt);
             }
             else
             {
@@ -1382,7 +1404,9 @@ void CNavAdapter::confirmHold ()
                                (double) pos.relative_alt / 1000.0);
     }
 
-    pinHoldTarget(alt);
+    if (CFCBMain::getInstance().getAndruavVehicleInfo().flying_mode ==
+            VEHICLE_MODE_GUIDED)
+        pinHoldTarget(alt);
     Json_de status = {{"e", "hold"}, {"state", "active"}, {"alt", alt}};
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -1400,6 +1424,13 @@ void CNavAdapter::confirmHold ()
 /// starve it. The tick resends while m_hold.pin_pending is set.
 void CNavAdapter::pinHoldTarget (const double alt_m)
 {
+    if (CFCBMain::getInstance().getAndruavVehicleInfo().flying_mode !=
+            VEHICLE_MODE_GUIDED)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_hold.pin_pending = false;
+        return;
+    }
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (navMissionTransferBusy(m_active.kind, m_active.phase) ||
@@ -2027,15 +2058,16 @@ void CNavAdapter::onTick ()
         const char* hold_why = nullptr;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            if (m_hold.requested && !m_hold.active &&
-                vi.flying_mode == VEHICLE_MODE_GUIDED)
+            const bool in_owned_hold_mode =
+                (vi.flying_mode == m_hold.hold_mode);
+            if (m_hold.requested && !m_hold.active && in_owned_hold_mode)
             {
                 hold_confirm = true;
             }
             else if (m_hold.active)
             {
                 hold_why = navHoldEndReason(
-                    vi.flying_mode == VEHICLE_MODE_GUIDED,
+                    in_owned_hold_mode,
                     dp_mgr.getCurrentOperation() == DEPILOT_OP_MISSION_HOLD,
                     false);
                 if (hold_why == nullptr)

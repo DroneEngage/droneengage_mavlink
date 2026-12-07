@@ -73,8 +73,9 @@ struct NavGuidedState
  */
 struct NavHoldState
 {
-    bool        requested = false;   // enterHold(GUIDED) seen, confirm pending
+    bool        requested = false;   // enterHold seen, confirm pending
     bool        active = false;      // op 5 engaged and the target pinned
+    int         hold_mode = -1;      // requested GUIDED/FLOWHOLD mode
     double      req_alt_m = 0.0;     // relative_alt at REQUEST time
     uint64_t    t_confirm_us = 0;    // GUIDED-confirm stamp (re-pin base)
     bool        repinned = false;    // the one settle re-pin has fired

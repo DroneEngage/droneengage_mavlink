@@ -171,18 +171,6 @@ inline DepilotVehicleGateDecision depilotVehicleGate (const int vehicle_type)
             std::to_string(vehicle_type) + ") has no DE-Pilot operation set"};
 }
 
-/**
- * @brief is a flight mode DE-Pilot compatible? the same mode list the
- *  manager enforced before MV-0039 - moved here so a unit test runs it.
- */
-inline bool depilotModeCompatible (const int flying_mode)
-{
-    return flying_mode == DEPILOT_GATE_MODE_ALT_HOLD ||
-           flying_mode == DEPILOT_GATE_MODE_LAND ||
-           flying_mode == DEPILOT_GATE_MODE_BRAKE ||
-           flying_mode == DEPILOT_GATE_MODE_GUIDED;
-}
-
 } // namespace depilot
 } // namespace fcb
 } // namespace de

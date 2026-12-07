@@ -2,6 +2,8 @@
 #include "fcb_de_pilot_manager_logic.hpp"
 #include "fcb_de_pilot_tracking_logic.hpp"
 #include "fcb_de_pilot_vehicle_logic.hpp"
+#include "fcb_de_pilot_hold_logic.hpp"
+#include "fcb_de_pilot_hold_health.hpp"
 
 #include "../de_common/helpers/colors.hpp"
 #include "../de_common/de_databus/sync_fire_events.hpp"
@@ -40,6 +42,10 @@ static_assert(DEPILOT_GATE_MODE_ALT_HOLD  == VEHICLE_MODE_ALT_HOLD);
 static_assert(DEPILOT_GATE_MODE_GUIDED    == VEHICLE_MODE_GUIDED);
 static_assert(DEPILOT_GATE_MODE_LAND      == VEHICLE_MODE_LAND);
 static_assert(DEPILOT_GATE_MODE_BRAKE     == VEHICLE_MODE_BRAKE);
+static_assert(DEPILOT_HOLD_MODE_GUIDED       == VEHICLE_MODE_GUIDED);
+static_assert(DEPILOT_HOLD_MODE_LOITER       == VEHICLE_MODE_LOITER);
+static_assert(DEPILOT_HOLD_MODE_FLOWHOLD     == VEHICLE_MODE_FLOWHOLD);
+static_assert(DEPILOT_HOLD_MODE_GUIDED_NO_GPS == VEHICLE_MODE_GUIDED_NO_GPS);
 static_assert(DEPILOT_GATE_OP_CHANGE_ALTITUDE == DEPILOT_OP_CHANGE_ALTITUDE);
 static_assert(DEPILOT_GATE_OP_STABILIZATION   == DEPILOT_OP_STABILIZATION);
 static_assert(DEPILOT_GATE_OP_TRACKING        == DEPILOT_OP_TRACKING);
@@ -93,7 +99,9 @@ bool CDEPilotManager::isCompatibleMode(bool notify) {
   de::fcb::CFCBMain &fcbMain = de::fcb::CFCBMain::getInstance();
   const ANDRUAV_VEHICLE_INFO &vehicle_info = fcbMain.getAndruavVehicleInfo();
   const int flying_mode = vehicle_info.flying_mode;
-  const bool depilot_compatible = depilotModeCompatible(flying_mode);
+  const DepilotHoldHealth hold_health = depilotReadHoldHealth();
+  const bool depilot_compatible =
+      depilotModeCompatibleWithHealth(flying_mode, hold_health);
 
   if (!depilot_compatible) {
     std::cout << "DE-Pilot: Current flight mode [" << flying_mode
