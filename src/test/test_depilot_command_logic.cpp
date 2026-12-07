@@ -35,6 +35,7 @@ using namespace de::fcb::depilot;
 
 #define ASSERT_FALSE(condition) ASSERT_TRUE(!(condition))
 #define ASSERT_EQ(val1, val2) ASSERT_TRUE((val1) == (val2))
+#define ASSERT_NEAR(val1, val2, tol) ASSERT_TRUE(std::abs((val1) - (val2)) <= (tol))
 
 // AltitudeControlPhase literals (fcb_de_pilot_change_altitude.hpp enum
 // order, kept local like the constants under test):
@@ -222,6 +223,152 @@ bool test_change_altitude_operator_notice_budget ()
 }
 
 
+bool test_zero_global_fields_still_accept_relative_altitude ()
+{
+    std::cout << "Testing: zero global lat/lon/alt still accept a valid relative_alt..." << std::endl;
+
+    GlobalPositionAltitudeFields fields;
+    fields.lat_degE7 = 0;
+    fields.lon_degE7 = 0;
+    fields.alt_msl_mm = 0;
+    fields.relative_alt_mm = 9802; // 9.802 m above home
+
+    const uint64_t message_time_us = 1000000;
+    const HomeRelativeAltitudeReading reading =
+        evaluateHomeRelativeAltitude(fields, message_time_us,
+                                     message_time_us + 100000);
+    ASSERT_TRUE(reading.message_fresh);
+    ASSERT_TRUE(reading.altitude_sane);
+    ASSERT_TRUE(reading.valid);
+    ASSERT_NEAR(9.802, reading.altitude_m, 0.0001);
+    ASSERT_EQ(100000ULL, reading.age_us);
+
+    // The freshness boundary is inclusive; one microsecond later is stale.
+    const HomeRelativeAltitudeReading boundary =
+        evaluateHomeRelativeAltitude(fields, message_time_us,
+                                     message_time_us + HOME_ALTITUDE_MAX_AGE_US);
+    ASSERT_TRUE(boundary.valid);
+    const HomeRelativeAltitudeReading stale =
+        evaluateHomeRelativeAltitude(fields, message_time_us,
+                                     message_time_us + HOME_ALTITUDE_MAX_AGE_US + 1);
+    ASSERT_FALSE(stale.message_fresh);
+    ASSERT_FALSE(stale.valid);
+
+    // No receive stamp and a future stamp are both invalid.
+    ASSERT_FALSE(evaluateHomeRelativeAltitude(fields, 0, message_time_us).valid);
+    ASSERT_FALSE(evaluateHomeRelativeAltitude(fields, message_time_us + 1,
+                                              message_time_us).valid);
+
+    // The sanity bound is wide, but a corrupt relative_alt outside it is
+    // rejected even when the message is fresh.
+    GlobalPositionAltitudeFields corrupt = fields;
+    corrupt.relative_alt_mm = HOME_RELATIVE_ALTITUDE_LIMIT_MM + 1;
+    ASSERT_FALSE(evaluateHomeRelativeAltitude(corrupt, message_time_us,
+                                              message_time_us).valid);
+    corrupt.relative_alt_mm = -HOME_RELATIVE_ALTITUDE_LIMIT_MM - 1;
+    ASSERT_FALSE(evaluateHomeRelativeAltitude(corrupt, message_time_us,
+                                              message_time_us).valid);
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_downward_rangefinder_orientation_and_range_gate ()
+{
+    std::cout << "Testing: only an in-range downward rangefinder is valid..." << std::endl;
+
+    DownwardDistanceSensorFields sensor;
+    sensor.orientation = DOWNWARD_DISTANCE_SENSOR_ORIENTATION;
+    sensor.min_distance_cm = 20;
+    sensor.max_distance_cm = 4000;
+    sensor.current_distance_cm = 979;
+    ASSERT_TRUE(downwardDistanceSensorValid(sensor));
+    ASSERT_NEAR(9.79, downwardDistanceSensorRangeM(sensor), 0.0001);
+
+    // The advertised min/max limits are strict saturation boundaries.
+    sensor.current_distance_cm = sensor.min_distance_cm;
+    ASSERT_FALSE(downwardDistanceSensorValid(sensor));
+    sensor.current_distance_cm = sensor.max_distance_cm;
+    ASSERT_FALSE(downwardDistanceSensorValid(sensor));
+
+    // Below range, above range, zero, a wrong orientation, and an
+    // inverted sensor range are all rejected.
+    sensor.current_distance_cm = sensor.min_distance_cm - 1;
+    ASSERT_FALSE(downwardDistanceSensorValid(sensor));
+    sensor.current_distance_cm = sensor.max_distance_cm + 1;
+    ASSERT_FALSE(downwardDistanceSensorValid(sensor));
+    sensor.current_distance_cm = 0;
+    ASSERT_FALSE(downwardDistanceSensorValid(sensor));
+
+    sensor.current_distance_cm = 979;
+    sensor.orientation = 0; // forward-facing distance sensor, not downward
+    ASSERT_FALSE(downwardDistanceSensorValid(sensor));
+
+    sensor.orientation = DOWNWARD_DISTANCE_SENSOR_ORIENTATION;
+    sensor.min_distance_cm = 4000;
+    sensor.max_distance_cm = 20;
+    ASSERT_FALSE(downwardDistanceSensorValid(sensor));
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
+bool test_surface_range_rangefinder_then_flat_ground_fallback ()
+{
+    std::cout << "Testing: rangefinder is preferred and relative_alt is only the fallback..." << std::endl;
+
+    HomeRelativeAltitudeReading altitude;
+    altitude.valid = true;
+    altitude.message_fresh = true;
+    altitude.altitude_sane = true;
+    altitude.altitude_m = 9.802;
+
+    DownwardDistanceSensorFields sensor;
+    sensor.orientation = DOWNWARD_DISTANCE_SENSOR_ORIENTATION;
+    sensor.min_distance_cm = 20;
+    sensor.max_distance_cm = 4000;
+    sensor.current_distance_cm = 550;
+
+    DownCameraSurfaceRange selection =
+        selectDownCameraSurfaceRange(sensor, altitude);
+    ASSERT_TRUE(selection.valid);
+    ASSERT_TRUE(selection.rangefinder_used);
+    ASSERT_FALSE(selection.flat_ground_fallback_used);
+    ASSERT_NEAR(5.5, selection.range_m, 0.0001);
+
+    // An out-of-range downward measurement falls back to the valid
+    // home-relative altitude. This fallback is documented as flat-ground
+    // only, not terrain clearance.
+    sensor.current_distance_cm = 5000;
+    selection = selectDownCameraSurfaceRange(sensor, altitude);
+    ASSERT_TRUE(selection.valid);
+    ASSERT_FALSE(selection.rangefinder_used);
+    ASSERT_TRUE(selection.flat_ground_fallback_used);
+    ASSERT_NEAR(9.802, selection.range_m, 0.0001);
+
+    // A forward-facing sensor never supplies the down-camera range.
+    sensor.orientation = 0;
+    sensor.current_distance_cm = 550;
+    selection = selectDownCameraSurfaceRange(sensor, altitude);
+    ASSERT_TRUE(selection.valid);
+    ASSERT_FALSE(selection.rangefinder_used);
+    ASSERT_TRUE(selection.flat_ground_fallback_used);
+
+    // With no valid rangefinder and no valid home-relative altitude there
+    // is no safe surface range.
+    altitude.valid = false;
+    selection = selectDownCameraSurfaceRange(sensor, altitude);
+    ASSERT_FALSE(selection.valid);
+    ASSERT_FALSE(selection.rangefinder_used);
+    ASSERT_FALSE(selection.flat_ground_fallback_used);
+
+    std::cout << "passed" << std::endl;
+    return true;
+}
+
+
 int main ()
 {
     int passed = 0;
@@ -240,6 +387,9 @@ int main ()
     RUN_TEST(test_yaw_channel_follows_correction_not_fixed_1500);
     RUN_TEST(test_descend_timeout_reports_aborted);
     RUN_TEST(test_change_altitude_operator_notice_budget);
+    RUN_TEST(test_zero_global_fields_still_accept_relative_altitude);
+    RUN_TEST(test_downward_rangefinder_orientation_and_range_gate);
+    RUN_TEST(test_surface_range_rangefinder_then_flat_ground_fallback);
 
     std::cout << "\n" << passed << "/" << total << " tests passed" << std::endl;
     return (passed == total) ? 0 : 1;

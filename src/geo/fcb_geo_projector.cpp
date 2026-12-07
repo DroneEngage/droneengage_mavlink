@@ -5,6 +5,7 @@
 #include "../fcb_facade.hpp"
 #include "../version.h"
 #include "fcb_geo_projector.hpp"
+#include "../de_pilot/fcb_de_pilot_altitude_source.hpp"
 
 using namespace de::fcb::geo;
 
@@ -91,16 +92,15 @@ bool CGeoProjector::poseAt (const uint64_t t_frame_us, de::geo::GeoPoseFix& out)
     out.att  = best->att;
     out.pose = best->pose;
 
-    // downward rangefinder when the ray is near vertical (used inside geoProjectToGround); lidar reports cm
+    // A valid downward rangefinder is surface clearance and is used by
+    // geoProjectToGround only when the ray is near vertical. Without it
+    // the projector keeps pose.rel_alt_m as the flat-ground fallback; that
+    // fallback is not a terrain-clearance measurement.
     out.rangefinder_m = -1.0;
-    mavlinksdk::CVehicle& vehicle = mavlinksdk::CVehicle::getInstance();
-    if (vehicle.hasLidarAltitude())
+    double surface_range_m = 0.0;
+    if (de::fcb::depilot::readDownwardRangefinderRange(surface_range_m))
     {
-        const mavlink_distance_sensor_t& lidar = vehicle.getLidarAltitude();
-        if ((lidar.current_distance > lidar.min_distance) && (lidar.current_distance < lidar.max_distance))
-        {
-            out.rangefinder_m = lidar.current_distance / 100.0;
-        }
+        out.rangefinder_m = surface_range_m;
     }
     return true;
 }

@@ -1,5 +1,6 @@
 #include "fcb_de_pilot_stabilization.hpp"
 #include "fcb_de_pilot_altitude_logic.hpp"
+#include "fcb_de_pilot_altitude_source.hpp"
 #include "fcb_de_pilot_stick_params.hpp"
 #include "fcb_de_pilot_yaw_control.hpp"
 #include "../de_common/de_databus/configFile.hpp"
@@ -219,17 +220,19 @@ void CDEPilotStabilization::updateStabilization() {
   switch (m_phase) {
   case PHASE_STABILIZING: {
 #ifdef DEBUG    
-  const double current_altitude = mavlinksdk::CVehicle::getInstance()
-                                      .getMsgGlobalPositionInt()
-                                      .relative_alt /
-                                  1000.0;
+  const HomeRelativeAltitudeReading altitude_reading = readHomeRelativeAltitude();
   
     std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPILOT: Stabilizing altitude"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
     std::cout << "  - Current flight mode: " << vehicle_info.flying_mode
               << std::endl;
-    std::cout << "  - Current altitude: " << current_altitude << "m"
-              << std::endl;
+    if (altitude_reading.valid) {
+      std::cout << "  - Current altitude: " << altitude_reading.altitude_m << "m"
+                << std::endl;
+    } else {
+      std::cout << "  - Current altitude: unavailable or stale"
+                << std::endl;
+    }
 #endif
     // Update YAW control service
     CDEPilotYawControl::getInstance().updateYawControl();

@@ -89,6 +89,147 @@ inline bool armWaitWarnDue (const uint64_t now_us,
     return (wait_start_us > 0) && ((now_us - wait_start_us) > ARM_WAIT_WARN_US);
 }
 
+// GL-0404 C18 / MV-0062: GLOBAL_POSITION_INT.relative_alt is the
+// primary home-relative altitude even when GPS is off. The receive stamp
+// owns freshness; the value itself gets only a wide sanity bound. The
+// global lat/lon/alt fields are deliberately not validity inputs - the
+// MV-0043 no-GPS SITL run had all three at zero while relative_alt stayed
+// correct.
+constexpr uint64_t HOME_ALTITUDE_MAX_AGE_US = 1000000; // 1 s
+constexpr int32_t HOME_RELATIVE_ALTITUDE_LIMIT_MM = 20000000; // 20 km
+
+struct GlobalPositionAltitudeFields
+{
+    int32_t lat_degE7 = 0;        // wire: GLOBAL_POSITION_INT.lat
+    int32_t lon_degE7 = 0;        // wire: GLOBAL_POSITION_INT.lon
+    int32_t alt_msl_mm = 0;       // wire: GLOBAL_POSITION_INT.alt
+    int32_t relative_alt_mm = 0;  // wire: GLOBAL_POSITION_INT.relative_alt
+};
+
+struct HomeRelativeAltitudeReading
+{
+    bool valid = false;
+    bool message_fresh = false;
+    bool altitude_sane = false;
+    double altitude_m = 0.0;
+    uint64_t age_us = 0;
+};
+
+inline bool homeAltitudeMessageFresh (const uint64_t now_us,
+                                      const uint64_t message_time_us,
+                                      const uint64_t max_age_us = HOME_ALTITUDE_MAX_AGE_US)
+{
+    if ((message_time_us == 0) || (now_us < message_time_us)) return false;
+    return (now_us - message_time_us) <= max_age_us;
+}
+
+inline bool homeRelativeAltitudeSane (const int32_t relative_alt_mm)
+{
+    return (relative_alt_mm <= HOME_RELATIVE_ALTITUDE_LIMIT_MM) &&
+           (relative_alt_mm >= -HOME_RELATIVE_ALTITUDE_LIMIT_MM);
+}
+
+/**
+ * @brief evaluate the GLOBAL_POSITION_INT altitude snapshot. lat, lon
+ *  and alt travel in the input so the caller cannot accidentally split
+ *  relative_alt away from the wire message, but they take no part in the
+ *  decision: zero values are normal when GPS is off.
+ */
+inline HomeRelativeAltitudeReading evaluateHomeRelativeAltitude (
+    const GlobalPositionAltitudeFields &fields,
+    const uint64_t message_time_us,
+    const uint64_t now_us,
+    const uint64_t max_age_us = HOME_ALTITUDE_MAX_AGE_US)
+{
+    HomeRelativeAltitudeReading reading;
+    reading.message_fresh = homeAltitudeMessageFresh(
+        now_us, message_time_us, max_age_us);
+    if ((message_time_us != 0) && (now_us >= message_time_us))
+    {
+        reading.age_us = now_us - message_time_us;
+    }
+    else
+    {
+        reading.age_us = max_age_us + 1;
+    }
+
+    reading.altitude_sane = homeRelativeAltitudeSane(fields.relative_alt_mm);
+    reading.altitude_m = static_cast<double>(fields.relative_alt_mm) / 1000.0;
+    reading.valid = reading.message_fresh && reading.altitude_sane;
+    return reading;
+}
+
+// MAV_SENSOR_ROTATION_PITCH_270: the downward orientation used by
+// ArduPilot's downward rangefinder.
+constexpr uint8_t DOWNWARD_DISTANCE_SENSOR_ORIENTATION = 25;
+
+struct DownwardDistanceSensorFields
+{
+    uint8_t orientation = 0;        // wire: DISTANCE_SENSOR.orientation
+    uint16_t min_distance_cm = 0;   // wire: DISTANCE_SENSOR.min_distance
+    uint16_t max_distance_cm = 0;   // wire: DISTANCE_SENSOR.max_distance
+    uint16_t current_distance_cm = 0; // wire: DISTANCE_SENSOR.current_distance
+};
+
+/**
+ * @brief is this DISTANCE_SENSOR a usable downward surface measurement?
+ *  Orientation and range both gate it: another rangefinder direction is
+ *  never surface clearance, and a measurement outside the sensor's own
+ *  min/max range is not trusted. The limits are strict: a sensor that
+ *  reports exactly its limit can be reporting saturation, not a measured
+ *  surface.
+ */
+inline bool downwardDistanceSensorValid (const DownwardDistanceSensorFields &fields)
+{
+    if (fields.orientation != DOWNWARD_DISTANCE_SENSOR_ORIENTATION) return false;
+    if (fields.min_distance_cm >= fields.max_distance_cm) return false;
+    if (fields.current_distance_cm == 0) return false;
+    return (fields.current_distance_cm > fields.min_distance_cm) &&
+           (fields.current_distance_cm < fields.max_distance_cm);
+}
+
+inline double downwardDistanceSensorRangeM (const DownwardDistanceSensorFields &fields)
+{
+    return static_cast<double>(fields.current_distance_cm) / 100.0;
+}
+
+struct DownCameraSurfaceRange
+{
+    bool valid = false;
+    bool rangefinder_used = false;
+    bool flat_ground_fallback_used = false;
+    double range_m = 0.0;
+};
+
+/**
+ * @brief choose the down-camera surface range. A valid downward
+ *  rangefinder is the surface-clearance source. relative_alt is only the
+ *  flat-ground fallback when no valid rangefinder exists: it assumes the
+ *  ground below the copter is level with home and is not a true terrain
+ *  clearance source.
+ */
+inline DownCameraSurfaceRange selectDownCameraSurfaceRange (
+    const DownwardDistanceSensorFields &distance_fields,
+    const HomeRelativeAltitudeReading &altitude_reading)
+{
+    DownCameraSurfaceRange selection;
+    if (downwardDistanceSensorValid(distance_fields))
+    {
+        selection.valid = true;
+        selection.rangefinder_used = true;
+        selection.range_m = downwardDistanceSensorRangeM(distance_fields);
+        return selection;
+    }
+
+    if (altitude_reading.valid)
+    {
+        selection.valid = true;
+        selection.flat_ground_fallback_used = true;
+        selection.range_m = altitude_reading.altitude_m;
+    }
+    return selection;
+}
+
 /**
  * @brief one operator text notice budget for one altitude operation
  *  (GL-0404 D20). startAltitudeChange() calls

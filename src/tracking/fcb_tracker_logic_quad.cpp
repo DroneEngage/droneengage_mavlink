@@ -10,6 +10,7 @@
 #include "../defines.hpp"
 #include "../fcb_main.hpp"
 #include "../de_pilot/fcb_de_pilot_manager.hpp"
+#include "../de_pilot/fcb_de_pilot_altitude_source.hpp"
 #include "../de_pilot/fcb_de_pilot_stick_params.hpp"
 
 using Json_de = nlohmann::json;
@@ -601,14 +602,20 @@ void CTrackerQuadLogic::trackingDroneDown(const TrackingBearing &bearing) {
       now, m_down_last_update_us, 0.1, 1.0);
   m_down_last_update_us = now;
 
-  // the range of this mount is the altitude above the ground
-  const double altitude_m = mavlinksdk::CVehicle::getInstance()
-                                .getMsgGlobalPositionInt()
-                                .relative_alt /
-                            1000.0;
+  // The range of this mount is surface clearance. A valid downward
+  // rangefinder owns it; home-relative altitude is only the flat-ground
+  // fallback. With neither source fresh and valid, return the sticks to
+  // neutral instead of steering with a wrong range.
+  const de::fcb::depilot::DownCameraSurfaceRange surface_range =
+      de::fcb::depilot::readDownCameraSurfaceRange();
+  if (!surface_range.valid) {
+    downTrackReset(m_down_track_state);
+    sendDownTrackSticks(DownTrackDemand());
+    return;
+  }
 
   const DownTrackDemand demand =
-      downTrackUpdate(bearing, altitude_m, dt, m_down_track_params,
+      downTrackUpdate(bearing, surface_range.range_m, dt, m_down_track_params,
                       m_down_track_state);
 
   sendDownTrackSticks(demand);

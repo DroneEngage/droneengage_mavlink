@@ -6,6 +6,7 @@
 #include <vehicle.h>
 #include "fcb_de_pilot_change_altitude.hpp"
 #include "fcb_de_pilot_altitude_logic.hpp"
+#include "fcb_de_pilot_altitude_source.hpp"
 #include "fcb_de_pilot_stick_params.hpp"
 #include "fcb_de_pilot_yaw_control.hpp"
 #include "../fcb_main.hpp"
@@ -201,7 +202,23 @@ void CDEPilotChangeAltitude::startWithParameter(double parameter) {
 
 void CDEPilotChangeAltitude::startAltitudeChange(double target_altitude) {
 
-    m_start_altitude = mavlinksdk::CVehicle::getInstance().getMsgGlobalPositionInt().relative_alt / 1000.0;
+    const HomeRelativeAltitudeReading altitude_reading = readHomeRelativeAltitude();
+    if (!altitude_reading.valid) {
+        std::cout << _ERROR_CONSOLE_BOLD_TEXT_
+                  << "DEPILOT: Altitude change refused - home-relative altitude unavailable or stale"
+                  << _NORMAL_CONSOLE_TEXT_ << std::endl;
+        de::comm::CFacade_Base::getInstance().sendErrorMessage(
+            std::string(ANDRUAV_PROTOCOL_SENDER_ALL),
+            ERROR_USER_DEFINED,
+            ERROR_TYPE_ERROR_MODULE,
+            NOTIFICATION_TYPE_WARNING,
+            "DE-Pilot: Altitude change refused - home-relative altitude unavailable or stale");
+        m_active = false;
+        setPhase(PHASE_ABORTED);
+        return;
+    }
+
+    m_start_altitude = altitude_reading.altitude_m;
     
     std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPILOT: Starting altitude change" 
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
@@ -259,12 +276,20 @@ void CDEPilotChangeAltitude::updateTakeoff() {
     if (m_phase == PHASE_IDLE)
     {
         startAltitudeChange(CDEPilotManager::getInstance().getTargetAltitude());
+        if (m_phase == PHASE_COMPLETE || m_phase == PHASE_ABORTED) {
+            return;
+        }
     }
 
     de::fcb::CFCBMain &fcbMain = de::fcb::CFCBMain::getInstance();
     const ANDRUAV_VEHICLE_INFO &vehicle_info = fcbMain.getAndruavVehicleInfo();
     const uint64_t now = get_time_usec_monotonic();
-    const double current_altitude = mavlinksdk::CVehicle::getInstance().getMsgGlobalPositionInt().relative_alt / 1000.0;
+    const HomeRelativeAltitudeReading altitude_reading = readHomeRelativeAltitude();
+    if (!altitude_reading.valid) {
+        abortAltitudeChange("home-relative altitude unavailable or stale");
+        return;
+    }
+    const double current_altitude = altitude_reading.altitude_m;
 
 #ifdef DEBUG
     // Log phase progress at most once every 5 seconds for active phases
@@ -651,8 +676,10 @@ bool CDEPilotChangeAltitude::isAltitudeReached() const {
         return true;
     }
     
-    const double current_altitude = mavlinksdk::CVehicle::getInstance().getMsgGlobalPositionInt().relative_alt / 1000.0;
-    const double altitude_error = m_target_altitude - current_altitude;
+    const HomeRelativeAltitudeReading altitude_reading = readHomeRelativeAltitude();
+    if (!altitude_reading.valid) return false;
+
+    const double altitude_error = m_target_altitude - altitude_reading.altitude_m;
     return std::abs(altitude_error) < m_deadband;
 }
 
