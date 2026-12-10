@@ -220,7 +220,6 @@ void CDEPilotYawControl::updateYawControl() {
   while (current_heading >= 2 * M_PI)
     current_heading -= 2 * M_PI;
 
-  const uint64_t now = get_time_usec_monotonic();
   // GL-0404 C17: the yaw rate comes straight from ATTITUDE.yawspeed
   // (rad/s), not from a heading difference every 0.2 s
   m_current_yaw_rate = attitude.yawspeed;
@@ -247,6 +246,7 @@ void CDEPilotYawControl::updateYawControl() {
 
 #ifdef DEBUG
   // Log yaw control progress at most once every 5 seconds
+  const uint64_t now = get_time_usec_monotonic();
   static uint64_t last_yaw_progress_log = 0;
   if (now - last_yaw_progress_log > 5000000) { // 5 seconds
     std::cout << _INFO_CONSOLE_BOLD_TEXT 
