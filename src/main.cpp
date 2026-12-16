@@ -1,8 +1,10 @@
 #include "plog/Initializers/RollingFileInitializer.h"
 #include <ctime>
+#include <cstdio>
 #include <iostream>
 #include <plog/Log.h>
 #include <signal.h>
+#include <unistd.h>
 
 #include "./de_common/de_databus/configFile.hpp"
 #include "./de_common/de_databus/de_module.hpp"
@@ -15,7 +17,7 @@
 #include "./de_common/helpers/getopt_cpp.hpp"
 #include "./de_common/helpers/helpers.hpp"
 #include "./de_common/helpers/util_rpi.hpp"
-#include "./de_common/helpers/de_sim_gate.hpp"
+#include "./de_common/de_platform/de_sim_gate.hpp"
 // NB: de_sim_gate.hpp defines DE_SIM_BUILD=0 when unset, so use #if
 // DE_SIM_BUILD for sim-only code, not #ifdef.
 #if DE_SIM_BUILD
@@ -620,7 +622,16 @@ void uninit() {
 #endif
 
   // end program here
+#ifdef DE_ANDROID
+  std::cout.flush();
+  std::cerr.flush();
+  std::clog.flush();
+  fflush(stdout);
+  fflush(stderr);
+  _exit(0);
+#else
   exit(0);
+#endif
 }
 
 

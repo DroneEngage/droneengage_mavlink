@@ -13,7 +13,7 @@
 #include <condition_variable>
 #include <mutex>
 
-#include "../de_common/helpers/de_clock.hpp"
+#include "../de_common/de_platform/de_clock.hpp"
 
 namespace de
 {

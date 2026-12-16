@@ -1,7 +1,7 @@
 #include <iostream>
 #include <chrono>
 #include "./helpers/colors.h"
-#include "../../src/de_common/helpers/de_clock.hpp"
+#include "../../src/de_common/de_platform/de_clock.hpp"
 #include "mavlink_helper.h"
 #include "mavlink_command.h"
 #include "mavlink_ftp_manager.h"
