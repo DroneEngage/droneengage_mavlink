@@ -40,6 +40,21 @@
 #include "fc_io/fcb_fc_io.hpp"
 #include "version.h"
 
+#if defined(DE_ARDUPILOT) && defined(DE_BETAFLIGHT)
+#error "Only one flight-controller family guard can be defined"
+#endif
+#if !defined(DE_ARDUPILOT) && !defined(DE_BETAFLIGHT)
+#error "One flight-controller family guard is required"
+#endif
+
+namespace {
+#ifdef DE_BETAFLIGHT
+constexpr const char *fc_family_name = "Betaflight";
+#else
+constexpr const char *fc_family_name = "ArduPilot/PX4";
+#endif
+} // namespace
+
 using namespace de;
 
 // TODO: CREATE NEW COMMAND TYPE_AndruavMessage_ACTION to collect all Drone
@@ -134,7 +149,8 @@ void uninit();
  */
 void _version(void) {
   std::cout << std::endl
-            << _SUCCESS_CONSOLE_BOLD_TEXT_ "Drone-Engage FCB Module version "
+            << _SUCCESS_CONSOLE_BOLD_TEXT_ "Drone-Engage FCB Module ("
+            << fc_family_name << ") version "
             << _INFO_CONSOLE_TEXT << version_string << _NORMAL_CONSOLE_TEXT_
             << std::endl;
 }

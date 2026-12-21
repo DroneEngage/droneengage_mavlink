@@ -5,6 +5,8 @@ project(advanced_pid_controller_test)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+enable_testing()
+
 # Add the PID controller source
 add_library(advanced_pid_controller STATIC
     ../de_pilot/advanced_pid_controller.cpp
@@ -90,3 +92,88 @@ target_include_directories(test_ntrip_client PRIVATE
 
 target_compile_options(test_ntrip_client PRIVATE -Wno-address-of-packed-member)
 target_link_libraries(test_ntrip_client Threads::Threads)
+
+# ArduPilot/PX4 family tests. These check the current ALT_HOLD stick and
+# ArduCopter hold-mode conversions; controller-independent tests stay common.
+add_executable(test_stick_mapping
+    test_stick_mapping.cpp
+)
+
+target_link_libraries(test_stick_mapping
+    advanced_pid_controller
+)
+
+target_include_directories(test_stick_mapping PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+    ${CMAKE_CURRENT_SOURCE_DIR}/../de_pilot
+)
+
+add_executable(test_depilot_hold_policy
+    test_depilot_hold_policy.cpp
+    ../fcb_modes.cpp
+)
+
+target_include_directories(test_depilot_hold_policy PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+    ${CMAKE_CURRENT_SOURCE_DIR}/../de_pilot
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../mavlink_sdk/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../c_library_v2
+)
+
+target_compile_options(test_depilot_hold_policy PRIVATE -Wno-address-of-packed-member)
+
+# MV-0069 test families. Later Betaflight tests join BETAFLIGHT_TEST_TARGETS;
+# the Makefile family target also inspects the root build inputs.
+set(COMMON_TEST_TARGETS
+    test_advanced_pid_controller_standalone
+    test_rtcm_fragmenter
+    test_gnss_input
+    test_gnss_nmea
+    test_ntrip_client
+)
+
+set(ARDUPILOT_TEST_TARGETS
+    test_stick_mapping
+    test_depilot_hold_policy
+)
+
+set(BETAFLIGHT_TEST_TARGETS)
+
+foreach(test_target IN LISTS COMMON_TEST_TARGETS)
+    add_test(NAME ${test_target} COMMAND ${test_target})
+    set_tests_properties(${test_target} PROPERTIES LABELS common)
+endforeach()
+
+foreach(test_target IN LISTS ARDUPILOT_TEST_TARGETS)
+    add_test(NAME ${test_target} COMMAND ${test_target})
+    set_tests_properties(${test_target} PROPERTIES LABELS ardupilot)
+endforeach()
+
+foreach(test_target IN LISTS BETAFLIGHT_TEST_TARGETS)
+    add_test(NAME ${test_target} COMMAND ${test_target})
+    set_tests_properties(${test_target} PROPERTIES LABELS betaflight)
+endforeach()
+
+add_custom_target(test-common
+    COMMAND ${CMAKE_CTEST_COMMAND} -L common --output-on-failure
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+add_dependencies(test-common ${COMMON_TEST_TARGETS})
+
+add_custom_target(test-ardupilot
+    COMMAND ${CMAKE_CTEST_COMMAND} -L ardupilot --output-on-failure
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+add_dependencies(test-ardupilot ${ARDUPILOT_TEST_TARGETS})
+
+if(BETAFLIGHT_TEST_TARGETS)
+    add_custom_target(test-betaflight
+        COMMAND ${CMAKE_CTEST_COMMAND} -L betaflight --output-on-failure
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+    )
+    add_dependencies(test-betaflight ${BETAFLIGHT_TEST_TARGETS})
+else()
+    add_custom_target(test-betaflight
+        COMMAND ${CMAKE_COMMAND} -E echo "No Betaflight CTest binaries yet. Use the Makefile test-betaflight target for the build-input inspection"
+    )
+endif()

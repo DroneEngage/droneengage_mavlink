@@ -84,3 +84,5 @@ src/test/test_tracking_safety_logic
 src/test/test_tracking_geometry
 src/test/test_tracking_camera
 src/test/test_stick_mapping
+src/test/test_depilot_hold_policy
+src/test/test_fcb_state_logic

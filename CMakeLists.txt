@@ -33,7 +33,7 @@ set(VERSION_FILE "${CMAKE_SOURCE_DIR}/.version")
 # Manually set major, minor, and bugfix versions (you can change these)
 set(MAJOR_VERSION 7)
 set(MINOR_VERSION 5)
-set(BUGFIX_VERSION 69)
+set(BUGFIX_VERSION 70)
 
 
 # de_common sync check: the vendored submodule must contain the commit
@@ -149,6 +149,7 @@ find_package(OpenSSL REQUIRED)
 option(DDEBUG "Detailed Debug" OFF) # Default is OFF
 
 option(DE_SIM_BUILD "Also build de_mavlink_sim, the sim-mode mavlink module" OFF)
+option(DE_BETAFLIGHT_BUILD "Build de_betaflight, the Betaflight MAVLink+MSP module" ON)
 
 
 #define default build
@@ -229,12 +230,47 @@ file(GLOB folder_geo "./src/geo/*.cpp")
 file(GLOB folder_payload "./src/payload/*.cpp")
 file(GLOB folder_fcio "./src/fc_io/*.cpp")
 file(GLOB folder_gnss "./src/gnss/*.cpp")
+# Flight-controller family sources are target-specific. Keep these
+# directories out of the common glob so one family can never link the other.
+file(GLOB folder_ardupilot "./src/ardupilot/*.cpp")
+file(GLOB folder_betaflight "./src/betaflight/*.cpp")
+file(GLOB folder_msp "./src/msp/*.cpp")
 
 
 
-set(files ${folder_src} ${folder_udpproxy} ${folder_uavos} ${folder_uavos1} ${folder_uavos2} ${folder_helpers}
+set(module_common_files ${folder_src} ${folder_udpproxy} ${folder_uavos} ${folder_uavos1} ${folder_uavos2} ${folder_helpers}
  ${folder_mission} ${folder_geofence}  ${folder_swarm}
  ${folder_sdk} ${folder_sdk_helper} ${folder_sdk_tlog} ${folder_tracking} ${folder_precland} ${folder_de_pilot} ${folder_geo} ${folder_payload} ${folder_fcio} ${folder_gnss})
+
+# Each controller executable owns its source list. The Betaflight target is
+# the hybrid MAVLink module plus MSP; the ArduPilot/PX4 target never receives
+# the MSP or Betaflight adapter files.
+set(de_ardupilot_sources ${module_common_files} ${folder_ardupilot})
+set(de_betaflight_sources ${module_common_files} ${folder_betaflight} ${folder_msp})
+
+set(betaflight_source_regex "(/src/(betaflight|msp)/|/[^/]*(betaflight|msp)[^/]*\\.cpp$)")
+set(ardupilot_source_regex "(/src/ardupilot/|/[^/]*ardupilot[^/]*\\.cpp$)")
+
+foreach(source_file IN LISTS module_common_files)
+    string(TOLOWER "${source_file}" source_file_lower)
+    if(source_file_lower MATCHES "${betaflight_source_regex}" OR source_file_lower MATCHES "${ardupilot_source_regex}")
+        message(FATAL_ERROR "${Red}Family source ${source_file} is in the common input list${ColourReset}")
+    endif()
+endforeach()
+
+foreach(source_file IN LISTS de_ardupilot_sources)
+    string(TOLOWER "${source_file}" source_file_lower)
+    if(source_file_lower MATCHES "${betaflight_source_regex}")
+        message(FATAL_ERROR "${Red}Betaflight/MSP source ${source_file} is in the de_ardupilot input list${ColourReset}")
+    endif()
+endforeach()
+
+foreach(source_file IN LISTS de_betaflight_sources)
+    string(TOLOWER "${source_file}" source_file_lower)
+    if(source_file_lower MATCHES "${ardupilot_source_regex}")
+        message(FATAL_ERROR "${Red}ArduPilot source ${source_file} is in the de_betaflight input list${ColourReset}")
+    endif()
+endforeach()
 
 include_directories(${PROJECT_SOURCE_DIR}/3rdparty)
 include_directories (${PROJECT_SOURCE_DIR}/mavlink_sdk/src)
@@ -242,14 +278,14 @@ include_directories (${PROJECT_SOURCE_DIR}/c_library_v2)
 
 if(DE_ANDROID)
 
-add_library(de_mavlink SHARED ${files})
+add_library(de_mavlink SHARED ${de_ardupilot_sources})
 
 set_target_properties(de_mavlink
                 PROPERTIES
                     CXX_VISIBILITY_PRESET hidden
                 )
 
-target_compile_definitions(de_mavlink PRIVATE DE_ANDROID)
+target_compile_definitions(de_mavlink PRIVATE DE_ANDROID DE_ARDUPILOT)
 
 target_compile_options(de_mavlink PRIVATE "-Dpthread_setschedprio(t,p)=0")
 
@@ -257,27 +293,55 @@ target_link_libraries(de_mavlink Threads::Threads OpenSSL::SSL OpenSSL::Crypto l
 
 else()
 
-add_executable( de_mavlink ${files})
+add_executable( de_ardupilot ${de_ardupilot_sources})
 
-set_target_properties( de_mavlink 
-                PROPERTIES 
+set_target_properties( de_ardupilot
+                PROPERTIES
                     OUTPUT_NAME "de_ardupilot"
                 )
 
 
-target_link_libraries(de_mavlink  Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
+target_link_libraries(de_ardupilot Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
 
-# Conditionally define DDEBUG based on the DDEBUG option
-target_compile_definitions(de_mavlink PRIVATE
+# Conditionally define DDEBUG based on the DDEBUG option. The family guard is
+# private to this target; shared sources compile once for each variant.
+target_compile_definitions(de_ardupilot PRIVATE
+    DE_ARDUPILOT
     $<$<BOOL:${DDEBUG}>:DDEBUG>
     $<$<CONFIG:DEBUG>:DEBUG_UNIX>
 )
 
-# The sim build (GL-0200): same sources plus the sim entry point and the
-# de_common sim layer, with DE_SIM_BUILD=1 scoped to this target only.
+# Legacy build target name. The binary name stays de_ardupilot.
+add_custom_target(de_mavlink DEPENDS de_ardupilot)
+
+# DE_BETAFLIGHT_BUILD adds exactly one Betaflight executable. There is no
+# de_betaflight_sim: hardware, SITL, UART and TCP use this same binary, with
+# only connection settings different.
+if(DE_BETAFLIGHT_BUILD)
+
+add_executable( de_betaflight ${de_betaflight_sources})
+
+set_target_properties( de_betaflight
+                PROPERTIES
+                    OUTPUT_NAME "de_betaflight"
+                )
+
+target_link_libraries(de_betaflight Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
+
+target_compile_definitions(de_betaflight PRIVATE
+    DE_BETAFLIGHT
+    $<$<BOOL:${DDEBUG}>:DDEBUG>
+    $<$<CONFIG:DEBUG>:DEBUG_UNIX>
+)
+
+endif()
+
+# The sim build (GL-0200): same ArduPilot sources plus the sim entry point
+# and the de_common sim layer, with DE_SIM_BUILD=1 scoped to this target only.
+# DE_SIM_BUILD stays independent of the flight-controller family.
 if(DE_SIM_BUILD)
 
-add_executable( de_mavlink_sim ${files} ${folder_de_sim} "${CMAKE_CURRENT_SOURCE_DIR}/src/main_sim.cpp")
+add_executable( de_mavlink_sim ${de_ardupilot_sources} ${folder_de_sim} "${CMAKE_CURRENT_SOURCE_DIR}/src/main_sim.cpp")
 
 set_target_properties( de_mavlink_sim
                 PROPERTIES
@@ -287,6 +351,7 @@ set_target_properties( de_mavlink_sim
 target_link_libraries(de_mavlink_sim Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
 
 target_compile_definitions(de_mavlink_sim PRIVATE
+    DE_ARDUPILOT
     DE_SIM_BUILD=1
     $<$<BOOL:${DDEBUG}>:DDEBUG>
     $<$<CONFIG:DEBUG>:DEBUG_UNIX>
@@ -335,10 +400,17 @@ set(CPACK_GENERATOR "DEB;TGZ;STGZ")
 include(CPack)
 
 # Installation configuration
-install(TARGETS de_mavlink
+install(TARGETS de_ardupilot
     RUNTIME DESTINATION .
     COMPONENT runtime
 )
+
+if(DE_BETAFLIGHT_BUILD)
+install(TARGETS de_betaflight
+    RUNTIME DESTINATION .
+    COMPONENT runtime
+)
+endif()
 
 install(FILES 
     ${PROJECT_SOURCE_DIR}/de_mavlink.config.module.json
@@ -354,7 +426,7 @@ file(APPEND "${BUILD_SUCCESS_SCRIPT}" "execute_process(COMMAND \"${CMAKE_COMMAND
 file(APPEND "${BUILD_SUCCESS_SCRIPT}" "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E cmake_echo_color --green --bold \"BUILD COMPLETED SUCCESSFULLY\")\n")
 file(APPEND "${BUILD_SUCCESS_SCRIPT}" "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E cmake_echo_color --cyan --bold \"Version: ${__APP__VERSION__}\")\n")
 file(APPEND "${BUILD_SUCCESS_SCRIPT}" "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E cmake_echo_color --cyan --bold \"Build Number: ${BUILD_VERSION}\")\n")
-file(APPEND "${BUILD_SUCCESS_SCRIPT}" "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E cmake_echo_color --cyan --bold \"Dependency Files: ${CMAKE_BINARY_DIR}/CMakeFiles/de_mavlink.dir/*.d\")\n")
+file(APPEND "${BUILD_SUCCESS_SCRIPT}" "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E cmake_echo_color --cyan --bold \"Dependency Files: ${CMAKE_BINARY_DIR}/CMakeFiles/de_ardupilot.dir/*.d\")\n")
 file(APPEND "${BUILD_SUCCESS_SCRIPT}" "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E cmake_echo_color --green --bold \"=========================================================================\")\n")
 file(APPEND "${BUILD_SUCCESS_SCRIPT}" "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E echo \"\")\n")
 

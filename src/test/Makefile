@@ -63,8 +63,39 @@ VEHICLE_TYPE_MAPPING_TARGET = test_vehicle_type_mapping
 DEPILOT_MANAGER_LOGIC_TARGET = test_depilot_manager_logic
 DEPILOT_HOLD_POLICY_TARGET = test_depilot_hold_policy
 
+# MV-0069: run the controller-independent suite and each controller-family
+# suite separately. The list is conservative: a test enters a family list only
+# when it checks that family's mode or control conversion. Later Betaflight
+# tests join BETAFLIGHT_TEST_TARGETS beside the build-input inspection.
+COMMON_TEST_TARGETS = \
+	$(TARGET) \
+	$(FCIO_TARGET) \
+	$(SWARM_CAPS_TARGET) \
+	$(TRACKING_SAFETY_TARGET) \
+	$(TRACKING_GEOMETRY_TARGET) \
+	$(TRACKING_CAMERA_TARGET) \
+	$(DEPILOT_CMD_LOGIC_TARGET) \
+	$(DEPILOT_VEHICLE_GATE_TARGET) \
+	$(TRACKING_INPUT_TARGET) \
+	$(VEHICLE_TYPE_MAPPING_TARGET) \
+	$(CAMERA_REGISTRY_LOAD_TARGET) \
+	$(TRACKING_REGISTRY_RACE_TARGET) \
+	$(TRACKING_RUN_STATE_RACE_TARGET) \
+	$(TRACKING_DOWN_LOGIC_TARGET) \
+	$(TRACKING_FRONT_LOGIC_TARGET) \
+	$(TRACKING_UP_LOGIC_TARGET) \
+	$(DEPILOT_MANAGER_LOGIC_TARGET)
 
-.PHONY: all clean test run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter
+ARDUPILOT_TEST_TARGETS = \
+	$(STICK_MAPPING_TARGET) \
+	$(DEPILOT_HOLD_POLICY_TARGET)
+
+BETAFLIGHT_TEST_TARGETS =
+
+BUILD_DIR ?= ../../build
+REQUIRE_BETAFLIGHT ?= 0
+
+.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter
 
 all: $(TARGET)
 
@@ -327,26 +358,82 @@ $(GEO_PROJECTION_TEST_OBJECTS): $(GEO_PROJECTION_TEST_SOURCES)
 $(PRECLAND_GATE_TEST_OBJECTS): $(PRECLAND_GATE_TEST_SOURCES)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $(PRECLAND_GATE_TEST_SOURCES)
 
-test: $(TARGET) $(FCIO_TARGET) $(SWARM_CAPS_TARGET) $(TRACKING_SAFETY_TARGET) $(TRACKING_GEOMETRY_TARGET) $(TRACKING_CAMERA_TARGET) $(DEPILOT_CMD_LOGIC_TARGET) $(STICK_MAPPING_TARGET) $(DEPILOT_VEHICLE_GATE_TARGET) $(TRACKING_INPUT_TARGET) $(VEHICLE_TYPE_MAPPING_TARGET) $(CAMERA_REGISTRY_LOAD_TARGET) $(TRACKING_REGISTRY_RACE_TARGET) $(TRACKING_RUN_STATE_RACE_TARGET) $(TRACKING_DOWN_LOGIC_TARGET) $(TRACKING_FRONT_LOGIC_TARGET) $(TRACKING_UP_LOGIC_TARGET) $(DEPILOT_MANAGER_LOGIC_TARGET) $(DEPILOT_HOLD_POLICY_TARGET)
-	./$(TARGET)
-	./$(FCIO_TARGET)
-	./$(SWARM_CAPS_TARGET)
-	./$(TRACKING_SAFETY_TARGET)
-	./$(TRACKING_GEOMETRY_TARGET)
-	./$(TRACKING_CAMERA_TARGET)
-	./$(DEPILOT_CMD_LOGIC_TARGET)
-	./$(STICK_MAPPING_TARGET)
-	./$(DEPILOT_VEHICLE_GATE_TARGET)
-	./$(TRACKING_INPUT_TARGET)
-	./$(VEHICLE_TYPE_MAPPING_TARGET)
-	./$(CAMERA_REGISTRY_LOAD_TARGET)
-	./$(TRACKING_REGISTRY_RACE_TARGET)
-	./$(TRACKING_RUN_STATE_RACE_TARGET)
-	./$(TRACKING_DOWN_LOGIC_TARGET)
-	./$(TRACKING_FRONT_LOGIC_TARGET)
-	./$(TRACKING_UP_LOGIC_TARGET)
-	./$(DEPILOT_MANAGER_LOGIC_TARGET)
-	./$(DEPILOT_HOLD_POLICY_TARGET)
+test: $(COMMON_TEST_TARGETS) $(ARDUPILOT_TEST_TARGETS)
+	@set -e; for test_binary in $(COMMON_TEST_TARGETS) $(ARDUPILOT_TEST_TARGETS); do \
+		echo "== $$test_binary"; \
+		./$$test_binary; \
+	done
+
+test-common: $(COMMON_TEST_TARGETS)
+	@set -e; for test_binary in $(COMMON_TEST_TARGETS); do \
+		echo "== $$test_binary"; \
+		./$$test_binary; \
+	done
+
+test-ardupilot: $(ARDUPILOT_TEST_TARGETS)
+	@set -e; for test_binary in $(ARDUPILOT_TEST_TARGETS); do \
+		echo "== $$test_binary"; \
+		./$$test_binary; \
+	done
+
+# The Betaflight family suite owns the cross-family build-input inspection.
+# There are no Betaflight unit binaries yet; MV-0071 to MV-0076 add them to
+# BETAFLIGHT_TEST_TARGETS.
+test-betaflight: $(BETAFLIGHT_TEST_TARGETS)
+	@set -e; for test_binary in $(BETAFLIGHT_TEST_TARGETS); do \
+		echo "== $$test_binary"; \
+		./$$test_binary; \
+	done
+	@$(MAKE) --no-print-directory check-build-inputs BUILD_DIR=$(BUILD_DIR) REQUIRE_BETAFLIGHT=1
+
+test-families:
+	@$(MAKE) --no-print-directory test-ardupilot
+	@$(MAKE) --no-print-directory test-betaflight
+
+check-build-inputs:
+	@test -f "$(BUILD_DIR)/compile_commands.json" || { \
+		echo "missing $(BUILD_DIR)/compile_commands.json - configure the root build first" >&2; \
+		exit 1; \
+	}
+	@printf '%s\n' \
+		'import json,re,sys' \
+		'db=json.load(open(sys.argv[1]))' \
+		'beta=re.compile(r"(/src/(betaflight|msp)/|/[^/]*(betaflight|msp)[^/]*\.cpp$$)",re.I)' \
+		'ard=re.compile(r"(/src/ardupilot/|/[^/]*ardupilot[^/]*\.cpp$$)",re.I)' \
+		'bad=[]' \
+		'beta_entries=0' \
+		'for e in db:' \
+		'    out=e.get("output","")' \
+		'    cmd=e.get("command","")' \
+		'    if not out and "-o" in cmd.split():' \
+		'        parts=cmd.split()' \
+		'        out=parts[parts.index("-o")+1]' \
+		'    src=e.get("file","")' \
+		'    is_beta=bool(beta.search(src))' \
+		'    is_ard=bool(ard.search(src))' \
+		'    if out.startswith("CMakeFiles/de_betaflight_sim.dir/"):' \
+		'        bad.append(out+": de_betaflight_sim input exists")' \
+		'    if out.startswith("CMakeFiles/de_ardupilot.dir/"):' \
+		'        if is_beta: bad.append(out+": Betaflight/MSP source in de_ardupilot")' \
+		'        if "-DDE_BETAFLIGHT" in cmd: bad.append(out+": Betaflight guard in de_ardupilot")' \
+		'        if "-DDE_ARDUPILOT" not in cmd: bad.append(out+": missing ArduPilot guard")' \
+		'    if out.startswith("CMakeFiles/de_mavlink_sim.dir/"):' \
+		'        if is_beta: bad.append(out+": Betaflight/MSP source in de_mavlink_sim")' \
+		'        if "-DDE_BETAFLIGHT" in cmd: bad.append(out+": Betaflight guard in de_mavlink_sim")' \
+		'    if out.startswith("CMakeFiles/de_betaflight.dir/"):' \
+		'        beta_entries += 1' \
+		'        if is_ard: bad.append(out+": ArduPilot source in de_betaflight")' \
+		'        if "-DDE_ARDUPILOT" in cmd: bad.append(out+": ArduPilot guard in de_betaflight")' \
+		'        if "-DDE_BETAFLIGHT" not in cmd: bad.append(out+": missing Betaflight guard")' \
+		'        if "DE_SIM_BUILD=1" in cmd: bad.append(out+": simulator guard in de_betaflight")' \
+		'if sys.argv[2] == "1" and beta_entries == 0:' \
+		'    bad.append("compile database has no de_betaflight inputs")' \
+		'if bad:' \
+		'    print("build input inspection failed:")' \
+		'    print("\n".join(bad))' \
+		'    sys.exit(1)' \
+		'print("build input inspection passed (%d de_betaflight inputs)" % beta_entries)' \
+		| python3 - "$(BUILD_DIR)/compile_commands.json" "$(REQUIRE_BETAFLIGHT)"
 
 run-integral: $(INTEGRAL_TARGET)
 	./$(INTEGRAL_TARGET)
@@ -455,7 +542,11 @@ help:
 	@echo "  all          - Build the main test executable"
 	@echo "  integral     - Build the integral increment test executable"
 	@echo "  detailed     - Build the detailed integral test executable"
-	@echo "  test         - Build and run main tests"
+	@echo "  test         - Build and run common plus ArduPilot tests"
+	@echo "  test-common  - Build and run controller-independent tests"
+	@echo "  test-ardupilot - Build and run ArduPilot/PX4-family tests"
+	@echo "  test-betaflight - Run Betaflight tests and inspect family build inputs"
+	@echo "  test-families - Run the ArduPilot and Betaflight family suites"
 	@echo "  run-integral - Build and run integral increment test"
 	@echo "  run-detailed - Build and run detailed integral test"
 	@echo "  run-payload-gripper - Build and run FC gripper ack/advert test"
