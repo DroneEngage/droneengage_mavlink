@@ -40,6 +40,8 @@
 #include "./gnss/ntrip_client.hpp"
 #include "./gnss/rtcm_injector.hpp"
 #include "./de_pilot/fcb_de_pilot_manager.hpp"
+#include "./de_pilot/fcb_de_pilot_ap_adapter.hpp"
+#include "./de_pilot/fcb_de_pilot_fc_adapter.hpp"
 
 using Json_de = nlohmann::json;
 using namespace de::fcb;
@@ -341,6 +343,11 @@ bool CFCBMain::connectToFCB() {
 bool CFCBMain::init() {
 
   m_exit_thread = false;
+
+#ifdef DE_ARDUPILOT
+  de::fcb::depilot::setFCPilotAdapter(
+      &de::fcb::depilot::ardupilotPilotAdapter());
+#endif
 
   // Define module features
 

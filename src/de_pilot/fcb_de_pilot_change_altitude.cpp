@@ -1,13 +1,9 @@
 #include <cmath>
 #include <iostream>
 #include <algorithm>
-#include <mavlink_command.h>
-#include <mavlink_sdk.h>
-#include <vehicle.h>
 #include "fcb_de_pilot_change_altitude.hpp"
 #include "fcb_de_pilot_altitude_logic.hpp"
-#include "fcb_de_pilot_altitude_source.hpp"
-#include "fcb_de_pilot_stick_params.hpp"
+#include "fcb_de_pilot_fc_adapter.hpp"
 #include "fcb_de_pilot_yaw_control.hpp"
 #include "../fcb_main.hpp"
 #include "../de_common/helpers/colors.hpp"
@@ -31,9 +27,6 @@ void CDEPilotChangeAltitude::init() {
     m_last_update_time = m_phase_start_time;
     m_generic_phase = static_cast<int>(m_phase);
     
-    // Reset advanced PID controller
-    m_throttle_pid_controller.reset();
-    
     // Reset altitude tracking variables
     m_target_altitude = 0.0;
     m_start_altitude = 0.0;
@@ -42,8 +35,6 @@ void CDEPilotChangeAltitude::init() {
     // Reset climb rate tracking variables
     m_current_climb_rate = 0.0;
     m_zero_climb_rate_start_time = 0;
-    m_throttle_pid_last_update_us = 0;
-
     // Reset guided command dedup
     m_guided_altitude_command_sent = false;
     m_guided_command_altitude = 0.0;
@@ -153,12 +144,6 @@ void CDEPilotChangeAltitude::readConfigParameters() {
             if (change_altitude_config.contains("pid_p")) {
                 m_pid_p = change_altitude_config["pid_p"].get<double>();
             }
-            if (change_altitude_config.contains("pid_i")) {
-                m_pid_i = change_altitude_config["pid_i"].get<double>();
-            }
-            if (change_altitude_config.contains("pid_d")) {
-                m_pid_d = change_altitude_config["pid_d"].get<double>();
-            }
             if (change_altitude_config.contains("deadband")) {
                 m_deadband = change_altitude_config["deadband"].get<double>();
             }
@@ -166,9 +151,6 @@ void CDEPilotChangeAltitude::readConfigParameters() {
                 m_max_accel = change_altitude_config["max_accel"].get<double>();
             }
 
-            // Configure the trim PID with loaded parameters - the dt is
-            // measured each update cycle (GL-0404 C15), not fixed
-            m_throttle_pid_controller.setPID(m_pid_p, m_pid_i, m_pid_d);
         }
     }
 }
@@ -176,8 +158,6 @@ void CDEPilotChangeAltitude::readConfigParameters() {
 
 void CDEPilotChangeAltitude::reloadParametersIfConfigChanged() {
     readConfigParameters();
-    // Reconfigure the trim PID with loaded parameters
-    m_throttle_pid_controller.setPID(m_pid_p, m_pid_i, m_pid_d);
 }
 
 
@@ -202,8 +182,8 @@ void CDEPilotChangeAltitude::startWithParameter(double parameter) {
 
 void CDEPilotChangeAltitude::startAltitudeChange(double target_altitude) {
 
-    const HomeRelativeAltitudeReading altitude_reading = readHomeRelativeAltitude();
-    if (!altitude_reading.valid) {
+    const FCAdapterFeedback feedback = fcPilotAdapter().readFeedback();
+    if (!feedback.altitude_m.valid) {
         std::cout << _ERROR_CONSOLE_BOLD_TEXT_
                   << "DEPILOT: Altitude change refused - home-relative altitude unavailable or stale"
                   << _NORMAL_CONSOLE_TEXT_ << std::endl;
@@ -218,7 +198,7 @@ void CDEPilotChangeAltitude::startAltitudeChange(double target_altitude) {
         return;
     }
 
-    m_start_altitude = altitude_reading.altitude_m;
+    m_start_altitude = feedback.altitude_m.value;
     
     std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPILOT: Starting altitude change" 
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
@@ -230,9 +210,8 @@ void CDEPilotChangeAltitude::startAltitudeChange(double target_altitude) {
     m_start_time = get_time_usec_monotonic();
     m_last_update_time = m_start_time;
     
-    // Reset advanced PID controller for new altitude change
-    m_throttle_pid_controller.reset();
-    m_throttle_pid_last_update_us = 0;
+    // A new altitude operation owns a fresh adapter trim loop.
+    fcPilotAdapter().resetVerticalLoop();
 
     // New target - the guided command is due again once (B10)
     m_guided_altitude_command_sent = false;
@@ -284,12 +263,16 @@ void CDEPilotChangeAltitude::updateTakeoff() {
     de::fcb::CFCBMain &fcbMain = de::fcb::CFCBMain::getInstance();
     const ANDRUAV_VEHICLE_INFO &vehicle_info = fcbMain.getAndruavVehicleInfo();
     const uint64_t now = get_time_usec_monotonic();
-    const HomeRelativeAltitudeReading altitude_reading = readHomeRelativeAltitude();
-    if (!altitude_reading.valid) {
+    const FCAdapterFeedback feedback = fcPilotAdapter().readFeedback();
+    if (!feedback.altitude_m.valid) {
         abortAltitudeChange("home-relative altitude unavailable or stale");
         return;
     }
-    const double current_altitude = altitude_reading.altitude_m;
+    if (!feedback.vertical_speed_ms.valid) {
+        abortAltitudeChange("vertical-speed feedback unavailable or stale");
+        return;
+    }
+    const double current_altitude = feedback.altitude_m.value;
 
 #ifdef DEBUG
     // Log phase progress at most once every 5 seconds for active phases
@@ -307,11 +290,9 @@ void CDEPilotChangeAltitude::updateTakeoff() {
     }
 #endif
 
-    // GL-0404 C17: the climb rate comes straight from
-    // GLOBAL_POSITION_INT.vz (cm/s, positive down -> m/s, positive up)
-    // each cycle, not from an altitude difference every 0.2 s
-    const double current_climb_rate =
-        -mavlinksdk::CVehicle::getInstance().getMsgGlobalPositionInt().vz / 100.0;
+    // The climb rate comes from the adapter feedback in m/s, positive
+    // up. It is not an altitude difference every 0.2 s.
+    const double current_climb_rate = feedback.vertical_speed_ms.value;
     m_current_climb_rate = current_climb_rate;
 
     // Track when climb rate becomes inappropriate for current phase
@@ -347,7 +328,7 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                           << _NORMAL_CONSOLE_TEXT_ << std::endl;
                 // Arm the drone on an operator CLIMB command - GL-0404 A1:
                 // never force the arm; the FC pre-arm checks decide
-                mavlinksdk::CMavlinkCommand::getInstance().doArmDisarm(true, false);
+                fcPilotAdapter().setArmed(true);
                 return; // Wait for next update cycle to check arm status
             }
             std::cout << _SUCCESS_CONSOLE_TEXT_ << "DEPILOT: Armed, ready for altitude change..." 
@@ -424,18 +405,19 @@ void CDEPilotChangeAltitude::updateTakeoff() {
 #ifdef DEBUG
                     std::cout << "  - GUIDED mode: Sending changeAltitude(" << m_target_altitude << ") command" << std::endl;
 #endif
-                    mavlinksdk::CMavlinkCommand::getInstance().changeAltitude(m_target_altitude);
-                    m_guided_command_altitude = m_target_altitude;
-                    m_guided_altitude_command_sent = true;
+                    if (fcPilotAdapter().sendGuidedAltitudeTarget(m_target_altitude, false)) {
+                        m_guided_command_altitude = m_target_altitude;
+                        m_guided_altitude_command_sent = true;
+                    }
                 }
                 // B11: a yaw target during a guided descend goes out as
                 // one CONDITION_YAW through the yaw control service
-                CDEPilotYawControl::getInstance().applyYawToRCChannels(
+                CDEPilotYawControl::getInstance().applyYawToAttitudeDemand(
                     nullptr, vehicle_info.flying_mode);
             } else {
-                // ALT-HOLD or STABILIZE - RC override through the ArduPilot
-                // stick mapping (GL-0404 C16)
-                sendAltHoldSticks(current_altitude, now, vehicle_info);
+                // ALT-HOLD or STABILIZE - a physical demand through the
+                // flight-controller adapter (GL-0404 C16)
+                sendAltitudeDemand(current_altitude, vehicle_info);
             }
 
             m_last_update_time = now;
@@ -494,7 +476,7 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                     std::cout << _INFO_CONSOLE_TEXT << "DEPILOT: ALT-HOLD mode - starting stabilization"
                               << _NORMAL_CONSOLE_TEXT_ << std::endl;
                     // Send neutral sticks for manual modes
-                    sendNeutralSticks();
+                    sendNeutralDemand();
                 }
                 
                 notifyAltitudeTerminal(false,
@@ -524,22 +506,21 @@ void CDEPilotChangeAltitude::updateTakeoff() {
                               << (guided_cmd == GUIDED_ALTITUDE_CMD_CHANGE_ALTITUDE ? "changeAltitude" : "takeOff")
                               << "(" << m_target_altitude << ") command" << std::endl;
 #endif
-                    if (guided_cmd == GUIDED_ALTITUDE_CMD_CHANGE_ALTITUDE) {
-                        mavlinksdk::CMavlinkCommand::getInstance().changeAltitude(m_target_altitude);
-                    } else {
-                        mavlinksdk::CMavlinkCommand::getInstance().takeOff(m_target_altitude);
+                    if (fcPilotAdapter().sendGuidedAltitudeTarget(
+                            m_target_altitude,
+                            guided_cmd == GUIDED_ALTITUDE_CMD_TAKEOFF)) {
+                        m_guided_command_altitude = m_target_altitude;
+                        m_guided_altitude_command_sent = true;
                     }
-                    m_guided_command_altitude = m_target_altitude;
-                    m_guided_altitude_command_sent = true;
                 }
                 // B11: a yaw target during a guided climb goes out as
                 // one CONDITION_YAW through the yaw control service
-                CDEPilotYawControl::getInstance().applyYawToRCChannels(
+                CDEPilotYawControl::getInstance().applyYawToAttitudeDemand(
                     nullptr, vehicle_info.flying_mode);
             } else {
-                // ALT-HOLD or STABILIZE - RC override through the ArduPilot
-                // stick mapping (GL-0404 C16)
-                sendAltHoldSticks(current_altitude, now, vehicle_info);
+                // ALT-HOLD or STABILIZE - a physical demand through the
+                // flight-controller adapter (GL-0404 C16)
+                sendAltitudeDemand(current_altitude, vehicle_info);
             }
 
             m_last_update_time = now;
@@ -574,7 +555,7 @@ void CDEPilotChangeAltitude::abortAltitudeChange(const std::string &failure_reas
     
     // For ground-based abort: send neutral control first, then transition to aborted state
     if (vehicle_info.flying_mode != VEHICLE_MODE_GUIDED) {
-        sendNeutralSticks();
+        sendNeutralDemand();
     }
     
     // Clear operation flag and transition to aborted state
@@ -594,79 +575,42 @@ bool CDEPilotChangeAltitude::isTakeoffActive() const {
 }
 
 /**
- * @brief neutral ALT_HOLD sticks through the ArduPilot stick mapping -
- *  mid throttle (inside the THR_DZ dead zone) and channel trims from
- *  the FC parameters instead of a fixed 1500 (GL-0404 C16).
+ * @brief send a neutral physical attitude demand. The active adapter
+ *  converts it to the controller-specific neutral stick or command.
  */
-void CDEPilotChangeAltitude::sendNeutralSticks() {
-    const AltHoldStickParams &stick_params = altHoldStickConfig().stick_params;
-
-    uint16_t rc_channels[RC_CHANNELS_MAX];
-    std::fill_n(rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
-    const RCMAP_CHANNELS_MAP_INFO_STRUCT rc_map = m_fcbMain.getRCChannelsMapInfo();
-    rc_channels[rc_map.rcmap_throttle] = throttlePwmForClimbRate(stick_params, 0.0);
-    rc_channels[rc_map.rcmap_roll]    = rollPwmForRollAngle(stick_params, 0.0);
-    rc_channels[rc_map.rcmap_pitch]   = pitchPwmForPitchAngle(stick_params, 0.0);
-    rc_channels[rc_map.rcmap_yaw]     = yawPwmForYawRate(stick_params, 0.0);
-    mavlinksdk::CMavlinkCommand::getInstance().sendRCChannels2(
-        rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
+void CDEPilotChangeAltitude::sendNeutralDemand() {
+    fcPilotAdapter().sendAttitudeDemand(neutralFCAttitudeDemand());
 }
 
 /**
- * @brief ALT_HOLD stick commands through the ArduPilot stick mapping
- *  (GL-0404 C16): the sqrt_controller desired climb rate maps straight
- *  to the throttle stick position ArduPilot reads back as exactly that
- *  rate, and the PID only adds a small bounded trim on the rate error -
- *  the two controllers no longer fight. Roll, pitch and yaw stay
- *  neutral; an active yaw target steers the yaw channel (B11).
+ * @brief send the altitude-loop demand in physical units. The common
+ *  operation owns the target, the sqrt_controller and cancellation. The
+ *  adapter owns the controller-specific conversion and the small trim
+ *  loop on the measured climb-rate error. Roll and pitch stay neutral;
+ *  an active yaw target steers the yaw-rate demand (B11).
  */
-void CDEPilotChangeAltitude::sendAltHoldSticks(const double current_altitude,
-                                               const uint64_t now_us,
-                                               const ANDRUAV_VEHICLE_INFO &vehicle_info) {
-    const AltHoldStickConfig stick = altHoldStickConfig();
+void CDEPilotChangeAltitude::sendAltitudeDemand(
+    const double current_altitude,
+    const ANDRUAV_VEHICLE_INFO &vehicle_info) {
     const float desired_rate = calculateClimbRate(current_altitude);
-    const double rate_error = desired_rate - m_current_climb_rate;
 #ifdef DEBUG
     std::cout << "  - Desired climb rate: " << desired_rate << " m/s" << std::endl;
     std::cout << "  - Current climb rate: " << m_current_climb_rate << " m/s" << std::endl;
 #endif
-    // Measured dt for the trim PID (GL-0404 C15): updateOperations()
-    // runs at 10 Hz, not the fixed 10 ms the controller assumed
-    m_throttle_pid_controller.setDeltaTime(
-        measuredPidDt(now_us, m_throttle_pid_last_update_us));
-    m_throttle_pid_last_update_us = now_us;
 
-    // The stick mapping is the feedforward; the PID adds a bounded trim
-    const double trim_pwm = m_throttle_pid_controller.calculate(rate_error, 0.0);
-    const uint16_t base_pwm =
-        throttlePwmForClimbRate(stick.stick_params, desired_rate);
-#ifdef DEBUG
-    std::cout << "  - Stick base PWM: " << base_pwm
-              << ", trim: " << trim_pwm << " PWM" << std::endl;
-#endif
-
-    uint16_t rc_channels[RC_CHANNELS_MAX];
-    std::fill_n(rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
-    const RCMAP_CHANNELS_MAP_INFO_STRUCT rc_map = m_fcbMain.getRCChannelsMapInfo();
-    rc_channels[rc_map.rcmap_throttle] = stickPwmWithTrim(
-        base_pwm, trim_pwm, stick.throttle_trim_max,
-        stick.stick_params.throttle_min_pwm, stick.stick_params.throttle_max_pwm);
-    rc_channels[rc_map.rcmap_roll]  = rollPwmForRollAngle(stick.stick_params, 0.0);
-    rc_channels[rc_map.rcmap_pitch] = pitchPwmForPitchAngle(stick.stick_params, 0.0);
-    rc_channels[rc_map.rcmap_yaw]   = yawPwmForYawRate(stick.stick_params, 0.0);
-    // B11: an active yaw target steers the yaw channel - the
-    // operation declares isYawSupported()
-    CDEPilotYawControl::getInstance().applyYawToRCChannels(
-        rc_channels, vehicle_info.flying_mode);
-    mavlinksdk::CMavlinkCommand::getInstance().sendRCChannels2(
-        rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
+    FCAttitudeDemand demand = neutralFCAttitudeDemand();
+    demand.climb_rate_ms = desired_rate;
+    demand.close_vertical_loop = true;
+    CDEPilotYawControl::getInstance().applyYawToAttitudeDemand(
+        &demand, vehicle_info.flying_mode);
+    fcPilotAdapter().sendAttitudeDemand(demand);
 }
 
 float CDEPilotChangeAltitude::calculateClimbRate(double current_altitude) {
     const double error = m_target_altitude - current_altitude;
     
     // Use the advanced PID controller's static sqrt_controller method
-    // This provides the same ArduPilot-style piecewise controller behavior
+    // This provides the piecewise sqrt-controller behavior
     return static_cast<float>(CAdvancedPIDController::sqrt_controller(
         error, m_pid_p, m_max_accel, m_max_climb_rate));
 }
@@ -676,10 +620,10 @@ bool CDEPilotChangeAltitude::isAltitudeReached() const {
         return true;
     }
     
-    const HomeRelativeAltitudeReading altitude_reading = readHomeRelativeAltitude();
-    if (!altitude_reading.valid) return false;
+    const FCAdapterFeedback feedback = fcPilotAdapter().readFeedback();
+    if (!feedback.altitude_m.valid) return false;
 
-    const double altitude_error = m_target_altitude - altitude_reading.altitude_m;
+    const double altitude_error = m_target_altitude - feedback.altitude_m.value;
     return std::abs(altitude_error) < m_deadband;
 }
 
@@ -702,7 +646,7 @@ void CDEPilotChangeAltitude::stopAltitudeControl() {
     
     // Send neutral control for manual modes only
     if (vehicle_info.flying_mode != VEHICLE_MODE_GUIDED) {
-        sendNeutralSticks();
+        sendNeutralDemand();
     }
     
     notifyAltitudeTerminal(false,

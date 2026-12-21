@@ -5,9 +5,8 @@
  * @file fcb_de_pilot_altitude_logic.hpp
  * @brief pure decisions for the DE-Pilot altitude-command faults
  *  (GL-0404 B10, B12, B13). Primitives only - no MAVLink SDK, no module
- *  state; fcb_de_pilot_change_altitude.cpp and
- *  fcb_de_pilot_stabilization.cpp read the vehicle snapshot at the
- *  boundary (same pattern as fcb_de_pilot_tracking_logic.hpp).
+ *  state; the flight-controller adapter reads the vehicle snapshot at
+ *  the boundary (same pattern as fcb_de_pilot_tracking_logic.hpp).
  */
 
 #include <cstdint>

@@ -108,6 +108,25 @@ target_include_directories(test_stick_mapping PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../de_pilot
 )
 
+
+# MV-0070: DE-Pilot flight-controller adapter contract. The test links only
+# the adapter registry and uses a test double; the ArduPilot conversion check
+# stays in the pure header beside the MV-0042 stick mapping.
+add_executable(test_depilot_fc_adapter
+    test_depilot_fc_adapter.cpp
+    ../de_pilot/fcb_de_pilot_fc_adapter.cpp
+)
+
+target_include_directories(test_depilot_fc_adapter PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+    ${CMAKE_CURRENT_SOURCE_DIR}/../de_pilot
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../mavlink_sdk/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../c_library_v2
+)
+
+target_compile_options(test_depilot_fc_adapter PRIVATE -Wno-address-of-packed-member)
+target_compile_definitions(test_depilot_fc_adapter PRIVATE DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../..")
+
 add_executable(test_depilot_hold_policy
     test_depilot_hold_policy.cpp
     ../fcb_modes.cpp
@@ -135,6 +154,7 @@ set(COMMON_TEST_TARGETS
 set(ARDUPILOT_TEST_TARGETS
     test_stick_mapping
     test_depilot_hold_policy
+    test_depilot_fc_adapter
 )
 
 set(BETAFLIGHT_TEST_TARGETS)

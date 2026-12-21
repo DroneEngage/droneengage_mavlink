@@ -9,9 +9,6 @@
 #include "fcb_de_pilot_manager.hpp"
 #include "../de_common/de_databus/de_facade_base.hpp"
 #include <iostream>
-#include <mavlink_command.h>
-#include <mavlink_sdk.h>
-#include <vehicle.h>
 
 using namespace de::fcb::depilot;
 

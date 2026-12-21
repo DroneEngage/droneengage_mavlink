@@ -1,7 +1,6 @@
 #include "fcb_de_pilot_stabilization.hpp"
 #include "fcb_de_pilot_altitude_logic.hpp"
-#include "fcb_de_pilot_altitude_source.hpp"
-#include "fcb_de_pilot_stick_params.hpp"
+#include "fcb_de_pilot_fc_adapter.hpp"
 #include "fcb_de_pilot_yaw_control.hpp"
 #include "../de_common/de_databus/configFile.hpp"
 #include "../de_common/helpers/colors.hpp"
@@ -11,9 +10,6 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
-#include <mavlink_command.h>
-#include <mavlink_sdk.h>
-#include <vehicle.h>
 
 using namespace de::fcb::depilot;
 
@@ -220,14 +216,14 @@ void CDEPilotStabilization::updateStabilization() {
   switch (m_phase) {
   case PHASE_STABILIZING: {
 #ifdef DEBUG    
-  const HomeRelativeAltitudeReading altitude_reading = readHomeRelativeAltitude();
+  const FCAdapterFeedback feedback = fcPilotAdapter().readFeedback();
   
     std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPILOT: Stabilizing altitude"
               << _NORMAL_CONSOLE_TEXT_ << std::endl;
     std::cout << "  - Current flight mode: " << vehicle_info.flying_mode
               << std::endl;
-    if (altitude_reading.valid) {
-      std::cout << "  - Current altitude: " << altitude_reading.altitude_m << "m"
+    if (feedback.altitude_m.valid) {
+      std::cout << "  - Current altitude: " << feedback.altitude_m.value << "m"
                 << std::endl;
     } else {
       std::cout << "  - Current altitude: unavailable or stale"
@@ -237,47 +233,35 @@ void CDEPilotStabilization::updateStabilization() {
     // Update YAW control service
     CDEPilotYawControl::getInstance().updateYawControl();
 
-    // In ALT-HOLD mode, send 1500 to stop climbing/descending
+    // In ALT-HOLD mode, send a neutral demand to stop climbing/descending
     if (vehicle_info.flying_mode != VEHICLE_MODE_GUIDED &&
         vehicle_info.flying_mode != VEHICLE_MODE_BRAKE) {
 #ifdef DEBUG          
-      std::cout << "  - ALT-HOLD mode: Sending stop command (1500) to maintain "
+      std::cout << "  - ALT-HOLD mode: Sending a neutral demand to maintain "
                    "altitude"
                 << std::endl;
 #endif
-      uint16_t rc_channels[RC_CHANNELS_MAX];
-      std::fill_n(rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
-      // GL-0404 C16: neutral sticks come from the ArduPilot stick
-      // mapping (mid throttle inside THR_DZ, channel trims) - a zero
-      // demand on every axis, not a fixed 1500
-      const AltHoldStickParams &stick_params = altHoldStickConfig().stick_params;
-      rc_channels[m_fcbMain.getRCChannelsMapInfo().rcmap_throttle] =
-          throttlePwmForClimbRate(stick_params, 0.0);
-      rc_channels[m_fcbMain.getRCChannelsMapInfo().rcmap_roll] =
-          rollPwmForRollAngle(stick_params, 0.0);
-      rc_channels[m_fcbMain.getRCChannelsMapInfo().rcmap_pitch] =
-          pitchPwmForPitchAngle(stick_params, 0.0);
-      rc_channels[m_fcbMain.getRCChannelsMapInfo().rcmap_yaw] =
-          yawPwmForYawRate(stick_params, 0.0);
+      FCAttitudeDemand demand = neutralFCAttitudeDemand();
 
-      // Apply YAW control from service
-      CDEPilotYawControl::getInstance().applyYawToRCChannels(rc_channels, vehicle_info.flying_mode);
+      // Apply YAW control from service. The adapter owns the stick
+      // conversion and the small yaw trim loop.
+      CDEPilotYawControl::getInstance().applyYawToAttitudeDemand(
+          &demand, vehicle_info.flying_mode);
 
-      mavlinksdk::CMavlinkCommand::getInstance().sendRCChannels2(
-          rc_channels, RC_CHANNELS_MAX, UINT16_MAX);
+      fcPilotAdapter().sendAttitudeDemand(demand);
     } else {
 #ifdef DEBUG      
       std::cout << "  - GUIDED mode: Flight controller handles stabilization"
                 << std::endl;
 #endif
-      // Apply YAW control from service (handles MAVLink commands in GUIDED mode)
-      CDEPilotYawControl::getInstance().applyYawToRCChannels(nullptr, vehicle_info.flying_mode);
+      // Apply YAW control from service. The adapter handles guided targets.
+      CDEPilotYawControl::getInstance().applyYawToAttitudeDemand(nullptr, vehicle_info.flying_mode);
     }
 
     m_last_update_time = now;
 
     // Stabilization runs indefinitely - no timeout
-    // It will continue sending 1500 throttle to maintain altitude
+    // It will continue sending the neutral demand to maintain altitude
     // until manually stopped or switched to another operation
   } break;
 

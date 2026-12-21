@@ -62,6 +62,7 @@ TRACKING_UP_LOGIC_TARGET = test_tracking_up_logic
 VEHICLE_TYPE_MAPPING_TARGET = test_vehicle_type_mapping
 DEPILOT_MANAGER_LOGIC_TARGET = test_depilot_manager_logic
 DEPILOT_HOLD_POLICY_TARGET = test_depilot_hold_policy
+DEPILOT_FC_ADAPTER_TARGET = test_depilot_fc_adapter
 
 # MV-0069: run the controller-independent suite and each controller-family
 # suite separately. The list is conservative: a test enters a family list only
@@ -88,7 +89,8 @@ COMMON_TEST_TARGETS = \
 
 ARDUPILOT_TEST_TARGETS = \
 	$(STICK_MAPPING_TARGET) \
-	$(DEPILOT_HOLD_POLICY_TARGET)
+	$(DEPILOT_HOLD_POLICY_TARGET) \
+	$(DEPILOT_FC_ADAPTER_TARGET)
 
 BETAFLIGHT_TEST_TARGETS =
 
@@ -198,6 +200,14 @@ $(TRACKING_INPUT_TARGET): test_tracking_input_logic.cpp ../tracking/fcb_tracking
 
 $(VEHICLE_TYPE_MAPPING_TARGET): test_vehicle_type_mapping.cpp ../de_pilot/fcb_de_pilot_vehicle_logic.hpp ../tracking/fcb_tracking_input_logic.hpp ../fcb_modes.cpp ../fcb_modes.hpp
 	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 $(INCLUDES) -o $@ test_vehicle_type_mapping.cpp ../fcb_modes.cpp
+
+
+# MV-0070: adapter contract + test-double injection. The source scan in the
+# test proves the common DE-Pilot operations do not call MAVLink directly.
+depilot-fc-adapter: $(DEPILOT_FC_ADAPTER_TARGET)
+
+$(DEPILOT_FC_ADAPTER_TARGET): test_depilot_fc_adapter.cpp ../de_pilot/fcb_de_pilot_fc_adapter.cpp ../de_pilot/fcb_de_pilot_fc_adapter.hpp ../de_pilot/fcb_de_pilot_fc_adapter_logic.hpp ../de_pilot/fcb_de_pilot_stick_mapping.hpp ../de_pilot/fcb_de_pilot_hold_logic.hpp
+	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" -I../../mavlink_sdk/src -I../../c_library_v2 $(INCLUDES) -o $@ test_depilot_fc_adapter.cpp ../de_pilot/fcb_de_pilot_fc_adapter.cpp
 
 $(DEPILOT_HOLD_POLICY_TARGET): test_depilot_hold_policy.cpp ../de_pilot/fcb_de_pilot_hold_logic.hpp ../fcb_modes.cpp ../fcb_modes.hpp ../defines.hpp
 	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 $(INCLUDES) -o $@ test_depilot_hold_policy.cpp ../fcb_modes.cpp

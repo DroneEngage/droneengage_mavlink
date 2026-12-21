@@ -4,8 +4,8 @@
 /**
  * @file fcb_de_pilot_hold_health.hpp
  * @brief MAVLink boundary for DepilotHoldHealth: fresh EKF horizontal-
- *  position flags plus optical-flow health. Kept in de_pilot so both the
- *  DE-Pilot manager and the mission nav adapter read the same truth.
+ *  position flags plus optical-flow health. The ArduPilot DE-Pilot adapter
+ *  and the mission nav adapter read the same truth through this boundary.
  */
 
 #include <cstdint>

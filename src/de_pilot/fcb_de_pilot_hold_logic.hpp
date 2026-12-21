@@ -5,8 +5,8 @@
  * @file fcb_de_pilot_hold_logic.hpp
  * @brief pure copter position-hold policy (MV-0063): which FC-native hold
  *  mode the position and optical-flow health allows. Primitives only - no
- *  MAVLink SDK, no module state; nav_adapter.cpp and
- *  fcb_de_pilot_manager.cpp fill DepilotHoldHealth at the boundary.
+ *  MAVLink SDK, no module state; the flight-controller adapter fills
+ *  DepilotHoldHealth at the boundary.
  */
 
 namespace de

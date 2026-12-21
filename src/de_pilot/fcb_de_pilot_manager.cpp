@@ -3,22 +3,18 @@
 #include "fcb_de_pilot_tracking_logic.hpp"
 #include "fcb_de_pilot_vehicle_logic.hpp"
 #include "fcb_de_pilot_hold_logic.hpp"
-#include "fcb_de_pilot_hold_health.hpp"
 
 #include "../de_common/helpers/colors.hpp"
 #include "../de_common/de_databus/sync_fire_events.hpp"
 #include "../de_common/helpers/helpers.hpp"
 #include "../fcb_facade.hpp"
 #include "../fcb_main.hpp"
-#include "../fcb_modes.hpp"
 #include "fcb_de_pilot_yaw_control.hpp"
+#include "fcb_de_pilot_fc_adapter.hpp"
 #include "fcb_de_pilot_mission_guided.hpp"
 #include "fcb_de_pilot_mission_hold.hpp"
 #include "../de_common/de_databus/de_facade_base.hpp"
 #include <iostream>
-#include <mavlink_command.h>
-#include <mavlink_sdk.h>
-#include <vehicle.h>
 
 namespace de {
 namespace fcb {
@@ -99,7 +95,7 @@ bool CDEPilotManager::isCompatibleMode(bool notify) {
   de::fcb::CFCBMain &fcbMain = de::fcb::CFCBMain::getInstance();
   const ANDRUAV_VEHICLE_INFO &vehicle_info = fcbMain.getAndruavVehicleInfo();
   const int flying_mode = vehicle_info.flying_mode;
-  const DepilotHoldHealth hold_health = depilotReadHoldHealth();
+  const DepilotHoldHealth hold_health = fcPilotAdapter().readHoldHealth();
   const bool depilot_compatible =
       depilotModeCompatibleWithHealth(flying_mode, hold_health);
 
@@ -198,10 +194,9 @@ void CDEPilotManager::setActive(bool active) {
       emitSubOperationEvent(yaw_control);
     }
 
-    // ArduPilot releases an overridden channel when its RC override value
-    // is 0; without this packet the last DE-Pilot stick values can remain
-    // active until the FC override timeout (B9).
-    mavlinksdk::CMavlinkCommand::getInstance().releaseRCChannels();
+    // The adapter releases any override it owns. Without this packet the
+    // last DE-Pilot demand can remain active until the FC timeout (B9).
+    fcPilotAdapter().releaseAttitudeControl();
 
     CFCBFacade::getInstance().API_IC_sendID(
         std::string(ANDRUAV_PROTOCOL_SENDER_ALL));
@@ -763,15 +758,11 @@ void CDEPilotManager::do_Land(bool enqueue) {
   // Immediate path: clear queue and execute
   clearOperationQueue();
   de::fcb::CFCBMain &fcbMain = de::fcb::CFCBMain::getInstance();
-  uint32_t ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode;
-  CFCBModes::getArduPilotMode(
-      VEHICLE_MODE_LAND, fcbMain.getAndruavVehicleInfo().vehicle_type,
-      ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode);
-  if (ardupilot_mode == E_UNDEFINED_MODE) {
+  if (!fcPilotAdapter().setMode(
+          VEHICLE_MODE_LAND,
+          fcbMain.getAndruavVehicleInfo().vehicle_type)) {
     return;
   }
-  mavlinksdk::CMavlinkCommand::getInstance().doSetMode(
-      ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode);
 
   setOperation(DEPILOT_OP_IDLE);
 }
