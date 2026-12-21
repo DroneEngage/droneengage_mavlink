@@ -63,6 +63,8 @@ VEHICLE_TYPE_MAPPING_TARGET = test_vehicle_type_mapping
 DEPILOT_MANAGER_LOGIC_TARGET = test_depilot_manager_logic
 DEPILOT_HOLD_POLICY_TARGET = test_depilot_hold_policy
 DEPILOT_FC_ADAPTER_TARGET = test_depilot_fc_adapter
+BETAFLIGHT_MODE_TRANSLATION_TARGET = test_betaflight_mode_translation
+BETAFLIGHT_CAPABILITIES_TARGET = test_betaflight_capabilities
 BETAFLIGHT_MSP_TARGET = test_betaflight_msp
 
 # MV-0069: run the controller-independent suite and each controller-family
@@ -94,12 +96,14 @@ ARDUPILOT_TEST_TARGETS = \
 	$(DEPILOT_FC_ADAPTER_TARGET)
 
 BETAFLIGHT_TEST_TARGETS = \
+	$(BETAFLIGHT_MODE_TRANSLATION_TARGET) \
+	$(BETAFLIGHT_CAPABILITIES_TARGET) \
 	$(BETAFLIGHT_MSP_TARGET)
 
 BUILD_DIR ?= ../../build
 REQUIRE_BETAFLIGHT ?= 0
 
-.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-msp
+.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-mode-translation betaflight-capabilities betaflight-msp
 
 all: $(TARGET)
 
@@ -210,6 +214,20 @@ depilot-fc-adapter: $(DEPILOT_FC_ADAPTER_TARGET)
 
 $(DEPILOT_FC_ADAPTER_TARGET): test_depilot_fc_adapter.cpp ../de_pilot/fcb_de_pilot_fc_adapter.cpp ../de_pilot/fcb_de_pilot_fc_adapter.hpp ../de_pilot/fcb_de_pilot_fc_adapter_logic.hpp ../de_pilot/fcb_de_pilot_stick_mapping.hpp ../de_pilot/fcb_de_pilot_hold_logic.hpp
 	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" -I../../mavlink_sdk/src -I../../c_library_v2 $(INCLUDES) -o $@ test_depilot_fc_adapter.cpp ../de_pilot/fcb_de_pilot_fc_adapter.cpp
+
+# MV-0071: Betaflight mode translation is exact and bounded. Links
+# fcb_modes.cpp so the same regressions protect the ArduPilot/PX4 mappings.
+betaflight-mode-translation: $(BETAFLIGHT_MODE_TRANSLATION_TARGET)
+
+$(BETAFLIGHT_MODE_TRANSLATION_TARGET): test_betaflight_mode_translation.cpp ../betaflight/betaflight_capabilities.hpp ../fcb_modes.cpp ../fcb_modes.hpp ../defines.hpp
+	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 $(INCLUDES) -o $@ test_betaflight_mode_translation.cpp ../fcb_modes.cpp
+
+# MV-0071: command capability matrix, mission restriction and
+# acknowledgement/readback mode-command tracking.
+betaflight-capabilities: $(BETAFLIGHT_CAPABILITIES_TARGET)
+
+$(BETAFLIGHT_CAPABILITIES_TARGET): test_betaflight_capabilities.cpp ../betaflight/betaflight_capabilities.hpp
+	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 $(INCLUDES) -o $@ test_betaflight_capabilities.cpp
 
 $(DEPILOT_HOLD_POLICY_TARGET): test_depilot_hold_policy.cpp ../de_pilot/fcb_de_pilot_hold_logic.hpp ../fcb_modes.cpp ../fcb_modes.hpp ../defines.hpp
 	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 $(INCLUDES) -o $@ test_depilot_hold_policy.cpp ../fcb_modes.cpp
@@ -554,7 +572,7 @@ run-ntrip-client: $(NTRIP_CLIENT_TARGET)
 run: test
 
 clean:
-	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET) $(SWARM_CAPS_TARGET) $(NTRIP_CLIENT_TARGET) $(TRACKING_SAFETY_TARGET) $(DEPILOT_CMD_LOGIC_TARGET) $(TRACKING_CAMERA_TARGET) $(STICK_MAPPING_TARGET) $(DEPILOT_VEHICLE_GATE_TARGET) $(TRACKING_INPUT_TARGET) $(VEHICLE_TYPE_MAPPING_TARGET) $(CAMERA_REGISTRY_LOAD_TARGET) $(TRACKING_REGISTRY_RACE_TARGET) $(TRACKING_RUN_STATE_RACE_TARGET) $(TRACKING_DOWN_LOGIC_TARGET) $(TRACKING_FRONT_LOGIC_TARGET) $(TRACKING_UP_LOGIC_TARGET) $(DEPILOT_MANAGER_LOGIC_TARGET) $(DEPILOT_HOLD_POLICY_TARGET) $(BETAFLIGHT_MSP_TARGET)
+	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET) $(SWARM_CAPS_TARGET) $(NTRIP_CLIENT_TARGET) $(TRACKING_SAFETY_TARGET) $(DEPILOT_CMD_LOGIC_TARGET) $(TRACKING_CAMERA_TARGET) $(STICK_MAPPING_TARGET) $(DEPILOT_VEHICLE_GATE_TARGET) $(TRACKING_INPUT_TARGET) $(VEHICLE_TYPE_MAPPING_TARGET) $(CAMERA_REGISTRY_LOAD_TARGET) $(TRACKING_REGISTRY_RACE_TARGET) $(TRACKING_RUN_STATE_RACE_TARGET) $(TRACKING_DOWN_LOGIC_TARGET) $(TRACKING_FRONT_LOGIC_TARGET) $(TRACKING_UP_LOGIC_TARGET) $(DEPILOT_MANAGER_LOGIC_TARGET) $(DEPILOT_HOLD_POLICY_TARGET) $(BETAFLIGHT_MODE_TRANSLATION_TARGET) $(BETAFLIGHT_CAPABILITIES_TARGET) $(BETAFLIGHT_MSP_TARGET)
 
 # Help target
 help:

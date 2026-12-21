@@ -23,6 +23,7 @@ using Json_de = nlohmann::json;
 
 
 #include "defines.hpp"
+#include "betaflight/betaflight_capabilities.hpp"
 
 
 namespace de
@@ -132,6 +133,11 @@ namespace fcb
             {
                 return m_andruav_vehicle_info;
             }
+
+            bool requestFlightMode (const int& andruav_unit_mode, const std::string& command_source);
+            bool isFlightControllerCommandSupported (const betaflight::CommandCapability capability, std::string *refusal_reason = nullptr) const;
+            bool isMissionControlAllowed (std::string *refusal_reason = nullptr) const;
+            bool isRawMavlinkCommandSupported (const mavlink_message_t& mavlink_message, std::string *refusal_reason = nullptr) const;
 
             
             
@@ -292,6 +298,9 @@ namespace fcb
             /// from betaflight_msp in the module config. It is a no-op in
             /// the ArduPilot/PX4 binary.
             void applyBetaflightMspLinkConfig();
+            betaflight::ModuleFlightControllerFamily getModuleFlightControllerFamily() const;
+            betaflight::ControlAuthorization getControlAuthorization() const;
+            void reportBetaflightModeCommandTerminal();
      
         private:
             mavlinksdk::CMavlinkSDK& m_mavlink_sdk = mavlinksdk::CMavlinkSDK::getInstance();
@@ -386,6 +395,7 @@ namespace fcb
 
 
             mavlinksdk::CVehicle &m_vehicle = mavlinksdk::CVehicle::getInstance();
+            betaflight::BetaflightModeCommandTracker m_betaflight_mode_tracker;
             
             
             /**

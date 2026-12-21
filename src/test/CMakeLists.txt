@@ -141,6 +141,31 @@ target_include_directories(test_depilot_hold_policy PRIVATE
 
 target_compile_options(test_depilot_hold_policy PRIVATE -Wno-address-of-packed-member)
 
+add_executable(test_betaflight_mode_translation
+    test_betaflight_mode_translation.cpp
+    ../fcb_modes.cpp
+)
+
+target_include_directories(test_betaflight_mode_translation PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../mavlink_sdk/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../c_library_v2
+)
+
+target_compile_options(test_betaflight_mode_translation PRIVATE -Wno-address-of-packed-member)
+
+add_executable(test_betaflight_capabilities
+    test_betaflight_capabilities.cpp
+)
+
+target_include_directories(test_betaflight_capabilities PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../mavlink_sdk/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../c_library_v2
+)
+
+target_compile_options(test_betaflight_capabilities PRIVATE -Wno-address-of-packed-member)
+
 # MV-0072: standard MSP v1 framing, serial/TCP link behaviour, reconnect,
 # state clearing and the control-write deadline. The fixtures use a local
 # pseudo-terminal and loopback TCP only.
@@ -174,6 +199,8 @@ set(ARDUPILOT_TEST_TARGETS
 )
 
 set(BETAFLIGHT_TEST_TARGETS
+    test_betaflight_mode_translation
+    test_betaflight_capabilities
     test_betaflight_msp
 )
 

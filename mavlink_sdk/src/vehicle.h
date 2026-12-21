@@ -253,6 +253,16 @@ namespace mavlinksdk
                 return m_heartbeat;
             }
 
+            inline const bool hasVehicleIdentity() const
+            {
+                return m_heart_beat_first_recieved;
+            }
+
+            inline const int getAutopilotType() const
+            {
+                return static_cast<int>(m_heartbeat.autopilot);
+            }
+
             inline const mavlink_sys_status_t& getMsgSysStatus () const
             {
                 return m_sys_status;

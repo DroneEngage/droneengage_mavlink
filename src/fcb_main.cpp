@@ -850,6 +850,241 @@ void CFCBMain::readConfigParameters() {
   }
 }
 
+betaflight::ModuleFlightControllerFamily CFCBMain::getModuleFlightControllerFamily() const
+{
+#ifdef DE_BETAFLIGHT
+  return betaflight::ModuleFlightControllerFamily::BETAFLIGHT;
+#else
+  return betaflight::ModuleFlightControllerFamily::ARDUPILOT_PX4;
+#endif
+}
+
+betaflight::ControlAuthorization CFCBMain::getControlAuthorization() const
+{
+  return betaflight::authorizeControl(
+      getModuleFlightControllerFamily(),
+      m_vehicle.getAutopilotType(),
+      m_vehicle.hasVehicleIdentity());
+}
+
+bool CFCBMain::isFlightControllerCommandSupported(
+    const betaflight::CommandCapability capability,
+    std::string *refusal_reason) const
+{
+  const betaflight::ControlAuthorization authorization = getControlAuthorization();
+
+  if (authorization == betaflight::ControlAuthorization::LEGACY_ALLOWED)
+  {
+    return true;
+  }
+
+  if (authorization == betaflight::ControlAuthorization::AMBIGUOUS_IDENTITY)
+  {
+    if (refusal_reason != nullptr)
+    {
+      *refusal_reason = "flight controller identity is ambiguous";
+    }
+    return false;
+  }
+
+  if (authorization == betaflight::ControlAuthorization::INCOMPATIBLE_CONTROLLER)
+  {
+    if (refusal_reason != nullptr)
+    {
+      *refusal_reason = "flight controller is incompatible with this module";
+    }
+    return false;
+  }
+
+  if (!betaflight::betaflightCommandSupported(capability))
+  {
+    if (refusal_reason != nullptr)
+    {
+      *refusal_reason = std::string("Betaflight does not support ")
+          + betaflight::commandCapabilityName(capability);
+    }
+    return false;
+  }
+
+  return true;
+}
+
+bool CFCBMain::isMissionControlAllowed(std::string *refusal_reason) const
+{
+  if (betaflight::missionControlAllowed(
+          getModuleFlightControllerFamily(),
+          m_vehicle.getAutopilotType(),
+          m_vehicle.hasVehicleIdentity()))
+  {
+    return true;
+  }
+
+  if (refusal_reason != nullptr)
+  {
+    *refusal_reason = "mission control is available only for ArduPilot or a generic ArduPilot-compatible identity";
+  }
+  return false;
+}
+
+bool CFCBMain::isRawMavlinkCommandSupported(
+    const mavlink_message_t& mavlink_message,
+    std::string *refusal_reason) const
+{
+  uint16_t mavlink_command = 0;
+  float param1 = 0.0f;
+  float param2 = 0.0f;
+
+  if (mavlink_message.msgid == MAVLINK_MSG_ID_COMMAND_LONG)
+  {
+    mavlink_command_long_t command_long {};
+    mavlink_msg_command_long_decode(&mavlink_message, &command_long);
+    mavlink_command = command_long.command;
+    param1 = command_long.param1;
+    param2 = command_long.param2;
+  }
+  else if (mavlink_message.msgid == MAVLINK_MSG_ID_COMMAND_INT)
+  {
+    mavlink_command_int_t command_int {};
+    mavlink_msg_command_int_decode(&mavlink_message, &command_int);
+    mavlink_command = command_int.command;
+    param1 = command_int.param1;
+    param2 = command_int.param2;
+  }
+  else
+  {
+    return true;
+  }
+
+  const betaflight::ControlAuthorization authorization = getControlAuthorization();
+  if (authorization == betaflight::ControlAuthorization::LEGACY_ALLOWED)
+  {
+    return true;
+  }
+
+  if (authorization != betaflight::ControlAuthorization::BETAFLIGHT_ALLOWED)
+  {
+    if (refusal_reason != nullptr)
+    {
+      *refusal_reason =
+          (authorization == betaflight::ControlAuthorization::AMBIGUOUS_IDENTITY)
+              ? "flight controller identity is ambiguous"
+              : "flight controller is incompatible with this module";
+    }
+    return false;
+  }
+
+  if (!betaflight::betaflightMavlinkCommandSupported(mavlink_command, param1, param2))
+  {
+    if (refusal_reason != nullptr)
+    {
+      *refusal_reason = "Betaflight does not support MAVLink command "
+          + std::to_string(mavlink_command);
+    }
+    return false;
+  }
+
+  return true;
+}
+
+void CFCBMain::reportBetaflightModeCommandTerminal()
+{
+  const betaflight::ModeCommandStatus terminal_status =
+      m_betaflight_mode_tracker.consumeTerminalStatus();
+
+  if ((terminal_status == betaflight::ModeCommandStatus::IDLE) ||
+      (terminal_status == betaflight::ModeCommandStatus::SUCCEEDED))
+  {
+    return;
+  }
+
+  const std::string error_text = betaflight::modeCommandStatusText(terminal_status);
+  PLOG(plog::error) << error_text;
+  std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << error_text
+            << _NORMAL_CONSOLE_TEXT_ << std::endl;
+  m_fcb_facade.sendErrorMessage(
+      std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS),
+      0,
+      ERROR_TYPE_LO7ETTA7AKOM,
+      NOTIFICATION_TYPE_ERROR,
+      error_text);
+}
+
+bool CFCBMain::requestFlightMode(const int& andruav_unit_mode,
+                                 const std::string& command_source)
+{
+  const betaflight::ControlAuthorization authorization = getControlAuthorization();
+
+  if ((authorization == betaflight::ControlAuthorization::AMBIGUOUS_IDENTITY) ||
+      (authorization == betaflight::ControlAuthorization::INCOMPATIBLE_CONTROLLER))
+  {
+    const std::string error_text =
+        (authorization == betaflight::ControlAuthorization::AMBIGUOUS_IDENTITY)
+            ? "Mode change refused: flight controller identity is ambiguous"
+            : "Mode change refused: flight controller is incompatible with this module";
+    std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << error_text << " ["
+              << command_source << "]" << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    m_fcb_facade.sendErrorMessage(
+        std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS),
+        0,
+        ERROR_TYPE_LO7ETTA7AKOM,
+        NOTIFICATION_TYPE_ERROR,
+        error_text);
+    return false;
+  }
+
+  if (authorization == betaflight::ControlAuthorization::BETAFLIGHT_ALLOWED)
+  {
+    const betaflight::ModeCommandStart start_result =
+        m_betaflight_mode_tracker.start(
+            m_vehicle.getAutopilotType(),
+            andruav_unit_mode,
+            get_time_usec_monotonic());
+
+    if (start_result.status != betaflight::ModeCommandStatus::WAITING_ACK)
+    {
+      reportBetaflightModeCommandTerminal();
+      return false;
+    }
+
+    mavlinksdk::CMavlinkCommand::getInstance().doSetMode(
+        MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
+        start_result.betaflight_mode,
+        0);
+    return true;
+  }
+
+  uint32_t flight_controller_mode = 0;
+  uint32_t flight_controller_custom_mode = E_UNDEFINED_MODE;
+  uint32_t flight_controller_custom_sub_mode = 0;
+  CFCBModes::getFlightControllerMode(
+      andruav_unit_mode,
+      m_andruav_vehicle_info.vehicle_type,
+      static_cast<MAV_AUTOPILOT>(m_vehicle.getAutopilotType()),
+      flight_controller_mode,
+      flight_controller_custom_mode,
+      flight_controller_custom_sub_mode);
+
+  if (flight_controller_custom_mode == E_UNDEFINED_MODE)
+  {
+    const std::string error_text = "Mode change refused: mode is not supported for this vehicle";
+    std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << error_text << " ["
+              << command_source << "]" << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    m_fcb_facade.sendErrorMessage(
+        std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS),
+        0,
+        ERROR_TYPE_LO7ETTA7AKOM,
+        NOTIFICATION_TYPE_ERROR,
+        error_text);
+    return false;
+  }
+
+  mavlinksdk::CMavlinkCommand::getInstance().doSetMode(
+      flight_controller_mode,
+      flight_controller_custom_mode,
+      flight_controller_custom_sub_mode);
+  return true;
+}
+
 /**
  * @brief Send periodic RCControl values to FCB board to avoid timeout.
  *
@@ -893,21 +1128,7 @@ void CFCBMain::remoteControlSignal() {
 
         releaseRemoteControl();
 
-        // if RC Timeout then switch to brake or equivelant mode.
-        uint32_t ardupilot_mode, ardupilot_custom_mode,
-            ardupilot_custom_sub_mode;
-        // TODO: VEHICLE_MODE_BRAKE mode should be generalized to work on
-        // different autopilot types.
-        CFCBModes::getArduPilotMode(
-            VEHICLE_MODE_BRAKE, m_andruav_vehicle_info.vehicle_type,
-            ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode);
-        if (ardupilot_mode == E_UNDEFINED_MODE) {
-          // TODO: Send Error Message
-          return;
-        }
-
-        mavlinksdk::CMavlinkCommand::getInstance().doSetMode(
-            ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode);
+        requestFlightMode(VEHICLE_MODE_BRAKE, "rc timeout");
       }
       return;
     }
@@ -920,20 +1141,7 @@ void CFCBMain::remoteControlSignal() {
         m_rcmap_channels_info.rc_override_time) {
       releaseRemoteControl();
 
-      // if RC Timeout then switch to brake or equivelant mode.
-      uint32_t ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode;
-      // TODO: VEHICLE_MODE_BRAKE mode should be generalized to work on
-      // different autopilot types.
-      CFCBModes::getArduPilotMode(
-          VEHICLE_MODE_BRAKE, m_andruav_vehicle_info.vehicle_type,
-          ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode);
-      if (ardupilot_mode == E_UNDEFINED_MODE) {
-        // TODO: Send Error Message
-        return;
-      }
-
-      mavlinksdk::CMavlinkCommand::getInstance().doSetMode(
-          ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode);
+      requestFlightMode(VEHICLE_MODE_BRAKE, "guided rc timeout");
       return;
     }
   } break;
@@ -997,6 +1205,9 @@ void CFCBMain::loopScheduler() {
 
       // MAVLink FTP request timeouts / retries
       mavlinksdk::CMavlinkFTPManager::getInstance().onTick();
+
+      m_betaflight_mode_tracker.tick(get_time_usec_monotonic());
+      reportBetaflightModeCommandTerminal();
 
       // P3-07: geo projector housekeeping (state refresh, ~1 Hz inside)
       geo::CGeoProjector::getInstance().tick();
@@ -1600,6 +1811,18 @@ void CFCBMain::OnACK(const int &acknowledged_cmd, const int &result,
   // P3-05: payload.release waits for the DO_GRIPPER ack
   payload::CGripperProvider::getInstance().onAck(acknowledged_cmd, result);
 
+  m_betaflight_mode_tracker.onAck(
+      acknowledged_cmd,
+      result,
+      get_time_usec_monotonic());
+  if ((m_betaflight_mode_tracker.status() == betaflight::ModeCommandStatus::WAITING_READBACK) &&
+      (m_vehicle.getAutopilotType() == betaflight::AUTOPILOT_BETAFLIGHT_ID))
+  {
+    m_betaflight_mode_tracker.onModeReadback(
+        m_vehicle.getMsgHeartBeat().custom_mode);
+  }
+  reportBetaflightModeCommandTerminal();
+
   int sevirity;
 
   switch (result) {
@@ -1655,6 +1878,12 @@ void CFCBMain::OnModeChanges(const uint32_t &custom_mode,
   // vehicle mode is mapped here to andruav mode.
   m_andruav_vehicle_info.flying_mode = CFCBModes::getAndruavMode(
       custom_mode, CFCBModes::getAndruavVehicleType(firmware_type), autopilot);
+
+  if (static_cast<int>(autopilot) == betaflight::AUTOPILOT_BETAFLIGHT_ID)
+  {
+    m_betaflight_mode_tracker.onModeReadback(custom_mode);
+    reportBetaflightModeCommandTerminal();
+  }
   
   // Send sync fire event for mode change
   Json_de mavlink_event_message = Json_de::object();
@@ -1863,21 +2092,6 @@ void CFCBMain::applyCommLostFailsafe() {
     return;
   }
 
-  uint32_t ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode;
-  CFCBModes::getArduPilotMode(
-      m_failsafe_on_comm_lost_mode, m_andruav_vehicle_info.vehicle_type,
-      ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode);
-  if (ardupilot_custom_mode == E_UNDEFINED_MODE) {
-    PLOG(plog::error)
-        << "comm-loss failsafe: mode '" << m_failsafe_on_comm_lost_mode_name
-        << "' has no mapping for this vehicle type - nothing sent";
-    std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "comm-loss failsafe: mode '"
-              << m_failsafe_on_comm_lost_mode_name
-              << "' has no mapping for this vehicle type - nothing sent"
-              << _NORMAL_CONSOLE_TEXT_ << std::endl;
-    return;
-  }
-
   PLOG(plog::error) << "comm-loss failsafe: setting FC mode '"
                     << m_failsafe_on_comm_lost_mode_name << "'";
   std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << "comm-loss failsafe: "
@@ -1885,8 +2099,12 @@ void CFCBMain::applyCommLostFailsafe() {
             << m_failsafe_on_comm_lost_mode_name << "'"
             << _NORMAL_CONSOLE_TEXT_ << std::endl;
 
-  mavlinksdk::CMavlinkCommand::getInstance().doSetMode(
-      ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode);
+  if (!requestFlightMode(m_failsafe_on_comm_lost_mode, "comm-loss failsafe"))
+  {
+    PLOG(plog::error)
+        << "comm-loss failsafe: mode '" << m_failsafe_on_comm_lost_mode_name
+        << "' was not sent";
+  }
 }
 
 void CFCBMain::resetCommLostFailsafe() { m_comm_lost_failsafe_fired = false; }

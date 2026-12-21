@@ -2,6 +2,7 @@
 #include "./de_common/de_databus/configFile.hpp"
 #include "./de_common/de_databus/localConfigFile.hpp"
 #include "./de_common/de_databus/messages.hpp"
+#include "./de_common/de_databus/de_module.hpp"
 #include "./de_common/de_databus/sync_fire_events.hpp"
 #include "./de_common/helpers/colors.hpp"
 #include "./de_common/de_platform/de_clock.hpp"
@@ -26,6 +27,83 @@
 #include <plog/Log.h>
 
 using namespace de::fcb;
+
+static bool refuseUnsupportedCommand(
+    CFCBMain &fcb_main,
+    const betaflight::CommandCapability capability)
+{
+  std::string refusal_reason;
+  if (fcb_main.isFlightControllerCommandSupported(capability, &refusal_reason))
+  {
+    return false;
+  }
+
+  const std::string error_text = std::string("Command refused: ") + refusal_reason;
+  std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << error_text
+            << _NORMAL_CONSOLE_TEXT_ << std::endl;
+  CFCBFacade::getInstance().sendErrorMessage(
+      std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS),
+      0,
+      ERROR_TYPE_LO7ETTA7AKOM,
+      NOTIFICATION_TYPE_ERROR,
+      error_text);
+  return true;
+}
+
+static void sendRemoteExecuteRefusal(
+    const Json_de &andruav_message,
+    const Json_de &cmd,
+    const int remote_command,
+    const std::string &refusal_reason)
+{
+  Json_de result_message = Json_de::object();
+  result_message["C"] = remote_command;
+  result_message["er"] = REMOTE_EXECUTE_RESULT_NO_CAPABILITY;
+  result_message["DS"] = refusal_reason;
+  if (cmd.contains("rq") == true)
+  {
+    result_message["rq"] = cmd["rq"];
+  }
+
+  std::string target_party_id;
+  if (andruav_message.contains(ANDRUAV_PROTOCOL_SENDER) &&
+      andruav_message[ANDRUAV_PROTOCOL_SENDER].is_string())
+  {
+    target_party_id = andruav_message[ANDRUAV_PROTOCOL_SENDER].get<std::string>();
+  }
+
+  de::comm::CModule::getInstance().sendJMSG(
+      target_party_id,
+      result_message,
+      TYPE_AndruavMessage_RemoteExecute_Result,
+      false);
+
+  const std::string error_text = std::string("Remote command refused: ") + refusal_reason;
+  std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << error_text
+            << _NORMAL_CONSOLE_TEXT_ << std::endl;
+  CFCBFacade::getInstance().sendErrorMessage(
+      std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS),
+      0,
+      ERROR_TYPE_LO7ETTA7AKOM,
+      NOTIFICATION_TYPE_ERROR,
+      error_text);
+}
+
+static bool refuseMissionCommandIfNotAllowed(
+    CFCBMain &fcb_main,
+    const Json_de &andruav_message,
+    const Json_de &cmd,
+    const int remote_command)
+{
+  std::string refusal_reason;
+  if (fcb_main.isMissionControlAllowed(&refusal_reason))
+  {
+    return false;
+  }
+
+  sendRemoteExecuteRefusal(andruav_message, cmd, remote_command, refusal_reason);
+  return true;
+}
 
 void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
                                             const char *full_message,
@@ -55,6 +133,13 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
         return;
       force = cmd["D"].get<bool>();
     }
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            arm ? betaflight::CommandCapability::ARM
+                : betaflight::CommandCapability::DISARM))
+    {
+      break;
+    }
     mavlinksdk::CMavlinkCommand::getInstance().doArmDisarm(arm, force);
   } break;
 
@@ -73,18 +158,7 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       return;
 
     const int andruav_mode = cmd["F"].get<int>();
-    uint32_t ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode;
-
-    CFCBModes::getArduPilotMode(
-        andruav_mode, m_fcbMain.getAndruavVehicleInfo().vehicle_type,
-        ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode);
-
-    if (ardupilot_mode == E_UNDEFINED_MODE) {
-      return;
-    }
-
-    mavlinksdk::CMavlinkCommand::getInstance().doSetMode(
-        ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode);
+    m_fcbMain.requestFlightMode(andruav_mode, "flight control");
   } break;
 
   case TYPE_AndruavMessage_ChangeAltitude: {
@@ -95,6 +169,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       std::cout << _INFO_CONSOLE_BOLD_TEXT
                 << "ChangeAltitude: " << _ERROR_CONSOLE_BOLD_TEXT_
                 << "Permission Denied." << _NORMAL_CONSOLE_TEXT_ << std::endl;
+      break;
+    }
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::ALTITUDE_CHANGE))
+    {
       break;
     }
     if ((!validateField(cmd, "a", Json_de::value_t::number_float)) &&
@@ -129,15 +209,7 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
                 << _NORMAL_CONSOLE_TEXT_ << std::endl;
       break;
     }
-    uint32_t ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode;
-    CFCBModes::getArduPilotMode(
-        VEHICLE_MODE_LAND, m_fcbMain.getAndruavVehicleInfo().vehicle_type,
-        ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode);
-    if (ardupilot_mode == E_UNDEFINED_MODE) {
-      return;
-    }
-    mavlinksdk::CMavlinkCommand::getInstance().doSetMode(
-        ardupilot_mode, ardupilot_custom_mode, ardupilot_custom_sub_mode);
+    m_fcbMain.requestFlightMode(VEHICLE_MODE_LAND, "land command");
   } break;
 
   case TYPE_AndruavMessage_GuidedPoint: {
@@ -148,6 +220,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       std::cout << _INFO_CONSOLE_BOLD_TEXT
                 << "GuidedPoint: " << _ERROR_CONSOLE_BOLD_TEXT_
                 << "Permission Denied." << _NORMAL_CONSOLE_TEXT_ << std::endl;
+      break;
+    }
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::GUIDED_POINT))
+    {
       break;
     }
     //  a : latitude
@@ -196,6 +274,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
                 << "Permission Denied." << _NORMAL_CONSOLE_TEXT_ << std::endl;
       break;
     }
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::SET_HOME))
+    {
+      break;
+    }
     // T: latitude
     // O: longitude
     // A: altitude
@@ -227,6 +311,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       break;
     }
 
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::YAW))
+    {
+      break;
+    }
     // A : target_angle
     // R : turn_rate
     // C : is_clock_wise
@@ -275,6 +365,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       break;
     }
 
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::NAVIGATION_SPEED))
+    {
+      break;
+    }
     // a : speed
     // b : is_ground_speed
     // c : throttle
@@ -307,6 +403,21 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
   case TYPE_AndruavMessage_NAV_ADAPTER_ACTION: {
     if (m_is_inter_module == false)
       break;
+    std::string mission_refusal_reason;
+    if (!m_fcbMain.isMissionControlAllowed(&mission_refusal_reason))
+    {
+      const std::string error_text = std::string("Mission action refused: ")
+          + mission_refusal_reason;
+      std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << error_text
+                << _NORMAL_CONSOLE_TEXT_ << std::endl;
+      CFCBFacade::getInstance().sendErrorMessage(
+          std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS),
+          0,
+          ERROR_TYPE_LO7ETTA7AKOM,
+          NOTIFICATION_TYPE_ERROR,
+          error_text);
+      break;
+    }
 
     mission::CNavAdapter::getInstance().handleActionMessage(cmd);
   } break;
@@ -330,6 +441,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
     // I am a drone and I need to update my fence info.
     // This could be the _SYS_ in this case it is my own fences.
 
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::GEOFENCE_CONTROL))
+    {
+      break;
+    }
     // if (!validateField(message, "t", Json_de::value_t::number_unsigned))
     // return ;
     std::unique_ptr<geofence::CGeoFenceBase> fence =
@@ -364,6 +481,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       break;
     }
 
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::SERVO))
+    {
+      break;
+    }
     // n : servo_channel
     // v : servo_value
 
@@ -408,6 +531,13 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       return;
 
     int rc_sub_action = cmd["b"].get<int>();
+
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::REMOTE_CONTROL))
+    {
+      break;
+    }
 
     // P4B-11: a joystick engage (b != released) from a GCS ends a mission
     // hold first - the supervisor then pauses the run
@@ -469,6 +599,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       break;
     }
     
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::DE_PILOT))
+    {
+      break;
+    }
     const bool enqueue = (validateField(cmd, "q", Json_de::value_t::boolean))? cmd["q"].get<bool>():false;
     const int time_duration_ms = (validateField(cmd, "d", Json_de::value_t::number_unsigned))? cmd["d"].get<int>():0;
     const int de_mode = (validateField(cmd, "m", Json_de::value_t::number_unsigned))? cmd["m"].get<int>():static_cast<int>(DEPILOT_OP_DISABLED);
@@ -555,6 +691,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       break;
     }
 
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::REMOTE_CONTROL))
+    {
+      break;
+    }
     // P4B-11: channel frames under a mission hold (op 5) are dropped - a
     // joystick engage arrives via RemoteControlSettings and ends the
     // hold there first, so by then the op is gone
@@ -722,6 +864,45 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
                       << _NORMAL_CONSOLE_TEXT_ << std::endl;
             return;
           }
+          if (betaflight::betaflightMavlinkMissionMessage(mavlink_message.msgid))
+          {
+            std::string mission_refusal_reason;
+            if (!m_fcbMain.isMissionControlAllowed(&mission_refusal_reason))
+            {
+              const std::string error_text =
+                  std::string("MAVLINK mission message refused: ")
+                  + mission_refusal_reason;
+              std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << error_text
+                        << _NORMAL_CONSOLE_TEXT_ << std::endl;
+              CFCBFacade::getInstance().sendErrorMessage(
+                  std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS),
+                  0,
+                  ERROR_TYPE_LO7ETTA7AKOM,
+                  NOTIFICATION_TYPE_ERROR,
+                  error_text);
+              break;
+            }
+          }
+
+          std::string raw_command_refusal_reason;
+          if (!m_fcbMain.isRawMavlinkCommandSupported(
+                  mavlink_message,
+                  &raw_command_refusal_reason))
+          {
+            const std::string error_text =
+                std::string("MAVLINK command refused: ")
+                + raw_command_refusal_reason;
+            std::cout << _ERROR_CONSOLE_BOLD_TEXT_ << error_text
+                      << _NORMAL_CONSOLE_TEXT_ << std::endl;
+            CFCBFacade::getInstance().sendErrorMessage(
+                std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS),
+                0,
+                ERROR_TYPE_LO7ETTA7AKOM,
+                NOTIFICATION_TYPE_ERROR,
+                error_text);
+            break;
+          }
+
           mavlinksdk::CMavlinkCommand::getInstance().sendNative(
               mavlink_message);
           break;
@@ -826,6 +1007,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
                 << "Permission Denied." << _NORMAL_CONSOLE_TEXT_ << std::endl;
       break;
     }
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::SWARM_CONTROL))
+    {
+      break;
+    }
     m_fcb_swarm_manager.handleSwarmMavlink(andruav_message, full_message,
                                            full_message_length);
   } break;
@@ -856,6 +1043,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
     if (m_fcbMain.getAndruavVehicleInfo().is_gcs_blocked)
       break;
 
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::SWARM_CONTROL))
+    {
+      break;
+    }
     m_fcb_swarm_manager.handleMakeSwarm(andruav_message, full_message,
                                         full_message_length);
   } break;
@@ -878,6 +1071,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
     if (m_fcbMain.getAndruavVehicleInfo().is_gcs_blocked)
       break;
 
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::SWARM_CONTROL))
+    {
+      break;
+    }
     m_fcb_swarm_manager.handleFollowHimRequest(andruav_message, full_message,
                                                full_message_length);
   } break;
@@ -901,6 +1100,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
 
     if (m_fcbMain.getAndruavVehicleInfo().is_gcs_blocked)
       break;
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::SWARM_CONTROL))
+    {
+      break;
+    }
     m_fcb_swarm_manager.handleUpdateSwarm(andruav_message, full_message,
                                           full_message_length);
   } break;
@@ -971,6 +1176,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
 
   case TYPE_AndruavMessage_TrackingTargetLocation: {
 
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::TRACKING_CONTROL))
+    {
+      break;
+    }
     if (!cmd.contains("t") || !cmd["t"].is_array())
       break;
 
@@ -991,6 +1202,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
   case TYPE_AndruavMessage_TrackingTarget_STATUS: {
     // MV-0031: a, b and c are REQUIRED on the wire - a missing or
     // mistyped field causes no state change (and no json exception)
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::TRACKING_CONTROL))
+    {
+      break;
+    }
     if (!de::fcb::tracking::trackingStatusMessageValid(cmd))
       break;
 
@@ -1005,6 +1222,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
   } break;
 
   case TYPE_AndruavMessage_PRECLAND_TARGET: {
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::PRECISION_LANDING))
+    {
+      break;
+    }
     // Every field is validated before use - a malformed message must never
     // reach the FC as a LANDING_TARGET.
     if ((!validateField(cmd, "x", Json_de::value_t::number_float)) &&
@@ -1051,6 +1274,12 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
   } break;
 
   case TYPE_AndruavMessage_PRECLAND_STATUS: {
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::PRECISION_LANDING))
+    {
+      break;
+    }
     if (!cmd["a"].is_number_integer())
       break;
 
@@ -1165,6 +1394,14 @@ void CFCBAndruavMessageParser::parseRemoteExecute(Json_de &andruav_message) {
   case RemoteCommand_RELOAD_WAY_POINTS_FROM_FCB:
     if (m_fcbMain.getAndruavVehicleInfo().is_gcs_blocked)
       break;
+    if (refuseMissionCommandIfNotAllowed(
+            m_fcbMain,
+            andruav_message,
+            cmd,
+            remoteCommand))
+    {
+      break;
+    }
     // one mission transfer at a time: a read now would hijack a v2
     // load/check read-back or a running upload
     if (mavlinksdk::CMavlinkWayPointManager::getInstance().getState() !=
@@ -1185,6 +1422,14 @@ void CFCBAndruavMessageParser::parseRemoteExecute(Json_de &andruav_message) {
   case RemoteCommand_CLEAR_WAY_POINTS:
     if (m_fcbMain.getAndruavVehicleInfo().is_gcs_blocked)
       break;
+    if (refuseMissionCommandIfNotAllowed(
+            m_fcbMain,
+            andruav_message,
+            cmd,
+            remoteCommand))
+    {
+      break;
+    }
     if ((!m_is_system) && ((permission & PERMISSION_ALLOW_GCS_WP_CONTROL) !=
                            PERMISSION_ALLOW_GCS_WP_CONTROL)) {
       std::cout << _INFO_CONSOLE_BOLD_TEXT
@@ -1208,6 +1453,12 @@ void CFCBAndruavMessageParser::parseRemoteExecute(Json_de &andruav_message) {
                 << "Permission Denied." << _NORMAL_CONSOLE_TEXT_ << std::endl;
       break;
     }
+    if (refuseUnsupportedCommand(
+            m_fcbMain,
+            betaflight::CommandCapability::GEOFENCE_CONTROL))
+    {
+      break;
+    }
     std::string fence_name;
     if (cmd.contains("fn") == true) {
       fence_name = cmd["fn"].get<std::string>();
@@ -1219,6 +1470,14 @@ void CFCBAndruavMessageParser::parseRemoteExecute(Json_de &andruav_message) {
   case RemoteCommand_SET_START_MISSION_ITEM:
     if (m_fcbMain.getAndruavVehicleInfo().is_gcs_blocked)
       break;
+    if (refuseMissionCommandIfNotAllowed(
+            m_fcbMain,
+            andruav_message,
+            cmd,
+            remoteCommand))
+    {
+      break;
+    }
     if (!validateField(cmd, "n", Json_de::value_t::number_unsigned))
       return;
     mavlinksdk::CMavlinkCommand::getInstance().setCurrentMission(

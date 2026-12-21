@@ -3,6 +3,7 @@
 #include <mavlink_helpers.h>
 #include "fcb_modes.hpp"
 #include "px4_modes.h"
+#include "betaflight/betaflight_capabilities.hpp"
 
 using namespace de::fcb;
 
@@ -65,6 +66,11 @@ ANDRUAV_UNIT_TYPE CFCBModes::getAndruavVehicleType(const int mav_type)
 ANDRUAV_UNIT_MODE CFCBModes::getAndruavMode(const uint32_t mode, const int andruav_vehicle_type, const MAV_AUTOPILOT autopilot_type)
 {
 
+    if (static_cast<int>(autopilot_type) == betaflight::AUTOPILOT_BETAFLIGHT_ID)
+    {
+        return betaflight::andruavModeFromBetaflightMode(mode);
+    }
+
     switch (andruav_vehicle_type)
     {
         case ANDRUAV_UNIT_TYPE::VEHICLE_TYPE_QUAD:
@@ -89,7 +95,12 @@ ANDRUAV_UNIT_MODE CFCBModes::getAndruavMode(const uint32_t mode, const int andru
         case ANDRUAV_UNIT_TYPE::VEHICLE_TYPE_SUBMARINE:
             return CFCBModes::getAndruavModeFromMavlinkSubMode(mode, autopilot_type);
             break;
+
+        default:
+            return VEHICLE_MODE_UNKNOWN;
     }
+
+    return VEHICLE_MODE_UNKNOWN;
 }
 
 ANDRUAV_UNIT_MODE CFCBModes::getAndruavModeFromMavlinkPlaneMode(const uint32_t &mode, const MAV_AUTOPILOT autopilot_type)
@@ -100,8 +111,11 @@ ANDRUAV_UNIT_MODE CFCBModes::getAndruavModeFromMavlinkPlaneMode(const uint32_t &
             return CFCBModes::getAndruavModeFromPX4PlaneMode(mode, autopilot_type);
 
         case MAV_AUTOPILOT::MAV_AUTOPILOT_GENERIC:
-        default:
+        case MAV_AUTOPILOT::MAV_AUTOPILOT_ARDUPILOTMEGA:
             return CFCBModes::getAndruavModeFromArdupilotPlaneMode(mode, autopilot_type);
+
+        default:
+            return VEHICLE_MODE_UNKNOWN;
     };
 }
 
@@ -113,8 +127,11 @@ ANDRUAV_UNIT_MODE CFCBModes::getAndruavModeFromMavlinkCopterMode(const uint32_t 
             return CFCBModes::getAndruavModeFromPX4CopterMode(mode, autopilot_type);
 
         case MAV_AUTOPILOT::MAV_AUTOPILOT_GENERIC:
-        default:
+        case MAV_AUTOPILOT::MAV_AUTOPILOT_ARDUPILOTMEGA:
             return CFCBModes::getAndruavModeFromArdupilotCopterMode(mode, autopilot_type);
+
+        default:
+            return VEHICLE_MODE_UNKNOWN;
     };
 }
 
@@ -126,8 +143,11 @@ ANDRUAV_UNIT_MODE CFCBModes::getAndruavModeFromMavlinkRoverMode(const uint32_t &
             return CFCBModes::getAndruavModeFromPX4RoverMode(mode, autopilot_type);
 
         case MAV_AUTOPILOT::MAV_AUTOPILOT_GENERIC:
-        default:
+        case MAV_AUTOPILOT::MAV_AUTOPILOT_ARDUPILOTMEGA:
             return CFCBModes::getAndruavModeFromArdupilotRoverMode(mode, autopilot_type);
+
+        default:
+            return VEHICLE_MODE_UNKNOWN;
     };
 }
 
@@ -139,8 +159,11 @@ ANDRUAV_UNIT_MODE CFCBModes::getAndruavModeFromMavlinkSubMode(const uint32_t &mo
             return CFCBModes::getAndruavModeFromPX4SubMode(mode, autopilot_type);
 
         case MAV_AUTOPILOT::MAV_AUTOPILOT_GENERIC:
-        default:
+        case MAV_AUTOPILOT::MAV_AUTOPILOT_ARDUPILOTMEGA:
             return CFCBModes::getAndruavModeFromArdupilotSubMode(mode, autopilot_type);
+
+        default:
+            return VEHICLE_MODE_UNKNOWN;
     };
 }
 
@@ -407,8 +430,38 @@ ANDRUAV_UNIT_MODE CFCBModes::getAndruavModeFromArdupilotSubMode(const uint32_t &
 }
 
 /**
- * Converts Andruav Modes to ArduPilot mode.
+ * Converts an Andruav mode to the mode encoding of the detected flight controller.
  * */
+void CFCBModes::getFlightControllerMode(const int &andruav_unit_mode, const int &andruav_unit_type, const MAV_AUTOPILOT autopilot_type, uint32_t &mode, uint32_t &custom_mode, uint32_t &custom_sub_mode)
+{
+    if (static_cast<int>(autopilot_type) == betaflight::AUTOPILOT_BETAFLIGHT_ID)
+    {
+        mode = MAV_MODE_FLAG_CUSTOM_MODE_ENABLED;
+        custom_sub_mode = 0;
+        if (!betaflight::betaflightModeFromAndruavMode(andruav_unit_mode, custom_mode))
+        {
+            custom_mode = E_UNDEFINED_MODE;
+        }
+        return;
+    }
+
+    switch (autopilot_type)
+    {
+        case MAV_AUTOPILOT::MAV_AUTOPILOT_GENERIC:
+        case MAV_AUTOPILOT::MAV_AUTOPILOT_ARDUPILOTMEGA:
+        case MAV_AUTOPILOT::MAV_AUTOPILOT_PX4:
+            getArduPilotMode(andruav_unit_mode, andruav_unit_type, mode, custom_mode, custom_sub_mode);
+            return;
+
+        default:
+            mode = MAV_MODE_FLAG_CUSTOM_MODE_ENABLED;
+            custom_mode = E_UNDEFINED_MODE;
+            custom_sub_mode = 0;
+            return;
+    }
+}
+
+
 void CFCBModes::getArduPilotMode(const int &andruav_unit_mode, const int &andruav_unit_type, uint32_t &mode, uint32_t &custom_mode, uint32_t &custom_sub_mode)
 {
     mode = MAV_MODE_FLAG_CUSTOM_MODE_ENABLED;
