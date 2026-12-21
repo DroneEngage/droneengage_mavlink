@@ -63,6 +63,7 @@ VEHICLE_TYPE_MAPPING_TARGET = test_vehicle_type_mapping
 DEPILOT_MANAGER_LOGIC_TARGET = test_depilot_manager_logic
 DEPILOT_HOLD_POLICY_TARGET = test_depilot_hold_policy
 DEPILOT_FC_ADAPTER_TARGET = test_depilot_fc_adapter
+BETAFLIGHT_MSP_TARGET = test_betaflight_msp
 
 # MV-0069: run the controller-independent suite and each controller-family
 # suite separately. The list is conservative: a test enters a family list only
@@ -92,12 +93,13 @@ ARDUPILOT_TEST_TARGETS = \
 	$(DEPILOT_HOLD_POLICY_TARGET) \
 	$(DEPILOT_FC_ADAPTER_TARGET)
 
-BETAFLIGHT_TEST_TARGETS =
+BETAFLIGHT_TEST_TARGETS = \
+	$(BETAFLIGHT_MSP_TARGET)
 
 BUILD_DIR ?= ../../build
 REQUIRE_BETAFLIGHT ?= 0
 
-.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter
+.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-msp
 
 all: $(TARGET)
 
@@ -211,6 +213,14 @@ $(DEPILOT_FC_ADAPTER_TARGET): test_depilot_fc_adapter.cpp ../de_pilot/fcb_de_pil
 
 $(DEPILOT_HOLD_POLICY_TARGET): test_depilot_hold_policy.cpp ../de_pilot/fcb_de_pilot_hold_logic.hpp ../fcb_modes.cpp ../fcb_modes.hpp ../defines.hpp
 	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -I../../mavlink_sdk/src -I../../c_library_v2 $(INCLUDES) -o $@ test_depilot_hold_policy.cpp ../fcb_modes.cpp
+
+# MV-0072: MSP v1 framing plus serial/TCP link, timeout, reconnect,
+# state clearing and the control-write deadline. Uses a pseudo-terminal
+# and loopback TCP fixture; no flight-controller hardware is necessary.
+betaflight-msp: $(BETAFLIGHT_MSP_TARGET)
+
+$(BETAFLIGHT_MSP_TARGET): test_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.hpp ../betaflight/fcb_betaflight_msp_link.cpp ../betaflight/fcb_betaflight_msp_link.hpp
+	$(CXX) $(CXXFLAGS) -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" $(INCLUDES) -o $@ test_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp_link.cpp -lpthread
 
 # MV-0051: registry load skips an entry whose values carry the wrong
 # JSON type instead of letting the type_error escape
@@ -544,7 +554,7 @@ run-ntrip-client: $(NTRIP_CLIENT_TARGET)
 run: test
 
 clean:
-	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET) $(SWARM_CAPS_TARGET) $(NTRIP_CLIENT_TARGET) $(TRACKING_SAFETY_TARGET) $(DEPILOT_CMD_LOGIC_TARGET) $(TRACKING_CAMERA_TARGET) $(STICK_MAPPING_TARGET) $(DEPILOT_VEHICLE_GATE_TARGET) $(TRACKING_INPUT_TARGET) $(VEHICLE_TYPE_MAPPING_TARGET) $(CAMERA_REGISTRY_LOAD_TARGET) $(TRACKING_REGISTRY_RACE_TARGET) $(TRACKING_RUN_STATE_RACE_TARGET) $(TRACKING_DOWN_LOGIC_TARGET) $(TRACKING_FRONT_LOGIC_TARGET) $(TRACKING_UP_LOGIC_TARGET) $(DEPILOT_MANAGER_LOGIC_TARGET) $(DEPILOT_HOLD_POLICY_TARGET)
+	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET) $(SWARM_CAPS_TARGET) $(NTRIP_CLIENT_TARGET) $(TRACKING_SAFETY_TARGET) $(DEPILOT_CMD_LOGIC_TARGET) $(TRACKING_CAMERA_TARGET) $(STICK_MAPPING_TARGET) $(DEPILOT_VEHICLE_GATE_TARGET) $(TRACKING_INPUT_TARGET) $(VEHICLE_TYPE_MAPPING_TARGET) $(CAMERA_REGISTRY_LOAD_TARGET) $(TRACKING_REGISTRY_RACE_TARGET) $(TRACKING_RUN_STATE_RACE_TARGET) $(TRACKING_DOWN_LOGIC_TARGET) $(TRACKING_FRONT_LOGIC_TARGET) $(TRACKING_UP_LOGIC_TARGET) $(DEPILOT_MANAGER_LOGIC_TARGET) $(DEPILOT_HOLD_POLICY_TARGET) $(BETAFLIGHT_MSP_TARGET)
 
 # Help target
 help:

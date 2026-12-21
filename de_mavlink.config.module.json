@@ -27,6 +27,26 @@
         "port": 14550,
         "type": "udp"
     },
+    // Betaflight only: standard MSP v1 on its own serial or TCP endpoint.
+    // MAVLink stays on fcb_connection_uri. The stock SPEEDYBEEF405V4
+    // contract uses UART4 for MSP at 115200 baud; use the companion-port
+    // device name that reaches UART4. For a TCP endpoint set "type":"tcp",
+    // "ip" and "tcp_port". Disabled by default so the ArduPilot binary and
+    // existing Betaflight MAVLink setups are unchanged.
+    "betaflight_msp": {
+        "enabled": false,
+        "type": "serial",
+        "serial_port": "/dev/ttyUSB1",
+        "baudrate": 115200,
+        "ip": "127.0.0.1",
+        "tcp_port": 5761,
+        "connect_timeout_ms": 200,
+        "reconnect_ms": 500,
+        "identity_poll_ms": 1000,
+        "status_poll_ms": 100,
+        "request_timeout_ms": 200,
+        "control_deadline_ms": 20
+    },
     "logger_debug": false,
     "logger_enabled": true,
     "tlog_enabled": false,

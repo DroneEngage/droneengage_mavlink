@@ -141,6 +141,22 @@ target_include_directories(test_depilot_hold_policy PRIVATE
 
 target_compile_options(test_depilot_hold_policy PRIVATE -Wno-address-of-packed-member)
 
+# MV-0072: standard MSP v1 framing, serial/TCP link behaviour, reconnect,
+# state clearing and the control-write deadline. The fixtures use a local
+# pseudo-terminal and loopback TCP only.
+add_executable(test_betaflight_msp
+    test_betaflight_msp.cpp
+    ../betaflight/fcb_betaflight_msp.cpp
+    ../betaflight/fcb_betaflight_msp_link.cpp
+)
+
+target_include_directories(test_betaflight_msp PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+)
+
+target_compile_definitions(test_betaflight_msp PRIVATE DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../..")
+target_link_libraries(test_betaflight_msp Threads::Threads)
+
 # MV-0069 test families. Later Betaflight tests join BETAFLIGHT_TEST_TARGETS;
 # the Makefile family target also inspects the root build inputs.
 set(COMMON_TEST_TARGETS
@@ -157,7 +173,9 @@ set(ARDUPILOT_TEST_TARGETS
     test_depilot_fc_adapter
 )
 
-set(BETAFLIGHT_TEST_TARGETS)
+set(BETAFLIGHT_TEST_TARGETS
+    test_betaflight_msp
+)
 
 foreach(test_target IN LISTS COMMON_TEST_TARGETS)
     add_test(NAME ${test_target} COMMAND ${test_target})

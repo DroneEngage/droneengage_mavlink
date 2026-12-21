@@ -42,6 +42,9 @@
 #include "./de_pilot/fcb_de_pilot_manager.hpp"
 #include "./de_pilot/fcb_de_pilot_ap_adapter.hpp"
 #include "./de_pilot/fcb_de_pilot_fc_adapter.hpp"
+#ifdef DE_BETAFLIGHT
+#include "./betaflight/fcb_betaflight_msp_link.hpp"
+#endif
 
 using Json_de = nlohmann::json;
 using namespace de::fcb;
@@ -282,6 +285,44 @@ void CFCBMain::updateFCSigning() {
         << " unsigned/bad-signature frame(s)";
   }
 }
+
+#ifdef DE_BETAFLIGHT
+/**
+ * @brief applies the separate standard MSP link configuration.
+ * @details MSP stays independent of the MAVLink connection in
+ *  fcb_connection_uri. A disabled or absent betaflight_msp block stops the
+ *  link; an enabled block restarts it on the configured serial or TCP
+ *  endpoint. The link worker owns polling, timeout and reconnect.
+ */
+void CFCBMain::applyBetaflightMspLinkConfig() {
+  betaflight::CBetaflightMspLink &msp_link =
+      betaflight::CBetaflightMspLink::getInstance();
+  const betaflight::BetaflightMspLinkConfig msp_config =
+      betaflight::betaflightMspLinkConfigFromJson(m_jsonConfig);
+
+  if (!msp_config.enabled) {
+    msp_link.stop();
+    return;
+  }
+
+  if (!msp_link.start(msp_config)) {
+    std::cout << _ERROR_CONSOLE_BOLD_TEXT_
+              << "Betaflight MSP link configuration is invalid"
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    PLOG(plog::error) << "Betaflight MSP link configuration is invalid";
+    return;
+  }
+
+  std::cout << _INFO_CONSOLE_TEXT << "Betaflight MSP link initializing on "
+            << msp_link.transportDescription() << _NORMAL_CONSOLE_TEXT_
+            << std::endl;
+  PLOG(plog::info) << "Betaflight MSP link initializing on "
+                   << msp_link.transportDescription();
+}
+#else
+void CFCBMain::applyBetaflightMspLinkConfig() {
+}
+#endif
 
 /**
  * @brief actual connect to the board in UDP or serial.
@@ -592,6 +633,7 @@ bool CFCBMain::init() {
     m_mavlink_sdk.start(this);
     sendFCSetupSigning();
   }
+  applyBetaflightMspLinkConfig();
 
   de::fcb::mission::CMissionManager::getInstance().getAndruavMission().clear();
 
@@ -637,6 +679,10 @@ bool CFCBMain::uninit() {
   // Stop the GCS UDP proxy before the MAVLink SDK: its receiver thread
   // forwards QGC/MP packets to the FCB via sendMavlinkMessage.
   m_udp_proxy.udp_client.stop();
+
+#ifdef DE_BETAFLIGHT
+  betaflight::CBetaflightMspLink::getInstance().stop();
+#endif
 
   // Stop the MAVLink read thread (must be after the scheduler join and the
   // proxy stop so nothing calls sendMavlinkMessage on the reset communicator).
@@ -1047,6 +1093,7 @@ void CFCBMain::loopScheduler() {
           m_mavlink_sdk.start(this);
           sendFCSetupSigning();
         }
+        applyBetaflightMspLinkConfig();
 
         initVehicleChannelLimits();
 

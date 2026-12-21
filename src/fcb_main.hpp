@@ -288,6 +288,10 @@ namespace fcb
             /// while disconnected and report frames the signature check
             /// dropped.
             void updateFCSigning();
+            /// starts, restarts or stops the separate Betaflight MSP link
+            /// from betaflight_msp in the module config. It is a no-op in
+            /// the ArduPilot/PX4 binary.
+            void applyBetaflightMspLinkConfig();
      
         private:
             mavlinksdk::CMavlinkSDK& m_mavlink_sdk = mavlinksdk::CMavlinkSDK::getInstance();
