@@ -86,3 +86,13 @@ src/test/test_tracking_camera
 src/test/test_stick_mapping
 src/test/test_depilot_hold_policy
 src/test/test_fcb_state_logic
+src/test/test_betaflight_altitude
+src/test/test_betaflight_capabilities
+src/test/test_betaflight_control
+src/test/test_betaflight_depilot_command_path
+src/test/test_betaflight_height_hold
+src/test/test_betaflight_mode_translation
+src/test/test_betaflight_msp
+src/test/test_betaflight_telemetry
+src/test/test_betaflight_time
+src/test/test_depilot_fc_adapter
