@@ -47,6 +47,104 @@
         "request_timeout_ms": 200,
         "control_deadline_ms": 20
     },
+    // Betaflight only: DE-Pilot ANGLE control through standard
+    // MSP_SET_RAW_RC. The channel numbers are one-based positions in the
+    // MSP input frame. With the stock rcmap AETR1234, positions 1..4 are
+    // roll, pitch, throttle and yaw. Match input_map, trims, directions,
+    // rates and AUX assignments to the flight-controller configuration.
+    // Each trim_us value is the raw neutral input. Set Betaflight midrc
+    // to that neutral after the rxrange scaling; midrc is shared by roll,
+    // pitch and yaw in stock Betaflight.
+    // On a shared-receiver aircraft the pilot receiver must own the
+    // BOXMSPOVERRIDE switch; msp_override_channels_mask decides which
+    // channels this companion may override. Do not include throttle in
+    // that mask for this task; MV-0076 owns companion throttle control.
+    // Keep msp_override_failsafe off when pilot receiver loss must remain
+    // visible to the flight controller. This module never overrides that
+    // ownership switch.
+    "betaflight_control": {
+        "enabled": false,
+        "channel_count": 16,
+        "input_map": {
+            "roll": 1,
+            "pitch": 2,
+            "throttle": 3,
+            "yaw": 4
+        },
+        "unused_channel_us": 1000,
+        "disarmed_throttle_us": 1000,
+        "angle_limit_deg": 60,
+        // true for a pilot receiver plus BOXMSPOVERRIDE channel sharing.
+        // false only for a pure FEATURE_RX_MSP receiver replacement.
+        "shared_receiver": true,
+        "channels": {
+            "roll": {
+                "min_us": 1000,
+                "trim_us": 1500,
+                "max_us": 2000,
+                "deadband_us": 0,
+                "reversed": false
+            },
+            "pitch": {
+                "min_us": 1000,
+                "trim_us": 1500,
+                "max_us": 2000,
+                "deadband_us": 0,
+                "reversed": false
+            },
+            "throttle": {
+                "min_us": 1000,
+                "trim_us": 1500,
+                "max_us": 2000,
+                "deadband_us": 0,
+                "reversed": false
+            },
+            "yaw": {
+                "min_us": 1000,
+                "trim_us": 1500,
+                "max_us": 2000,
+                "deadband_us": 0,
+                "reversed": false
+            }
+        },
+        "aux": {
+            "arm": {
+                "channel": 5,
+                "low_us": 1000,
+                "high_us": 2000,
+                "enabled": true
+            },
+            "angle": {
+                "channel": 6,
+                "low_us": 1000,
+                "high_us": 2000,
+                "enabled": true
+            }
+        },
+        "rates": {
+            "type": "actual",
+            "quick_rates_rc_expo": false,
+            "yaw_control_reversed": false,
+            "roll": {
+                "rc_rate": 7,
+                "expo": 0,
+                "rate": 67,
+                "rate_limit_degs": 1998
+            },
+            "pitch": {
+                "rc_rate": 7,
+                "expo": 0,
+                "rate": 67,
+                "rate_limit_degs": 1998
+            },
+            "yaw": {
+                "rc_rate": 7,
+                "expo": 0,
+                "rate": 67,
+                "rate_limit_degs": 1998
+            }
+        }
+    },
     "logger_debug": false,
     "logger_enabled": true,
     "tlog_enabled": false,

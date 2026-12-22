@@ -95,9 +95,16 @@ bool CDEPilotManager::isCompatibleMode(bool notify) {
   de::fcb::CFCBMain &fcbMain = de::fcb::CFCBMain::getInstance();
   const ANDRUAV_VEHICLE_INFO &vehicle_info = fcbMain.getAndruavVehicleInfo();
   const int flying_mode = vehicle_info.flying_mode;
+#ifdef DE_BETAFLIGHT
+  // Betaflight ANGLE maps to VEHICLE_MODE_STABILIZE. It is the only mode
+  // this adapter controls through MSP. Betaflight ALT_HOLD/POS_HOLD are
+  // not ArduPilot altitude or position holds and are outside this task.
+  const bool depilot_compatible = flying_mode == VEHICLE_MODE_STABILIZE;
+#else
   const DepilotHoldHealth hold_health = fcPilotAdapter().readHoldHealth();
   const bool depilot_compatible =
       depilotModeCompatibleWithHealth(flying_mode, hold_health);
+#endif
 
   if (!depilot_compatible) {
     std::cout << "DE-Pilot: Current flight mode [" << flying_mode
@@ -154,7 +161,9 @@ void CDEPilotManager::OnFlightModeChanged() {
     break;
 
     case VEHICLE_MODE_STABILIZE:
+#ifndef DE_BETAFLIGHT
       setActive(false);
+#endif
     break;
 
     default:

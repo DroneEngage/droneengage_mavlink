@@ -199,14 +199,31 @@ target_include_directories(test_betaflight_time PRIVATE
 target_compile_options(test_betaflight_time PRIVATE -Wno-address-of-packed-member)
 target_compile_definitions(test_betaflight_time PRIVATE DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
+# MV-0075: stock MSP ANGLE control conversion, AUX/arm logic readback policy,
+# receiver/link-loss latching and the production-source command boundary.
+add_executable(test_betaflight_control
+    test_betaflight_control.cpp
+    ../betaflight/fcb_betaflight_control.cpp
+)
+
+target_include_directories(test_betaflight_control PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+)
+
+target_compile_definitions(test_betaflight_control PRIVATE DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../..")
 # MV-0074: stock MSP telemetry decode, angular-rate conversion, altitude
 # validity and the Betaflight DE-Pilot feedback adapter over loopback TCP.
 add_executable(test_betaflight_telemetry
     test_betaflight_telemetry.cpp
+    test_betaflight_control_adapter_stubs.cpp
     ../betaflight/fcb_betaflight_msp.cpp
     ../betaflight/fcb_betaflight_msp_link.cpp
     ../betaflight/fcb_betaflight_telemetry.cpp
+    ../betaflight/fcb_betaflight_control.cpp
     ../de_pilot/fcb_de_pilot_bf_adapter.cpp
+    ../de_common/helpers/helpers.cpp
+    ../de_common/de_databus/configFile.cpp
+    ../../mavlink_sdk/src/tlog/mavlink_tlog.cpp
 )
 
 target_include_directories(test_betaflight_telemetry PRIVATE
@@ -244,6 +261,7 @@ set(BETAFLIGHT_TEST_TARGETS
     test_betaflight_capabilities
     test_betaflight_msp
     test_betaflight_time
+    test_betaflight_control
     test_betaflight_telemetry
 )
 
