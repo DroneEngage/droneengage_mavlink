@@ -71,6 +71,7 @@ BETAFLIGHT_TELEMETRY_TARGET = test_betaflight_telemetry
 BETAFLIGHT_CONTROL_TARGET = test_betaflight_control
 BETAFLIGHT_ALTITUDE_TARGET = test_betaflight_altitude
 BETAFLIGHT_DEPILOT_COMMAND_PATH_TARGET = test_betaflight_depilot_command_path
+BETAFLIGHT_HEIGHT_HOLD_TARGET = test_betaflight_height_hold
 MAVLINK_SDK_TEST_SOURCES = $(wildcard ../../mavlink_sdk/src/*.cpp) $(wildcard ../../mavlink_sdk/src/tlog/*.cpp)
 
 # MV-0069: run the controller-independent suite and each controller-family
@@ -109,12 +110,13 @@ BETAFLIGHT_TEST_TARGETS = \
 	$(BETAFLIGHT_TELEMETRY_TARGET) \
 	$(BETAFLIGHT_CONTROL_TARGET) \
 	$(BETAFLIGHT_ALTITUDE_TARGET) \
-	$(BETAFLIGHT_DEPILOT_COMMAND_PATH_TARGET)
+	$(BETAFLIGHT_DEPILOT_COMMAND_PATH_TARGET) \
+	$(BETAFLIGHT_HEIGHT_HOLD_TARGET)
 
 BUILD_DIR ?= ../../build
 REQUIRE_BETAFLIGHT ?= 0
 
-.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-mode-translation betaflight-capabilities betaflight-msp betaflight-time betaflight-telemetry betaflight-control betaflight-altitude betaflight-depilot-command-path
+.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-mode-translation betaflight-capabilities betaflight-msp betaflight-time betaflight-telemetry betaflight-control betaflight-altitude betaflight-depilot-command-path betaflight-height-hold
 
 all: $(TARGET)
 
@@ -279,6 +281,12 @@ betaflight-altitude: $(BETAFLIGHT_ALTITUDE_TARGET)
 
 $(BETAFLIGHT_ALTITUDE_TARGET): test_betaflight_altitude.cpp ../betaflight/fcb_betaflight_altitude.cpp ../betaflight/fcb_betaflight_altitude.hpp ../betaflight/fcb_betaflight_control.cpp ../betaflight/fcb_betaflight_control.hpp
 	$(CXX) $(CXXFLAGS) -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" $(INCLUDES) -o $@ test_betaflight_altitude.cpp ../betaflight/fcb_betaflight_altitude.cpp ../betaflight/fcb_betaflight_control.cpp
+
+# MV-0079: a zero climb demand holds the reached height on Betaflight
+betaflight-height-hold: $(BETAFLIGHT_HEIGHT_HOLD_TARGET)
+
+$(BETAFLIGHT_HEIGHT_HOLD_TARGET): test_betaflight_height_hold.cpp ../de_pilot/fcb_de_pilot_bf_height_hold.hpp ../betaflight/fcb_betaflight_altitude.cpp ../betaflight/fcb_betaflight_altitude.hpp ../betaflight/fcb_betaflight_control.cpp ../betaflight/fcb_betaflight_control.hpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ test_betaflight_height_hold.cpp ../betaflight/fcb_betaflight_altitude.cpp ../betaflight/fcb_betaflight_control.cpp
 
 # MV-0078: ChangeAltitude and DoYAW validation/de-pilot/refusal order. The
 # test compiles the parser translation unit with section garbage collection
@@ -618,7 +626,7 @@ run-ntrip-client: $(NTRIP_CLIENT_TARGET)
 run: test
 
 clean:
-	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET) $(SWARM_CAPS_TARGET) $(NTRIP_CLIENT_TARGET) $(TRACKING_SAFETY_TARGET) $(DEPILOT_CMD_LOGIC_TARGET) $(TRACKING_CAMERA_TARGET) $(STICK_MAPPING_TARGET) $(DEPILOT_VEHICLE_GATE_TARGET) $(TRACKING_INPUT_TARGET) $(VEHICLE_TYPE_MAPPING_TARGET) $(CAMERA_REGISTRY_LOAD_TARGET) $(TRACKING_REGISTRY_RACE_TARGET) $(TRACKING_RUN_STATE_RACE_TARGET) $(TRACKING_DOWN_LOGIC_TARGET) $(TRACKING_FRONT_LOGIC_TARGET) $(TRACKING_UP_LOGIC_TARGET) $(DEPILOT_MANAGER_LOGIC_TARGET) $(DEPILOT_HOLD_POLICY_TARGET) $(BETAFLIGHT_MODE_TRANSLATION_TARGET) $(BETAFLIGHT_CAPABILITIES_TARGET) $(BETAFLIGHT_MSP_TARGET)
+	rm -f $(PID_OBJECTS) $(TEST_OBJECTS) $(INTEGRAL_TEST_OBJECTS) $(DETAILED_TEST_OBJECTS) $(NAV_ADAPTER_LOGIC_TEST_OBJECTS) $(GEO_PROJECTION_TEST_OBJECTS) $(PRECLAND_GATE_TEST_OBJECTS) $(TARGET) $(INTEGRAL_TARGET) $(DETAILED_TARGET) $(NAV_ADAPTER_LOGIC_TARGET) $(GEO_PROJECTION_TARGET) $(PRECLAND_GATE_TARGET) $(PAYLOAD_GRIPPER_TARGET) $(COMMAND_ACK_TARGET) $(UDP_PROXY_TOKEN_TARGET) $(RTCM_FRAGMENTER_TARGET) $(SWARM_CAPS_TARGET) $(NTRIP_CLIENT_TARGET) $(TRACKING_SAFETY_TARGET) $(DEPILOT_CMD_LOGIC_TARGET) $(TRACKING_CAMERA_TARGET) $(STICK_MAPPING_TARGET) $(DEPILOT_VEHICLE_GATE_TARGET) $(TRACKING_INPUT_TARGET) $(VEHICLE_TYPE_MAPPING_TARGET) $(CAMERA_REGISTRY_LOAD_TARGET) $(TRACKING_REGISTRY_RACE_TARGET) $(TRACKING_RUN_STATE_RACE_TARGET) $(TRACKING_DOWN_LOGIC_TARGET) $(TRACKING_FRONT_LOGIC_TARGET) $(TRACKING_UP_LOGIC_TARGET) $(DEPILOT_MANAGER_LOGIC_TARGET) $(DEPILOT_HOLD_POLICY_TARGET) $(BETAFLIGHT_MODE_TRANSLATION_TARGET) $(BETAFLIGHT_CAPABILITIES_TARGET) $(BETAFLIGHT_MSP_TARGET) $(BETAFLIGHT_HEIGHT_HOLD_TARGET)
 
 # Help target
 help:

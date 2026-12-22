@@ -17,6 +17,7 @@
 #include "../de_common/de_databus/configFile.hpp"
 #include "../de_common/de_platform/de_clock.hpp"
 #include "../de_common/helpers/helpers.hpp"
+#include "fcb_de_pilot_bf_height_hold.hpp"
 #include "fcb_de_pilot_fc_adapter_logic.hpp"
 
 namespace de
@@ -148,7 +149,7 @@ public:
         if (!controlConfigUsable(config))
         {
             m_control_session.releaseAttitudeControl();
-            m_altitude_loop.reset();
+            resetAltitudeControl();
             return false;
         }
 
@@ -174,13 +175,14 @@ public:
                 betaflight::betaflightAltitudeLoopConfigFromJson(
                     config_file.GetConfigJSON()),
                 config.throttle,
-                demand.climb_rate_ms,
+                m_height_hold.climbRateMs(demand.climb_rate_ms,
+                                          altitude_feedback.altitude_m),
                 altitude_feedback,
                 de::clock::simNowUsec());
         }
         else
         {
-            m_altitude_loop.reset();
+            resetAltitudeControl();
         }
 
         const bool sent = m_control_session.sendAttitudeDemand(
@@ -190,7 +192,7 @@ public:
         {
             // Link loss, receiver loss, arm loss and ANGLE loss are pilot-
             // takeover paths. A later explicit demand starts a fresh loop.
-            m_altitude_loop.reset();
+            resetAltitudeControl();
         }
         return sent;
     }
@@ -198,7 +200,7 @@ public:
     void releaseAttitudeControl () override
     {
         m_control_session.releaseAttitudeControl();
-        m_altitude_loop.reset();
+        resetAltitudeControl();
     }
 
     bool setArmed (const bool armed) override
@@ -212,7 +214,7 @@ public:
             armed, config, readback, frameWriter(config, readback, 0));
         if (!armed)
         {
-            m_altitude_loop.reset();
+            resetAltitudeControl();
         }
         return sent;
     }
@@ -257,6 +259,7 @@ public:
         // A new vertical operation keeps the learned hover integral. The
         // hard reset stays for disarm, mode exit and pilot takeover.
         m_altitude_loop.softReset();
+        m_height_hold.reset();
     }
 
     void resetYawLoop () override
@@ -264,6 +267,12 @@ public:
     }
 
 private:
+    void resetAltitudeControl ()
+    {
+        m_altitude_loop.reset();
+        m_height_hold.reset();
+    }
+
     static betaflight::BetaflightControlConfig controlConfig ()
     {
         de::CConfigFile &config_file = de::CConfigFile::getInstance();
@@ -335,6 +344,7 @@ private:
 private:
     betaflight::CBetaflightControlSession m_control_session;
     betaflight::CBetaflightAltitudeLoop m_altitude_loop;
+    CBetaflightHeightHold m_height_hold;
 };
 
 CDEPilotBetaflightAdapter g_betaflight_pilot_adapter;
