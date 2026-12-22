@@ -734,7 +734,7 @@ bool buildBetaflightControlFrame(
     // Throttle stays low while disarmed so the normal THROTTLE arm check can
     // pass. MV-0076 owns the climb-rate-to-throttle loop; this task passes
     // only the configured center throttle after the armed readback.
-    const uint16_t throttle_us = readback.armed
+    const uint16_t throttle_us = attitude_output_active
         ? config.throttle.trim_us
         : config.disarmed_throttle_us;
     channels_us[config.throttle_channel - 1] = static_cast<uint16_t>(clampDouble(
@@ -816,9 +816,17 @@ bool CBetaflightControlSession::writeControlFrame(
         return false;
     }
 
+    // Do not raise the arm AUX before ANGLE is confirmed. Otherwise a
+    // wrong or missing ANGLE range can arm the aircraft in ACRO while the
+    // adapter still believes it is preparing ANGLE control. When the FC is
+    // already armed, keep the normal arm path high so the frame itself does
+    // not disarm it during the mode transition.
+    const bool frame_arm_requested =
+        m_arm_requested && (readback.armed || readback.angle_mode);
+
     std::vector<uint16_t> channels_us;
     if (!buildBetaflightControlFrame(config, demand,
-                                     m_arm_requested, m_angle_requested,
+                                     frame_arm_requested, m_angle_requested,
                                      readback, channels_us))
     {
         return false;

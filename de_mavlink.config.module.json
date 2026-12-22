@@ -59,7 +59,9 @@
     // BOXMSPOVERRIDE switch; msp_override_channels_mask decides which
     // channels this companion may override. Do not include throttle in
     // that mask for this task; MV-0076 owns companion throttle control.
-    // This module never overrides that ownership switch.
+    // Keep msp_override_failsafe off when pilot receiver loss must remain
+    // visible to the flight controller. This module never overrides that
+    // ownership switch.
     "betaflight_control": {
         "enabled": false,
         "channel_count": 16,

@@ -159,6 +159,12 @@ static void testDisarmedAndRefusedArmFrame()
         CHECK(channels[3] == 1500, "yaw stays neutral before armed readback");
         CHECK(channels[4] == 2000, "the arm AUX request is still the normal stock arm path");
     }
+
+    readback.armed = true;
+    readback.angle_mode = false;
+    CHECK(buildFrame(config, demand, readback, channels),
+          "armed ACRO readback frame builds");
+    CHECK(channels[2] == 1000, "throttle stays low before ANGLE readback even when armed");
 }
 
 static void testMapTrimDirectionLimitsAndAux()
@@ -381,17 +387,23 @@ static void testSessionArmAndAttitudeSequence()
     {
         CHECK(capture.frames[0][0] == 1500, "arm frame roll is neutral");
         CHECK(capture.frames[0][2] == 1000, "arm frame throttle is low");
-        CHECK(capture.frames[0][4] == 2000, "arm frame arm AUX is high");
+        CHECK(capture.frames[0][4] == 1000, "arm AUX stays low before ANGLE readback");
         CHECK(capture.frames[0][5] == 2000, "arm frame ANGLE AUX is high before arming");
     }
+
+    readback.angle_mode = true;
+    CHECK(session.setArmed(true, config, readback, capture.writer()),
+          "the arm AUX rises after ANGLE readback");
+    CHECK(capture.frames.size() == 2, "the ANGLE-confirmed arm request writes one frame");
+    CHECK(capture.frames.back()[4] == 2000, "arm frame arm AUX is high after ANGLE readback");
 
     readback = activeReadback();
     CHECK(session.sendAttitudeDemand(config, smallDemand(), readback, capture.writer()),
           "a fresh attitude demand writes after ANGLE/arm readback");
-    CHECK(capture.frames.size() == 2, "the demand is written once, not replayed");
-    if (capture.frames.size() >= 2)
+    CHECK(capture.frames.size() == 3, "the demand is written once, not replayed");
+    if (capture.frames.size() >= 3)
     {
-        CHECK(capture.frames[1][0] > 1500,
+        CHECK(capture.frames[2][0] > 1500,
               "attitude output starts only after ANGLE and arm readback");
     }
 }
