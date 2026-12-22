@@ -1,5 +1,8 @@
 #include "fcb_betaflight_msp_link.hpp"
 
+#include "../de_common/de_platform/de_clock.hpp"
+#include "fcb_betaflight_telemetry.hpp"
+
 #include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
@@ -578,6 +581,20 @@ void CBetaflightMspLink::runPolls(const TimePoint now)
         sendPollRequest(MSP_CMD_STATUS, now);
         m_next_status_poll = now + std::chrono::milliseconds(m_config.status_poll_ms);
     }
+
+    const std::vector<uint8_t> telemetry_commands =
+        betaflightTelemetryPollCommands(steadyMs(now));
+    for (const uint8_t command : telemetry_commands)
+    {
+        bool transport_failed = false;
+        const int poll_write_ms = std::min(m_config.control_deadline_ms, 5);
+        if (!writeMspFrame(command, {}, poll_write_ms, &transport_failed) &&
+            transport_failed)
+        {
+            disconnectTransport();
+            return;
+        }
+    }
 }
 
 void CBetaflightMspLink::expireRequests(const TimePoint now)
@@ -610,6 +627,12 @@ void CBetaflightMspLink::expireStatus(const TimePoint now)
 void CBetaflightMspLink::handleFrame(const MspFrame &frame)
 {
     if (frame.direction == '<') return;
+
+    if (!frame.error)
+    {
+        recordBetaflightTelemetry(frame.command, frame.payload,
+                                  de::clock::simNowUsec());
+    }
 
     const TimePoint now = Clock::now();
     switch (frame.command)
@@ -716,6 +739,7 @@ void CBetaflightMspLink::disconnectTransport()
 
 void CBetaflightMspLink::clearState()
 {
+    clearBetaflightTelemetry();
     std::lock_guard<std::mutex> lock(m_state_mutex);
     m_identity = MspIdentity();
     m_status = MspStatus();
@@ -771,7 +795,8 @@ bool CBetaflightMspLink::writeMspFrame(const uint8_t command,
                                        bool *transport_failed)
 {
     if (transport_failed != nullptr) *transport_failed = false;
-    if (!isAllowedMspLinkCommand(command)) return false;
+    if (!isAllowedMspLinkCommand(command) &&
+        !isBetaflightTelemetryCommand(command)) return false;
     if (!m_connected.load()) return false;
 
     const std::vector<uint8_t> frame = encodeMspV1Frame(command, payload, '<');

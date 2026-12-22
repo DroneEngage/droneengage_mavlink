@@ -41,6 +41,7 @@
 #include "./gnss/rtcm_injector.hpp"
 #include "./de_pilot/fcb_de_pilot_manager.hpp"
 #include "./de_pilot/fcb_de_pilot_ap_adapter.hpp"
+#include "./de_pilot/fcb_de_pilot_bf_adapter.hpp"
 #include "./de_pilot/fcb_de_pilot_fc_adapter.hpp"
 #ifdef DE_BETAFLIGHT
 #include "./betaflight/fcb_betaflight_msp_link.hpp"
@@ -414,6 +415,10 @@ bool CFCBMain::init() {
 #ifdef DE_ARDUPILOT
   de::fcb::depilot::setFCPilotAdapter(
       &de::fcb::depilot::ardupilotPilotAdapter());
+#endif
+#ifdef DE_BETAFLIGHT
+  de::fcb::depilot::setFCPilotAdapter(
+      &de::fcb::depilot::betaflightPilotAdapter());
 #endif
 
   // Define module features
