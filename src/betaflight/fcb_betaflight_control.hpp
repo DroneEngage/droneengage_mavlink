@@ -193,6 +193,7 @@ private:
     bool m_angle_confirmed = false;
     bool m_armed_confirmed = false;
     bool m_receiver_healthy_seen = false;
+    bool m_receiver_ready_for_arm = false;
     bool m_arm_requested = false;
     bool m_angle_requested = false;
 };

@@ -762,6 +762,7 @@ void CBetaflightControlSession::updateSafety(
     {
         if (m_link_was_connected && m_session_active) m_blocked = true;
         m_link_was_connected = false;
+        m_receiver_ready_for_arm = false;
         return;
     }
     m_link_was_connected = true;
@@ -775,13 +776,24 @@ void CBetaflightControlSession::updateSafety(
             (readback.arming_disable_flags &
              BETAFLIGHT_ARMING_DISABLED_FAILSAFE) != 0;
 
-        if (!receiver_failsafe) m_receiver_healthy_seen = true;
+        if (!receiver_failsafe && !failsafe)
+        {
+            m_receiver_healthy_seen = true;
+        }
+        else
+        {
+            m_receiver_ready_for_arm = false;
+        }
         if ((receiver_failsafe &&
              (config.shared_receiver || m_receiver_healthy_seen)) ||
             failsafe)
         {
             m_blocked = true;
         }
+    }
+    else
+    {
+        m_receiver_ready_for_arm = false;
     }
 
     if (readback.angle_mode)
@@ -816,13 +828,19 @@ bool CBetaflightControlSession::writeControlFrame(
         return false;
     }
 
-    // Do not raise the arm AUX before ANGLE is confirmed. Otherwise a
-    // wrong or missing ANGLE range can arm the aircraft in ACRO while the
-    // adapter still believes it is preparing ANGLE control. When the FC is
-    // already armed, keep the normal arm path high so the frame itself does
-    // not disarm it during the mode transition.
+    // Do not raise the arm AUX before ANGLE is confirmed and the receiver
+    // stream has written one healthy low-arm frame. Otherwise a wrong or
+    // missing ANGLE range can arm the aircraft in ACRO while the adapter
+    // still believes it is preparing ANGLE control. When the FC is already
+    // armed after that proof, keep the normal arm path high so the frame
+    // itself does not disarm it during the mode transition.
+    const bool receiver_stream_healthy =
+        (readback.arming_disable_flags &
+         (BETAFLIGHT_ARMING_DISABLED_RX_FAILSAFE |
+          BETAFLIGHT_ARMING_DISABLED_FAILSAFE)) == 0;
     const bool frame_arm_requested =
-        m_arm_requested && (readback.armed || readback.angle_mode);
+        m_arm_requested && (readback.armed || readback.angle_mode) &&
+        m_receiver_ready_for_arm && receiver_stream_healthy;
 
     std::vector<uint16_t> channels_us;
     if (!buildBetaflightControlFrame(config, demand,
@@ -833,6 +851,10 @@ bool CBetaflightControlSession::writeControlFrame(
     }
 
     if (!writer(channels_us)) return false;
+    if (!frame_arm_requested && receiver_stream_healthy)
+    {
+        m_receiver_ready_for_arm = true;
+    }
     m_session_active = true;
     return true;
 }
@@ -920,6 +942,7 @@ void CBetaflightControlSession::releaseAttitudeControl()
     m_angle_confirmed = false;
     m_armed_confirmed = false;
     m_receiver_healthy_seen = false;
+    m_receiver_ready_for_arm = false;
     m_arm_requested = false;
     m_angle_requested = false;
 }

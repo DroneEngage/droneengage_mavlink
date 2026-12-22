@@ -203,6 +203,9 @@ void CDEPilotStabilization::updateStabilization() {
           "DE-Pilot: Stabilization waiting for arm - drone may not be armed");
       m_arm_wait_warning_sent = true;
     }
+#ifdef DE_BETAFLIGHT
+    fcPilotAdapter().sendAttitudeDemand(neutralFCAttitudeDemand());
+#endif
     return;
   }
 

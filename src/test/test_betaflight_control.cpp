@@ -359,6 +359,123 @@ static FCAttitudeDemand smallDemand()
     return demand;
 }
 
+static void testDisarmedNeutralReceiverStream()
+{
+    BetaflightControlConfig config = testConfig();
+    config.shared_receiver = false;
+    CBetaflightControlSession session;
+    WriteCapture capture;
+
+    BetaflightControlReadback readback;
+    readback.link_connected = true;
+    readback.armed = false;
+    readback.angle_mode = false;
+    readback.arming_disable_valid = true;
+    readback.arming_disable_flags =
+        de::fcb::betaflight::BETAFLIGHT_ARMING_DISABLED_RX_FAILSAFE;
+
+    for (int index = 0; index < 3; ++index)
+    {
+        CHECK(session.sendAttitudeDemand(
+                  config, de::fcb::depilot::neutralFCAttitudeDemand(),
+                  readback, capture.writer()),
+              "the pure receiver stream writes while the first receiver status is unhealthy");
+    }
+    readback.arming_disable_flags = 0;
+    for (int index = 0; index < 3; ++index)
+    {
+        CHECK(session.sendAttitudeDemand(
+                  config, de::fcb::depilot::neutralFCAttitudeDemand(),
+                  readback, capture.writer()),
+              "the disarmed receiver stream continues after health recovers");
+    }
+
+    CHECK(capture.frames.size() == 6,
+          "every disarmed scheduler demand writes a fresh receiver frame");
+    bool all_neutral = capture.frames.size() == 6;
+    for (const std::vector<uint16_t> &frame : capture.frames)
+    {
+        all_neutral = all_neutral && frame.size() >= 6 &&
+            frame[0] == 1500 && frame[1] == 1500 &&
+            frame[2] == 1000 && frame[3] == 1500 &&
+            frame[4] == 1000;
+    }
+    CHECK(all_neutral,
+          "every disarmed receiver frame has neutral sticks, safe throttle and ARM low");
+    CHECK(session.controlActive(),
+          "the repeated neutral frames keep the control session active");
+}
+
+static void testArmWaitsForHealthyLowFrame()
+{
+    BetaflightControlConfig config = testConfig();
+    config.shared_receiver = false;
+    CBetaflightControlSession session;
+    WriteCapture capture;
+
+    BetaflightControlReadback readback;
+    readback.link_connected = true;
+    readback.armed = false;
+    readback.angle_mode = true;
+    readback.arming_disable_valid = true;
+    readback.arming_disable_flags =
+        de::fcb::betaflight::BETAFLIGHT_ARMING_DISABLED_RX_FAILSAFE;
+
+    CHECK(session.setArmed(true, config, readback, capture.writer()),
+          "the arm request may establish the initial pure receiver stream");
+    readback.arming_disable_flags = 0;
+    CHECK(session.setArmed(true, config, readback, capture.writer()),
+          "the first healthy receiver frame is written");
+    CHECK(session.setArmed(true, config, readback, capture.writer()),
+          "the later arm transition frame is written");
+
+    CHECK(capture.frames.size() == 3,
+          "the receiver recovery and arm transition are separate frames");
+    if (capture.frames.size() >= 3)
+    {
+        CHECK(capture.frames[0][4] == 1000,
+              "the first receiver-stream frame never carries ARM high");
+        CHECK(capture.frames[1][4] == 1000,
+              "the first healthy receiver frame still keeps ARM low");
+        CHECK(capture.frames[2][4] == 2000,
+              "ARM rises only after the healthy low-arm stream frame");
+        CHECK(capture.frames[0][2] == 1000 && capture.frames[1][2] == 1000,
+              "the pre-arm stream keeps the safe disarmed throttle");
+    }
+}
+
+static void testReceiverReappearanceStartsArmLow()
+{
+    const BetaflightControlConfig config = testConfig();
+    CBetaflightControlSession session;
+    WriteCapture capture;
+    BetaflightControlReadback readback = activeReadback();
+
+    CHECK(session.sendAttitudeDemand(config, smallDemand(), readback, capture.writer()),
+          "control session starts before receiver loss");
+    readback.link_connected = false;
+    CHECK(!session.sendAttitudeDemand(config, smallDemand(), readback, capture.writer()),
+          "link loss stops the old control session");
+    session.releaseAttitudeControl();
+
+    const size_t frames_before_recovery = capture.frames.size();
+    readback.link_connected = true;
+    readback.armed = false;
+    readback.angle_mode = true;
+    readback.arming_disable_valid = true;
+    readback.arming_disable_flags = 0;
+    CHECK(session.setArmed(true, config, readback, capture.writer()),
+          "receiver reappearance writes a fresh stream frame");
+    CHECK(capture.frames.size() == frames_before_recovery + 1,
+          "receiver reappearance writes exactly one fresh frame");
+    CHECK(capture.frames.back()[4] == 1000,
+          "the reappearing receiver never carries ARM high in its first frame");
+    CHECK(session.setArmed(true, config, readback, capture.writer()),
+          "the separate later arm transition is written");
+    CHECK(capture.frames.back()[4] == 2000,
+          "ARM rises only after the reappearance low-arm frame");
+}
+
 static void testSessionArmAndAttitudeSequence()
 {
     CBetaflightControlSession session;
@@ -578,10 +695,13 @@ static void testSessionRefusedArmDoesNotBecomeArmed()
 
     CHECK(session.setArmed(true, config, readback, capture.writer()),
           "arm request uses the normal AUX path even when the FC refuses it");
-    CHECK(!capture.frames.empty(), "arm frame exists for refused-arm check");
-    if (!capture.frames.empty())
+    CHECK(session.setArmed(true, config, readback, capture.writer()),
+          "the arm AUX can rise only in a later frame after stream health");
+    CHECK(capture.frames.size() == 2, "two arm-path frames exist for refused-arm check");
+    if (capture.frames.size() >= 2)
     {
-        CHECK(capture.frames[0][4] == 2000, "refused arm still only raises the configured arm AUX");
+        CHECK(capture.frames[0][4] == 1000, "the first refused-arm stream frame keeps ARM low");
+        CHECK(capture.frames[1][4] == 2000, "the later refused-arm frame raises only the configured arm AUX");
         CHECK(capture.frames[0][2] == 1000, "refused arm keeps throttle low");
         CHECK(capture.frames[0][0] == 1500, "refused arm does not treat the request as armed readback");
     }
@@ -626,6 +746,19 @@ static void testProductionSourceBoundaries()
         readTextFile("src/de_pilot/fcb_de_pilot_manager.cpp");
     CHECK(manager.find("Betaflight ANGLE maps to VEHICLE_MODE_STABILIZE") != std::string::npos,
           "DE-Pilot manager admits Betaflight ANGLE only in the Betaflight binary");
+    const std::string stabilization =
+        readTextFile("src/de_pilot/fcb_de_pilot_stabilization.cpp");
+    const size_t disarmed_branch =
+        stabilization.find("if (!vehicle_info.is_armed)");
+    const size_t betaflight_neutral_send =
+        stabilization.find("fcPilotAdapter().sendAttitudeDemand(neutralFCAttitudeDemand());",
+                           disarmed_branch);
+    const size_t armed_reset =
+        stabilization.find("// Armed again", disarmed_branch);
+    CHECK(disarmed_branch != std::string::npos &&
+          betaflight_neutral_send != std::string::npos &&
+          betaflight_neutral_send < armed_reset,
+          "Betaflight stabilization sends the neutral receiver stream before the disarmed return");
     const std::string fcb_main = readTextFile("src/fcb_main.cpp");
     CHECK(fcb_main.find("betaflightPilotAdapter") != std::string::npos,
           "fcb_main installs the Betaflight pilot adapter in the Betaflight binary");
@@ -641,6 +774,9 @@ int main()
     testDeadbandInverse();
     testRateCurveInverse();
     testConfigParser();
+    testDisarmedNeutralReceiverStream();
+    testArmWaitsForHealthyLowFrame();
+    testReceiverReappearanceStartsArmLow();
     testSessionArmAndAttitudeSequence();
     testSessionReleaseAndPilotCancellation();
     testArmLossLatchesControl();
