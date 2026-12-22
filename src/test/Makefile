@@ -69,6 +69,8 @@ BETAFLIGHT_MSP_TARGET = test_betaflight_msp
 BETAFLIGHT_TIME_TARGET = test_betaflight_time
 BETAFLIGHT_TELEMETRY_TARGET = test_betaflight_telemetry
 BETAFLIGHT_CONTROL_TARGET = test_betaflight_control
+BETAFLIGHT_ALTITUDE_TARGET = test_betaflight_altitude
+MAVLINK_SDK_TEST_SOURCES = $(wildcard ../../mavlink_sdk/src/*.cpp) $(wildcard ../../mavlink_sdk/src/tlog/*.cpp)
 
 # MV-0069: run the controller-independent suite and each controller-family
 # suite separately. The list is conservative: a test enters a family list only
@@ -104,12 +106,13 @@ BETAFLIGHT_TEST_TARGETS = \
 	$(BETAFLIGHT_MSP_TARGET) \
 	$(BETAFLIGHT_TIME_TARGET) \
 	$(BETAFLIGHT_TELEMETRY_TARGET) \
-	$(BETAFLIGHT_CONTROL_TARGET)
+	$(BETAFLIGHT_CONTROL_TARGET) \
+	$(BETAFLIGHT_ALTITUDE_TARGET)
 
 BUILD_DIR ?= ../../build
 REQUIRE_BETAFLIGHT ?= 0
 
-.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-mode-translation betaflight-capabilities betaflight-msp betaflight-time betaflight-telemetry betaflight-control
+.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-mode-translation betaflight-capabilities betaflight-msp betaflight-time betaflight-telemetry betaflight-control betaflight-altitude
 
 all: $(TARGET)
 
@@ -257,8 +260,8 @@ $(BETAFLIGHT_TIME_TARGET): test_betaflight_time.cpp ../betaflight/fcb_betaflight
 # validity, stale/recovered feedback and the Betaflight DE-Pilot adapter.
 betaflight-telemetry: $(BETAFLIGHT_TELEMETRY_TARGET)
 
-$(BETAFLIGHT_TELEMETRY_TARGET): test_betaflight_telemetry.cpp ../betaflight/fcb_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.hpp ../betaflight/fcb_betaflight_msp_link.cpp ../betaflight/fcb_betaflight_msp_link.hpp ../betaflight/fcb_betaflight_telemetry.cpp ../betaflight/fcb_betaflight_telemetry.hpp ../betaflight/fcb_betaflight_control.cpp ../betaflight/fcb_betaflight_control.hpp ../de_pilot/fcb_de_pilot_bf_adapter.cpp ../de_pilot/fcb_de_pilot_bf_adapter.hpp
-	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -DDE_BETAFLIGHT -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" -I../../mavlink_sdk/src -I../../c_library_v2 $(INCLUDES) -o $@ test_betaflight_telemetry.cpp ../betaflight/fcb_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp_link.cpp ../betaflight/fcb_betaflight_telemetry.cpp ../betaflight/fcb_betaflight_control.cpp ../de_pilot/fcb_de_pilot_bf_adapter.cpp -lpthread
+$(BETAFLIGHT_TELEMETRY_TARGET): test_betaflight_telemetry.cpp ../betaflight/fcb_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.hpp ../betaflight/fcb_betaflight_msp_link.cpp ../betaflight/fcb_betaflight_msp_link.hpp ../betaflight/fcb_betaflight_telemetry.cpp ../betaflight/fcb_betaflight_telemetry.hpp ../betaflight/fcb_betaflight_control.cpp ../betaflight/fcb_betaflight_control.hpp ../betaflight/fcb_betaflight_altitude.cpp ../betaflight/fcb_betaflight_altitude.hpp ../de_pilot/fcb_de_pilot_bf_adapter.cpp ../de_pilot/fcb_de_pilot_bf_adapter.hpp ../de_common/de_databus/configFile.cpp ../de_common/helpers/helpers.cpp $(MAVLINK_SDK_TEST_SOURCES)
+	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -DDE_BETAFLIGHT -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" -I../../mavlink_sdk/src -I../../c_library_v2 $(INCLUDES) -o $@ test_betaflight_telemetry.cpp ../betaflight/fcb_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp_link.cpp ../betaflight/fcb_betaflight_telemetry.cpp ../betaflight/fcb_betaflight_control.cpp ../betaflight/fcb_betaflight_altitude.cpp ../de_pilot/fcb_de_pilot_bf_adapter.cpp ../de_common/de_databus/configFile.cpp ../de_common/helpers/helpers.cpp $(MAVLINK_SDK_TEST_SOURCES) -lpthread -lssl -lcrypto
 
 # MV-0075: stock MSP ANGLE rates/channel conversion, AUX and readback
 # policy, receiver/link-loss latching and the production-source boundary.
@@ -266,6 +269,14 @@ betaflight-control: $(BETAFLIGHT_CONTROL_TARGET)
 
 $(BETAFLIGHT_CONTROL_TARGET): test_betaflight_control.cpp ../betaflight/fcb_betaflight_control.cpp ../betaflight/fcb_betaflight_control.hpp
 	$(CXX) $(CXXFLAGS) -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" $(INCLUDES) -o $@ test_betaflight_control.cpp ../betaflight/fcb_betaflight_control.cpp
+
+# MV-0076: climb/hold/descent conversion, irregular measured periods,
+# output limits, integral recovery, invalid-feedback freeze, loop reset and
+# ArduPilot separation.
+betaflight-altitude: $(BETAFLIGHT_ALTITUDE_TARGET)
+
+$(BETAFLIGHT_ALTITUDE_TARGET): test_betaflight_altitude.cpp ../betaflight/fcb_betaflight_altitude.cpp ../betaflight/fcb_betaflight_altitude.hpp ../betaflight/fcb_betaflight_control.cpp ../betaflight/fcb_betaflight_control.hpp
+	$(CXX) $(CXXFLAGS) -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" $(INCLUDES) -o $@ test_betaflight_altitude.cpp ../betaflight/fcb_betaflight_altitude.cpp ../betaflight/fcb_betaflight_control.cpp
 
 # MV-0051: registry load skips an entry whose values carry the wrong
 # JSON type instead of letting the type_error escape

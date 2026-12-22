@@ -10,6 +10,7 @@
 #include <vehicle.h>
 
 #include "../betaflight/betaflight_capabilities.hpp"
+#include "../betaflight/fcb_betaflight_altitude.hpp"
 #include "../betaflight/fcb_betaflight_control.hpp"
 #include "../betaflight/fcb_betaflight_msp_link.hpp"
 #include "../betaflight/fcb_betaflight_telemetry.hpp"
@@ -147,16 +148,57 @@ public:
         if (!controlConfigUsable(config))
         {
             m_control_session.releaseAttitudeControl();
+            m_altitude_loop.reset();
             return false;
         }
 
-        return m_control_session.sendAttitudeDemand(
-            config, demand, readControlReadback(), frameWriter());
+        betaflight::BetaflightControlReadback readback = readControlReadback();
+        // The loop integrates only while its output can reach the FC.
+        // Integrating through a link or status outage would wind the
+        // integral up against an actuator the demand never reaches.
+        if (readback.armed && readback.angle_mode &&
+            readback.link_connected && readback.arming_disable_valid)
+        {
+            // Stock Betaflight throttle has no climb-rate semantics. Every
+            // physical climb demand therefore uses this loop, including a
+            // neutral zero-climb demand. The ArduPilot close-vertical-loop
+            // flag stays an ArduPilot trim decision and does not change this
+            // controller-family conversion.
+            betaflight::BetaflightAltitudeFeedback altitude_feedback;
+            const FCAdapterFeedback feedback = readFeedback();
+            altitude_feedback.altitude_m = feedback.altitude_m;
+            altitude_feedback.vertical_speed_ms = feedback.vertical_speed_ms;
+
+            de::CConfigFile &config_file = de::CConfigFile::getInstance();
+            m_altitude_loop.update(
+                betaflight::betaflightAltitudeLoopConfigFromJson(
+                    config_file.GetConfigJSON()),
+                config.throttle,
+                demand.climb_rate_ms,
+                altitude_feedback,
+                de::clock::simNowUsec());
+        }
+        else
+        {
+            m_altitude_loop.reset();
+        }
+
+        const bool sent = m_control_session.sendAttitudeDemand(
+            config, demand, readback,
+            frameWriter(config, readback, m_altitude_loop.throttleUs()));
+        if (!sent && m_control_session.controlBlocked())
+        {
+            // Link loss, receiver loss, arm loss and ANGLE loss are pilot-
+            // takeover paths. A later explicit demand starts a fresh loop.
+            m_altitude_loop.reset();
+        }
+        return sent;
     }
 
     void releaseAttitudeControl () override
     {
         m_control_session.releaseAttitudeControl();
+        m_altitude_loop.reset();
     }
 
     bool setArmed (const bool armed) override
@@ -164,8 +206,15 @@ public:
         const betaflight::BetaflightControlConfig config = controlConfig();
         if (!controlConfigUsable(config)) return false;
 
-        return m_control_session.setArmed(
-            armed, config, readControlReadback(), frameWriter());
+        const betaflight::BetaflightControlReadback readback =
+            readControlReadback();
+        const bool sent = m_control_session.setArmed(
+            armed, config, readback, frameWriter(config, readback, 0));
+        if (!armed)
+        {
+            m_altitude_loop.reset();
+        }
+        return sent;
     }
 
     bool setMode (const int andruav_mode, const int vehicle_type) override
@@ -179,8 +228,10 @@ public:
         const betaflight::BetaflightControlConfig config = controlConfig();
         if (!controlConfigUsable(config)) return false;
 
+        const betaflight::BetaflightControlReadback readback =
+            readControlReadback();
         return m_control_session.setAngleMode(
-            true, config, readControlReadback(), frameWriter());
+            true, config, readback, frameWriter(config, readback, 0));
     }
 
     bool sendGuidedAltitudeTarget (const double altitude_m,
@@ -203,6 +254,9 @@ public:
 
     void resetVerticalLoop () override
     {
+        // A new vertical operation keeps the learned hover integral. The
+        // hard reset stays for disarm, mode exit and pilot takeover.
+        m_altitude_loop.softReset();
     }
 
     void resetYawLoop () override
@@ -220,14 +274,30 @@ private:
     static bool controlConfigUsable (
         const betaflight::BetaflightControlConfig &config)
     {
-        return config.enabled && config.valid;
+        if (!config.enabled || !config.valid) return false;
+
+        de::CConfigFile &config_file = de::CConfigFile::getInstance();
+        return betaflight::betaflightAltitudeLoopConfigFromJson(
+            config_file.GetConfigJSON()).valid;
     }
 
-    static betaflight::CBetaflightControlSession::FrameWriter frameWriter ()
+    static betaflight::CBetaflightControlSession::FrameWriter frameWriter (
+        const betaflight::BetaflightControlConfig &config,
+        const betaflight::BetaflightControlReadback &readback,
+        const uint16_t altitude_throttle_us)
     {
-        return [](const std::vector<uint16_t> &channels_us) {
+        return [config, readback, altitude_throttle_us](
+                   const std::vector<uint16_t> &channels_us) {
+            std::vector<uint16_t> output_channels = channels_us;
+            if (readback.armed && readback.angle_mode &&
+                (altitude_throttle_us != 0) &&
+                !betaflight::betaflightSetFrameThrottle(
+                    config, altitude_throttle_us, output_channels))
+            {
+                return false;
+            }
             return betaflight::CBetaflightMspLink::getInstance()
-                .sendRcOverride(channels_us);
+                .sendRcOverride(output_channels);
         };
     }
 
@@ -264,6 +334,7 @@ private:
 
 private:
     betaflight::CBetaflightControlSession m_control_session;
+    betaflight::CBetaflightAltitudeLoop m_altitude_loop;
 };
 
 CDEPilotBetaflightAdapter g_betaflight_pilot_adapter;
