@@ -6,9 +6,16 @@
 #include <cmath>
 #include <cstdint>
 
+#include <mavlink_sdk.h>
+#include <vehicle.h>
+
+#include "../betaflight/betaflight_capabilities.hpp"
+#include "../betaflight/fcb_betaflight_control.hpp"
 #include "../betaflight/fcb_betaflight_msp_link.hpp"
 #include "../betaflight/fcb_betaflight_telemetry.hpp"
+#include "../de_common/de_databus/configFile.hpp"
 #include "../de_common/de_platform/de_clock.hpp"
+#include "../de_common/helpers/helpers.hpp"
 #include "fcb_de_pilot_fc_adapter_logic.hpp"
 
 namespace de
@@ -128,28 +135,52 @@ public:
 
     DepilotHoldHealth readHoldHealth () override
     {
+        // Betaflight ANGLE control is not a horizontal position hold. The
+        // manager admits VEHICLE_MODE_STABILIZE separately in the Betaflight
+        // binary; these position-health flags stay honestly empty.
         return DepilotHoldHealth();
     }
 
     bool sendAttitudeDemand (const FCAttitudeDemand &demand) override
     {
-        (void)demand;
-        return false;
+        const betaflight::BetaflightControlConfig config = controlConfig();
+        if (!controlConfigUsable(config))
+        {
+            m_control_session.releaseAttitudeControl();
+            return false;
+        }
+
+        return m_control_session.sendAttitudeDemand(
+            config, demand, readControlReadback(), frameWriter());
     }
 
-    void releaseAttitudeControl () override {}
+    void releaseAttitudeControl () override
+    {
+        m_control_session.releaseAttitudeControl();
+    }
 
     bool setArmed (const bool armed) override
     {
-        (void)armed;
-        return false;
+        const betaflight::BetaflightControlConfig config = controlConfig();
+        if (!controlConfigUsable(config)) return false;
+
+        return m_control_session.setArmed(
+            armed, config, readControlReadback(), frameWriter());
     }
 
     bool setMode (const int andruav_mode, const int vehicle_type) override
     {
-        (void)andruav_mode;
         (void)vehicle_type;
-        return false;
+        if (andruav_mode != VEHICLE_MODE_STABILIZE)
+        {
+            return false;
+        }
+
+        const betaflight::BetaflightControlConfig config = controlConfig();
+        if (!controlConfigUsable(config)) return false;
+
+        return m_control_session.setAngleMode(
+            true, config, readControlReadback(), frameWriter());
     }
 
     bool sendGuidedAltitudeTarget (const double altitude_m,
@@ -170,8 +201,69 @@ public:
         return false;
     }
 
-    void resetVerticalLoop () override {}
-    void resetYawLoop () override {}
+    void resetVerticalLoop () override
+    {
+    }
+
+    void resetYawLoop () override
+    {
+    }
+
+private:
+    static betaflight::BetaflightControlConfig controlConfig ()
+    {
+        de::CConfigFile &config_file = de::CConfigFile::getInstance();
+        return betaflight::betaflightControlConfigFromJson(
+            config_file.GetConfigJSON());
+    }
+
+    static bool controlConfigUsable (
+        const betaflight::BetaflightControlConfig &config)
+    {
+        return config.enabled && config.valid;
+    }
+
+    static betaflight::CBetaflightControlSession::FrameWriter frameWriter ()
+    {
+        return [](const std::vector<uint16_t> &channels_us) {
+            return betaflight::CBetaflightMspLink::getInstance()
+                .sendRcOverride(channels_us);
+        };
+    }
+
+    static betaflight::BetaflightControlReadback readControlReadback ()
+    {
+        betaflight::BetaflightControlReadback readback;
+        betaflight::CBetaflightMspLink &msp_link =
+            betaflight::CBetaflightMspLink::getInstance();
+        readback.link_connected = msp_link.isConnected();
+
+        betaflight::MspStatus status;
+        if (msp_link.readStatus(status) && status.arming_disable_valid)
+        {
+            readback.arming_disable_valid = true;
+            readback.arming_disable_flags = status.arming_disable_flags;
+        }
+
+        mavlinksdk::CVehicle &vehicle = mavlinksdk::CVehicle::getInstance();
+        const uint64_t now_us = get_time_usec_monotonic();
+        const uint64_t heartbeat_time_us =
+            vehicle.getMessageTime(MAVLINK_MSG_ID_HEARTBEAT);
+        if (!fcAdapterSampleFresh(now_us, heartbeat_time_us))
+        {
+            return readback;
+        }
+
+        const mavlink_heartbeat_t &heartbeat = vehicle.getMsgHeartBeat();
+        readback.armed =
+            (heartbeat.base_mode & MAV_MODE_FLAG_SAFETY_ARMED) != 0;
+        readback.angle_mode =
+            heartbeat.custom_mode == betaflight::BETAFLIGHT_MODE_ANGLE;
+        return readback;
+    }
+
+private:
+    betaflight::CBetaflightControlSession m_control_session;
 };
 
 CDEPilotBetaflightAdapter g_betaflight_pilot_adapter;
