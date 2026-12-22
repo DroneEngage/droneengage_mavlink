@@ -66,6 +66,7 @@ DEPILOT_FC_ADAPTER_TARGET = test_depilot_fc_adapter
 BETAFLIGHT_MODE_TRANSLATION_TARGET = test_betaflight_mode_translation
 BETAFLIGHT_CAPABILITIES_TARGET = test_betaflight_capabilities
 BETAFLIGHT_MSP_TARGET = test_betaflight_msp
+BETAFLIGHT_TIME_TARGET = test_betaflight_time
 
 # MV-0069: run the controller-independent suite and each controller-family
 # suite separately. The list is conservative: a test enters a family list only
@@ -98,12 +99,13 @@ ARDUPILOT_TEST_TARGETS = \
 BETAFLIGHT_TEST_TARGETS = \
 	$(BETAFLIGHT_MODE_TRANSLATION_TARGET) \
 	$(BETAFLIGHT_CAPABILITIES_TARGET) \
-	$(BETAFLIGHT_MSP_TARGET)
+	$(BETAFLIGHT_MSP_TARGET) \
+	$(BETAFLIGHT_TIME_TARGET)
 
 BUILD_DIR ?= ../../build
 REQUIRE_BETAFLIGHT ?= 0
 
-.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-mode-translation betaflight-capabilities betaflight-msp
+.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-mode-translation betaflight-capabilities betaflight-msp betaflight-time
 
 all: $(TARGET)
 
@@ -239,6 +241,13 @@ betaflight-msp: $(BETAFLIGHT_MSP_TARGET)
 
 $(BETAFLIGHT_MSP_TARGET): test_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.hpp ../betaflight/fcb_betaflight_msp_link.cpp ../betaflight/fcb_betaflight_msp_link.hpp
 	$(CXX) $(CXXFLAGS) -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" $(INCLUDES) -o $@ test_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp_link.cpp -lpthread
+
+# MV-0073: version-gated GLOBAL_POSITION_INT time correction. The fixtures
+# compare one MAVLink byte stream as reconstructed by UART and TCP.
+betaflight-time: $(BETAFLIGHT_TIME_TARGET)
+
+$(BETAFLIGHT_TIME_TARGET): test_betaflight_time.cpp ../betaflight/fcb_betaflight_time.hpp ../betaflight/betaflight_capabilities.hpp
+	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" -I../../mavlink_sdk/src -I../../c_library_v2 $(INCLUDES) -o $@ test_betaflight_time.cpp -lpthread
 
 # MV-0051: registry load skips an entry whose values carry the wrong
 # JSON type instead of letting the type_error escape

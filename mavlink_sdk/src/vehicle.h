@@ -3,12 +3,14 @@
 
 #include <map>
 #include <cstdint>
+#include <atomic>
 
 #include <all/mavlink.h>
 #include <ardupilotmega/ardupilotmega.h>
 
 #include "mavlink_helper.h"
 #include "tlog/mavlink_tlog.hpp"
+#include "../../src/betaflight/fcb_betaflight_time.hpp"
 
 #define NO_SYSID_RESTRICTION 0
 
@@ -182,6 +184,10 @@ namespace mavlinksdk
             void set_callback_vehicle (mavlinksdk::CCallBack_Vehicle* callback_vehicle);
             bool parseMessage (const mavlink_message_t& mavlink_message);
             void enableLog (bool enabled);
+            void setBetaflightMspFirmwareVersion(
+                const uint8_t major_or_year_since_2000,
+                const uint8_t minor_or_month,
+                const uint8_t patch);
 
 
         protected:
@@ -577,6 +583,11 @@ namespace mavlinksdk
             
             // System Time
             mavlink_system_time_t  m_system_time;
+
+            // AUTOPILOT_VERSION and the Betaflight time correction state
+            mavlink_autopilot_version_t m_autopilot_version = {};
+            std::atomic<uint32_t> m_betaflight_msp_flight_sw_version {0};
+            std::map<uint32_t, de::fcb::betaflight::BetaflightPositionTimeNormalizer> m_betaflight_position_time_normalizers;
 
             // Radio Status
             mavlink_radio_status_t m_radio_status;

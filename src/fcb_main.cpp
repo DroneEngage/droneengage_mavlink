@@ -79,6 +79,32 @@ static int commLostFailsafeModeFromName (const std::string &mode_name) {
 }
 
 /**
+ * @brief asks one Betaflight board for AUTOPILOT_VERSION. The version is
+ *  the positive evidence for the position timestamp unit correction.
+ */
+static void requestBetaflightAutopilotVersion() {
+  mavlink_command_long_t command_long = {};
+  command_long.target_system =
+      static_cast<uint8_t>(mavlinksdk::CVehicle::getInstance().getSysId());
+  command_long.target_component =
+      static_cast<uint8_t>(mavlinksdk::CVehicle::getInstance().getCompId());
+  command_long.command = MAV_CMD_REQUEST_MESSAGE;
+  command_long.confirmation = 0;
+  command_long.param1 = static_cast<float>(MAVLINK_MSG_ID_AUTOPILOT_VERSION);
+  command_long.param2 = 0.0f;
+  command_long.param3 = 0.0f;
+  command_long.param4 = 0.0f;
+  command_long.param5 = 0.0f;
+  command_long.param6 = 0.0f;
+  command_long.param7 = 0.0f;
+
+  mavlink_message_t mavlink_message;
+  mavlink_msg_command_long_encode(255, MAV_COMP_ID_MISSIONPLANNER,
+                                  &mavlink_message, &command_long);
+  mavlinksdk::CMavlinkCommand::getInstance().sendNative(mavlink_message);
+}
+
+/**
  * @brief MV-0026: the GGA sentence the NTRIP client uploads to the
  *  caster - built from the FC's own GPS_RAW_INT (the RTK receiver
  *  position). Empty string when the FC has no 3D fix.
@@ -1251,6 +1277,19 @@ void CFCBMain::loopScheduler() {
 
     // .................
     if (m_counter % 100 == 0) { // 1 sec
+#ifdef DE_BETAFLIGHT
+      betaflight::MspIdentity betaflight_identity;
+      if (betaflight::CBetaflightMspLink::getInstance().readIdentity(betaflight_identity) &&
+          betaflight_identity.variant_valid &&
+          (betaflight_identity.variant == "BTFL") &&
+          betaflight_identity.fc_version_valid) {
+        m_vehicle.setBetaflightMspFirmwareVersion(
+            betaflight_identity.fc_major,
+            betaflight_identity.fc_minor,
+            betaflight_identity.fc_patch);
+      }
+#endif
+
       updateFCSigning();
       m_fcb_facade.sendWindInfo(std::string(ANDRUAV_PROTOCOL_SENDER_ALL_GCS));
       m_fcb_facade.sendTerrainReport(
@@ -1483,6 +1522,10 @@ void CFCBMain::OnHeartBeat_First(const mavlink_heartbeat_t &heartbeat) {
   // request home location
   mavlinksdk::CMavlinkCommand::getInstance().requestHomeLocation();
 
+  if (heartbeat.autopilot == betaflight::AUTOPILOT_BETAFLIGHT_ID) {
+    requestBetaflightAutopilotVersion();
+  }
+
   return;
 }
 
@@ -1492,6 +1535,10 @@ void CFCBMain::OnHeartBeat_Resumed(const mavlink_heartbeat_t &heartbeat) {
   m_andruav_vehicle_info.autopilot = heartbeat.autopilot;
 
   m_fcb_facade.API_IC_sendID(std::string());
+
+  if (heartbeat.autopilot == betaflight::AUTOPILOT_BETAFLIGHT_ID) {
+    requestBetaflightAutopilotVersion();
+  }
 
   return;
 }

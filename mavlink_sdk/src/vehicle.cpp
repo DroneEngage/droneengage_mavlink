@@ -63,6 +63,17 @@ void mavlinksdk::CVehicle::enableLog (bool enabled)
 	}
 }
 
+void mavlinksdk::CVehicle::setBetaflightMspFirmwareVersion(
+	const uint8_t major_or_year_since_2000,
+	const uint8_t minor_or_month,
+	const uint8_t patch)
+{
+	m_betaflight_msp_flight_sw_version.store(
+		(static_cast<uint32_t>(major_or_year_since_2000) << 24) |
+		(static_cast<uint32_t>(minor_or_month) << 16) |
+		(static_cast<uint32_t>(patch) << 8));
+}
+
 bool mavlinksdk::CVehicle::handle_heart_beat (const mavlink_heartbeat_t& heartbeat)
 {
 	
@@ -532,6 +543,22 @@ bool mavlinksdk::CVehicle::parseMessage (const mavlink_message_t& mavlink_messag
 	bool message_processed = true;
 	
 	const uint64_t current_time = get_time_usec_monotonic();
+	de::fcb::betaflight::BetaflightFirmwareVersion betaflight_firmware_version =
+		de::fcb::betaflight::betaflightVersionFromFlightSwVersion(
+			m_autopilot_version.flight_sw_version);
+	if (!betaflight_firmware_version.valid)
+	{
+		betaflight_firmware_version =
+			de::fcb::betaflight::betaflightVersionFromFlightSwVersion(
+				m_betaflight_msp_flight_sw_version.load());
+	}
+	const bool betaflight_position_time_uses_microseconds =
+		de::fcb::betaflight::betaflightPositionTimeUsesMicroseconds(
+			m_heartbeat.autopilot,
+			betaflight_firmware_version);
+	const uint32_t betaflight_time_vehicle_key =
+		(static_cast<uint32_t>(mavlink_message.sysid) << 8) |
+		static_cast<uint32_t>(mavlink_message.compid);
 	const bool vehicle_ids_known = (m_sysid != 0) && (m_compid != 0);
 	const bool is_from_vehicle = vehicle_ids_known &&
 		(mavlink_message.sysid == m_sysid) &&
@@ -582,6 +609,16 @@ bool mavlinksdk::CVehicle::parseMessage (const mavlink_message_t& mavlink_messag
 			mavlink_msg_system_time_decode(&mavlink_message, &(system_time));
 
 			handle_system_time (system_time);
+		}
+		break;
+
+		case MAVLINK_MSG_ID_AUTOPILOT_VERSION:
+		{
+			if (is_from_vehicle &&
+				(m_heartbeat.autopilot == de::fcb::betaflight::AUTOPILOT_BETAFLIGHT_ID))
+			{
+				mavlink_msg_autopilot_version_decode(&mavlink_message, &(m_autopilot_version));
+			}
 		}
 		break;
 
@@ -679,7 +716,15 @@ bool mavlinksdk::CVehicle::parseMessage (const mavlink_message_t& mavlink_messag
 
         case MAVLINK_MSG_ID_GLOBAL_POSITION_INT:
 		{
-            mavlink_msg_global_position_int_decode(&mavlink_message, &(m_global_position_int));
+			mavlink_global_position_int_t global_position_int;
+            mavlink_msg_global_position_int_decode(&mavlink_message, &(global_position_int));
+			if (betaflight_position_time_uses_microseconds)
+			{
+				global_position_int.time_boot_ms =
+					m_betaflight_position_time_normalizers[betaflight_time_vehicle_key].normalizePositionTimeUs(
+						global_position_int.time_boot_ms);
+			}
+			m_global_position_int = global_position_int;
 			if (m_heartbeat.type == MAV_TYPE::MAV_TYPE_GROUND_ROVER)
 			{ // ROVER: relative altitude is not meaningful, normalize to 0
 				m_global_position_int.relative_alt = 0;
@@ -724,6 +769,11 @@ bool mavlinksdk::CVehicle::parseMessage (const mavlink_message_t& mavlink_messag
 		case MAVLINK_MSG_ID_ATTITUDE:
 		{
 			mavlink_msg_attitude_decode(&mavlink_message, &(m_attitude));
+			if (m_heartbeat.autopilot == de::fcb::betaflight::AUTOPILOT_BETAFLIGHT_ID)
+			{
+				m_betaflight_position_time_normalizers[betaflight_time_vehicle_key].noteMillisecondReference(
+					m_attitude.time_boot_ms);
+			}
         }
 		break;
 

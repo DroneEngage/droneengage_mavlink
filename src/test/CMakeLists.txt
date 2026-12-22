@@ -182,6 +182,22 @@ target_include_directories(test_betaflight_msp PRIVATE
 target_compile_definitions(test_betaflight_msp PRIVATE DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../..")
 target_link_libraries(test_betaflight_msp Threads::Threads)
 
+# MV-0073: version-gated position timestamp correction. The UART and TCP
+# fixtures use the same MAVLink byte stream because the correction runs after
+# transport frame reconstruction.
+add_executable(test_betaflight_time
+    test_betaflight_time.cpp
+)
+
+target_include_directories(test_betaflight_time PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../mavlink_sdk/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../c_library_v2
+)
+
+target_compile_options(test_betaflight_time PRIVATE -Wno-address-of-packed-member)
+target_compile_definitions(test_betaflight_time PRIVATE DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../..")
+
 # MV-0069 test families. Later Betaflight tests join BETAFLIGHT_TEST_TARGETS;
 # the Makefile family target also inspects the root build inputs.
 set(COMMON_TEST_TARGETS
@@ -202,6 +218,7 @@ set(BETAFLIGHT_TEST_TARGETS
     test_betaflight_mode_translation
     test_betaflight_capabilities
     test_betaflight_msp
+    test_betaflight_time
 )
 
 foreach(test_target IN LISTS COMMON_TEST_TARGETS)
