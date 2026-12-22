@@ -67,6 +67,7 @@ BETAFLIGHT_MODE_TRANSLATION_TARGET = test_betaflight_mode_translation
 BETAFLIGHT_CAPABILITIES_TARGET = test_betaflight_capabilities
 BETAFLIGHT_MSP_TARGET = test_betaflight_msp
 BETAFLIGHT_TIME_TARGET = test_betaflight_time
+BETAFLIGHT_CONTROL_TARGET = test_betaflight_control
 
 # MV-0069: run the controller-independent suite and each controller-family
 # suite separately. The list is conservative: a test enters a family list only
@@ -100,12 +101,13 @@ BETAFLIGHT_TEST_TARGETS = \
 	$(BETAFLIGHT_MODE_TRANSLATION_TARGET) \
 	$(BETAFLIGHT_CAPABILITIES_TARGET) \
 	$(BETAFLIGHT_MSP_TARGET) \
-	$(BETAFLIGHT_TIME_TARGET)
+	$(BETAFLIGHT_TIME_TARGET) \
+	$(BETAFLIGHT_CONTROL_TARGET)
 
 BUILD_DIR ?= ../../build
 REQUIRE_BETAFLIGHT ?= 0
 
-.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-mode-translation betaflight-capabilities betaflight-msp betaflight-time
+.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-mode-translation betaflight-capabilities betaflight-msp betaflight-time betaflight-control
 
 all: $(TARGET)
 
@@ -248,6 +250,13 @@ betaflight-time: $(BETAFLIGHT_TIME_TARGET)
 
 $(BETAFLIGHT_TIME_TARGET): test_betaflight_time.cpp ../betaflight/fcb_betaflight_time.hpp ../betaflight/betaflight_capabilities.hpp
 	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" -I../../mavlink_sdk/src -I../../c_library_v2 $(INCLUDES) -o $@ test_betaflight_time.cpp -lpthread
+
+# MV-0075: stock MSP ANGLE rates/channel conversion, AUX and readback
+# policy, receiver/link-loss latching and the production-source boundary.
+betaflight-control: $(BETAFLIGHT_CONTROL_TARGET)
+
+$(BETAFLIGHT_CONTROL_TARGET): test_betaflight_control.cpp ../betaflight/fcb_betaflight_control.cpp ../betaflight/fcb_betaflight_control.hpp
+	$(CXX) $(CXXFLAGS) -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" $(INCLUDES) -o $@ test_betaflight_control.cpp ../betaflight/fcb_betaflight_control.cpp
 
 # MV-0051: registry load skips an entry whose values carry the wrong
 # JSON type instead of letting the type_error escape
@@ -424,8 +433,6 @@ test-ardupilot: $(ARDUPILOT_TEST_TARGETS)
 	done
 
 # The Betaflight family suite owns the cross-family build-input inspection.
-# There are no Betaflight unit binaries yet; MV-0071 to MV-0076 add them to
-# BETAFLIGHT_TEST_TARGETS.
 test-betaflight: $(BETAFLIGHT_TEST_TARGETS)
 	@set -e; for test_binary in $(BETAFLIGHT_TEST_TARGETS); do \
 		echo "== $$test_binary"; \

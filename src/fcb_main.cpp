@@ -43,7 +43,9 @@
 #include "./de_pilot/fcb_de_pilot_ap_adapter.hpp"
 #include "./de_pilot/fcb_de_pilot_fc_adapter.hpp"
 #ifdef DE_BETAFLIGHT
+#include "./betaflight/fcb_betaflight_control.hpp"
 #include "./betaflight/fcb_betaflight_msp_link.hpp"
+#include "./de_pilot/fcb_de_pilot_bf_adapter.hpp"
 #endif
 
 using Json_de = nlohmann::json;
@@ -414,6 +416,10 @@ bool CFCBMain::init() {
 #ifdef DE_ARDUPILOT
   de::fcb::depilot::setFCPilotAdapter(
       &de::fcb::depilot::ardupilotPilotAdapter());
+#endif
+#ifdef DE_BETAFLIGHT
+  de::fcb::depilot::setFCPilotAdapter(
+      &de::fcb::depilot::betaflightPilotAdapter());
 #endif
 
   // Define module features
@@ -922,6 +928,38 @@ bool CFCBMain::isFlightControllerCommandSupported(
     return false;
   }
 
+#ifdef DE_BETAFLIGHT
+  if (capability == betaflight::CommandCapability::DE_PILOT)
+  {
+    const betaflight::BetaflightControlConfig control_config =
+        betaflight::betaflightControlConfigFromJson(m_jsonConfig);
+    const betaflight::BetaflightMspLinkConfig msp_config =
+        betaflight::betaflightMspLinkConfigFromJson(m_jsonConfig);
+    if (control_config.enabled && control_config.valid && msp_config.enabled)
+    {
+      return true;
+    }
+
+    if (refusal_reason != nullptr)
+    {
+      if (!control_config.enabled)
+      {
+        *refusal_reason = "Betaflight DE-Pilot control is disabled in betaflight_control";
+      }
+      else if (!control_config.valid)
+      {
+        *refusal_reason = "Betaflight DE-Pilot control configuration is invalid: "
+            + control_config.invalid_reason;
+      }
+      else
+      {
+        *refusal_reason = "Betaflight MSP control link is disabled";
+      }
+    }
+    return false;
+  }
+#endif
+
   if (!betaflight::betaflightCommandSupported(capability))
   {
     if (refusal_reason != nullptr)
@@ -1223,6 +1261,16 @@ void CFCBMain::loopScheduler() {
 
     m_counter++;
 
+#ifdef DE_BETAFLIGHT
+    if (m_counter % 5 == 0) { // each 50 msec
+      // Stock MSP override freshness is 300 ms. A 20 Hz DE-Pilot update
+      // leaves timing margin; every cycle computes a fresh demand.
+      if (de::fcb::depilot::CDEPilotManager::getInstance().getActive()) {
+        updateDEPilotOperations();
+      }
+    }
+#endif
+
     if (m_counter % 10 == 0) { // each 100 msec
       fcb_swarm_leader.handleSwarmsAsLeader();
 
@@ -1242,10 +1290,12 @@ void CFCBMain::loopScheduler() {
       // below ~5 Hz, so the newest fix is re-sent, not sent once)
       gnss::CGnssInjectManager::getInstance().onTick();
 
+#ifndef DE_BETAFLIGHT
       // Update DRONEENGAGE_PILOT operations
       if (de::fcb::depilot::CDEPilotManager::getInstance().getActive()) {
         updateDEPilotOperations();
       }
+#endif
     }
 
     if (m_counter % 20 == 0) { // each 200 msec

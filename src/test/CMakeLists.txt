@@ -198,6 +198,19 @@ target_include_directories(test_betaflight_time PRIVATE
 target_compile_options(test_betaflight_time PRIVATE -Wno-address-of-packed-member)
 target_compile_definitions(test_betaflight_time PRIVATE DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
+# MV-0075: stock MSP ANGLE control conversion, AUX/arm logic readback policy,
+# receiver/link-loss latching and the production-source command boundary.
+add_executable(test_betaflight_control
+    test_betaflight_control.cpp
+    ../betaflight/fcb_betaflight_control.cpp
+)
+
+target_include_directories(test_betaflight_control PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+)
+
+target_compile_definitions(test_betaflight_control PRIVATE DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../..")
+
 # MV-0069 test families. Later Betaflight tests join BETAFLIGHT_TEST_TARGETS;
 # the Makefile family target also inspects the root build inputs.
 set(COMMON_TEST_TARGETS
@@ -219,6 +232,7 @@ set(BETAFLIGHT_TEST_TARGETS
     test_betaflight_capabilities
     test_betaflight_msp
     test_betaflight_time
+    test_betaflight_control
 )
 
 foreach(test_target IN LISTS COMMON_TEST_TARGETS)
