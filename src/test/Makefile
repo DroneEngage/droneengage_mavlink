@@ -68,6 +68,7 @@ BETAFLIGHT_CAPABILITIES_TARGET = test_betaflight_capabilities
 BETAFLIGHT_MSP_TARGET = test_betaflight_msp
 BETAFLIGHT_TIME_TARGET = test_betaflight_time
 BETAFLIGHT_CONTROL_TARGET = test_betaflight_control
+BETAFLIGHT_TELEMETRY_TARGET = test_betaflight_telemetry
 
 # MV-0069: run the controller-independent suite and each controller-family
 # suite separately. The list is conservative: a test enters a family list only
@@ -102,12 +103,12 @@ BETAFLIGHT_TEST_TARGETS = \
 	$(BETAFLIGHT_CAPABILITIES_TARGET) \
 	$(BETAFLIGHT_MSP_TARGET) \
 	$(BETAFLIGHT_TIME_TARGET) \
-	$(BETAFLIGHT_CONTROL_TARGET)
-
+	$(BETAFLIGHT_CONTROL_TARGET) \
+	$(BETAFLIGHT_TELEMETRY_TARGET)
 BUILD_DIR ?= ../../build
 REQUIRE_BETAFLIGHT ?= 0
 
-.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-mode-translation betaflight-capabilities betaflight-msp betaflight-time betaflight-control
+.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-mode-translation betaflight-capabilities betaflight-msp betaflight-time betaflight-control betaflight-telemetry
 
 all: $(TARGET)
 
@@ -241,8 +242,8 @@ $(DEPILOT_HOLD_POLICY_TARGET): test_depilot_hold_policy.cpp ../de_pilot/fcb_de_p
 # and loopback TCP fixture; no flight-controller hardware is necessary.
 betaflight-msp: $(BETAFLIGHT_MSP_TARGET)
 
-$(BETAFLIGHT_MSP_TARGET): test_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.hpp ../betaflight/fcb_betaflight_msp_link.cpp ../betaflight/fcb_betaflight_msp_link.hpp
-	$(CXX) $(CXXFLAGS) -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" $(INCLUDES) -o $@ test_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp_link.cpp -lpthread
+$(BETAFLIGHT_MSP_TARGET): test_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.hpp ../betaflight/fcb_betaflight_msp_link.cpp ../betaflight/fcb_betaflight_msp_link.hpp ../betaflight/fcb_betaflight_telemetry.cpp ../betaflight/fcb_betaflight_telemetry.hpp
+	$(CXX) $(CXXFLAGS) -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" $(INCLUDES) -o $@ test_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp_link.cpp ../betaflight/fcb_betaflight_telemetry.cpp -lpthread
 
 # MV-0073: version-gated GLOBAL_POSITION_INT time correction. The fixtures
 # compare one MAVLink byte stream as reconstructed by UART and TCP.
@@ -257,6 +258,13 @@ betaflight-control: $(BETAFLIGHT_CONTROL_TARGET)
 
 $(BETAFLIGHT_CONTROL_TARGET): test_betaflight_control.cpp ../betaflight/fcb_betaflight_control.cpp ../betaflight/fcb_betaflight_control.hpp
 	$(CXX) $(CXXFLAGS) -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" $(INCLUDES) -o $@ test_betaflight_control.cpp ../betaflight/fcb_betaflight_control.cpp
+
+# MV-0074: stock MSP telemetry units, angular-rate conversion, altitude
+# validity, stale/recovered feedback and the Betaflight DE-Pilot adapter.
+betaflight-telemetry: $(BETAFLIGHT_TELEMETRY_TARGET)
+
+$(BETAFLIGHT_TELEMETRY_TARGET): test_betaflight_telemetry.cpp test_betaflight_control_adapter_stubs.cpp ../betaflight/fcb_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp.hpp ../betaflight/fcb_betaflight_msp_link.cpp ../betaflight/fcb_betaflight_msp_link.hpp ../betaflight/fcb_betaflight_telemetry.cpp ../betaflight/fcb_betaflight_telemetry.hpp ../betaflight/fcb_betaflight_control.cpp ../betaflight/fcb_betaflight_control.hpp ../de_pilot/fcb_de_pilot_bf_adapter.cpp ../de_pilot/fcb_de_pilot_bf_adapter.hpp ../../mavlink_sdk/src/tlog/mavlink_tlog.cpp
+	$(CXX) $(CXXFLAGS) -Wno-address-of-packed-member -DDE_BETAFLIGHT -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" -I../../mavlink_sdk/src -I../../c_library_v2 $(INCLUDES) -o $@ test_betaflight_telemetry.cpp test_betaflight_control_adapter_stubs.cpp ../betaflight/fcb_betaflight_msp.cpp ../betaflight/fcb_betaflight_msp_link.cpp ../betaflight/fcb_betaflight_telemetry.cpp ../betaflight/fcb_betaflight_control.cpp ../de_pilot/fcb_de_pilot_bf_adapter.cpp ../de_common/helpers/helpers.cpp ../de_common/de_databus/configFile.cpp ../../mavlink_sdk/src/tlog/mavlink_tlog.cpp -lpthread
 
 # MV-0051: registry load skips an entry whose values carry the wrong
 # JSON type instead of letting the type_error escape

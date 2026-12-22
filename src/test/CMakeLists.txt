@@ -173,6 +173,7 @@ add_executable(test_betaflight_msp
     test_betaflight_msp.cpp
     ../betaflight/fcb_betaflight_msp.cpp
     ../betaflight/fcb_betaflight_msp_link.cpp
+    ../betaflight/fcb_betaflight_telemetry.cpp
 )
 
 target_include_directories(test_betaflight_msp PRIVATE
@@ -210,6 +211,34 @@ target_include_directories(test_betaflight_control PRIVATE
 )
 
 target_compile_definitions(test_betaflight_control PRIVATE DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../..")
+# MV-0074: stock MSP telemetry decode, angular-rate conversion, altitude
+# validity and the Betaflight DE-Pilot feedback adapter over loopback TCP.
+add_executable(test_betaflight_telemetry
+    test_betaflight_telemetry.cpp
+    test_betaflight_control_adapter_stubs.cpp
+    ../betaflight/fcb_betaflight_msp.cpp
+    ../betaflight/fcb_betaflight_msp_link.cpp
+    ../betaflight/fcb_betaflight_telemetry.cpp
+    ../betaflight/fcb_betaflight_control.cpp
+    ../de_pilot/fcb_de_pilot_bf_adapter.cpp
+    ../de_common/helpers/helpers.cpp
+    ../de_common/de_databus/configFile.cpp
+    ../../mavlink_sdk/src/tlog/mavlink_tlog.cpp
+)
+
+target_include_directories(test_betaflight_telemetry PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+    ${CMAKE_CURRENT_SOURCE_DIR}/../de_pilot
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../mavlink_sdk/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../c_library_v2
+)
+
+target_compile_options(test_betaflight_telemetry PRIVATE -Wno-address-of-packed-member)
+target_compile_definitions(test_betaflight_telemetry PRIVATE
+    DE_BETAFLIGHT
+    DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../.."
+)
+target_link_libraries(test_betaflight_telemetry Threads::Threads)
 
 # MV-0069 test families. Later Betaflight tests join BETAFLIGHT_TEST_TARGETS;
 # the Makefile family target also inspects the root build inputs.
@@ -233,6 +262,7 @@ set(BETAFLIGHT_TEST_TARGETS
     test_betaflight_msp
     test_betaflight_time
     test_betaflight_control
+    test_betaflight_telemetry
 )
 
 foreach(test_target IN LISTS COMMON_TEST_TARGETS)

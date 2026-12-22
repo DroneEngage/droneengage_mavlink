@@ -2,6 +2,7 @@
 
 #ifdef DE_BETAFLIGHT
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -11,9 +12,10 @@
 #include "../betaflight/betaflight_capabilities.hpp"
 #include "../betaflight/fcb_betaflight_control.hpp"
 #include "../betaflight/fcb_betaflight_msp_link.hpp"
+#include "../betaflight/fcb_betaflight_telemetry.hpp"
 #include "../de_common/de_databus/configFile.hpp"
+#include "../de_common/de_platform/de_clock.hpp"
 #include "../de_common/helpers/helpers.hpp"
-#include "fcb_de_pilot_altitude_logic.hpp"
 #include "fcb_de_pilot_fc_adapter_logic.hpp"
 
 namespace de
@@ -32,44 +34,102 @@ public:
     FCAdapterFeedback readFeedback () override
     {
         FCAdapterFeedback feedback;
-        mavlinksdk::CVehicle &vehicle = mavlinksdk::CVehicle::getInstance();
-        const uint64_t now_us = get_time_usec_monotonic();
+        betaflight::CBetaflightMspLink &msp_link =
+            betaflight::CBetaflightMspLink::getInstance();
+        const uint64_t now_us = de::clock::simNowUsec();
 
-        const mavlink_global_position_int_t &position =
-            vehicle.getMsgGlobalPositionInt();
-        const uint64_t position_time_us =
-            vehicle.getMessageTime(MAVLINK_MSG_ID_GLOBAL_POSITION_INT);
+        betaflight::MspStatus status;
+        const bool status_valid = msp_link.readStatus(status);
+        const uint16_t sensor_mask = status_valid ? status.sensor_mask : 0;
+        const bool gyro_present =
+            (sensor_mask & betaflight::MSP_SENSOR_MASK_GYRO) != 0;
+        const bool acc_present =
+            (sensor_mask & betaflight::MSP_SENSOR_MASK_ACC) != 0;
+        const bool baro_present =
+            (sensor_mask & betaflight::MSP_SENSOR_MASK_BARO) != 0;
+        const bool gps_present =
+            (sensor_mask & betaflight::MSP_SENSOR_MASK_GPS) != 0;
+        const bool rangefinder_present =
+            (sensor_mask & betaflight::MSP_SENSOR_MASK_RANGEFINDER) != 0;
 
-        GlobalPositionAltitudeFields altitude_fields;
-        altitude_fields.lat_degE7 = position.lat;
-        altitude_fields.lon_degE7 = position.lon;
-        altitude_fields.alt_msl_mm = position.alt;
-        altitude_fields.relative_alt_mm = position.relative_alt;
-        const HomeRelativeAltitudeReading altitude_reading =
-            evaluateHomeRelativeAltitude(altitude_fields,
-                                         position_time_us,
-                                         now_us);
-        feedback.altitude_m.value = altitude_reading.altitude_m;
-        feedback.altitude_m.valid = altitude_reading.valid;
-        feedback.altitude_m.sample_time_us = position_time_us;
+        betaflight::MspRawImuSample raw_imu_sample;
+        const bool raw_imu_received =
+            betaflight::readBetaflightRawImu(raw_imu_sample);
+        betaflight::MspRawGpsSample raw_gps_sample;
+        const bool raw_gps_received =
+            betaflight::readBetaflightRawGps(raw_gps_sample);
+        betaflight::MspAttitudeSample attitude_sample;
+        const bool attitude_received =
+            betaflight::readBetaflightAttitude(attitude_sample);
+        betaflight::MspAltitudeSample altitude_sample;
+        const bool altitude_received =
+            betaflight::readBetaflightAltitude(altitude_sample);
 
-        // Stock Betaflight does not provide a validated vertical-speed or
-        // body-rate feedback on this path yet. MV-0074 owns that evidence;
-        // zero fields in current MAVLink messages are not measurements.
-        feedback.vertical_speed_ms = FCAdapterScalarFeedback();
-        feedback.yaw_rate_rads = FCAdapterScalarFeedback();
+        const bool gps_fix_fresh = raw_gps_received &&
+            fcAdapterSampleFresh(now_us, raw_gps_sample.rx_time_us);
+        const bool gps_altitude_usable = gps_present && gps_fix_fresh &&
+            raw_gps_sample.values.fix;
+        const bool altitude_source_present =
+            baro_present || gps_altitude_usable || rangefinder_present;
+        if (altitude_received)
+        {
+            feedback.altitude_m = fcAdapterScalarFeedback(
+                altitude_sample.values.altitude_cm / 100.0,
+                altitude_sample.rx_time_us,
+                now_us,
+                status_valid && altitude_source_present);
 
-        const mavlink_attitude_t &attitude = vehicle.getMsgAttitude();
-        const uint64_t attitude_time_us =
-            vehicle.getMessageTime(MAVLINK_MSG_ID_ATTITUDE);
-        feedback.yaw_rad = fcAdapterScalarFeedback(
-            attitude.yaw,
-            attitude_time_us,
-            now_us,
-            std::isfinite(attitude.yaw));
+            // Betaflight compiles VARIO when BARO or GPS is compiled. A
+            // rangefinder-only craft has height but no stock variometer.
+            feedback.vertical_speed_ms = fcAdapterScalarFeedback(
+                altitude_sample.values.vario_cms / 100.0,
+                altitude_sample.rx_time_us,
+                now_us,
+                status_valid && (baro_present || gps_altitude_usable));
+        }
 
+        const bool attitude_sensors_present = gyro_present && acc_present;
+        if (attitude_received)
+        {
+            feedback.yaw_rad = fcAdapterScalarFeedback(
+                attitude_sample.values.yaw_deg * M_PI / 180.0,
+                attitude_sample.rx_time_us,
+                now_us,
+                status_valid && attitude_sensors_present);
+        }
+
+        if (raw_imu_received && attitude_received)
+        {
+            const double roll_deg =
+                attitude_sample.values.roll_decideg / 10.0;
+            const double pitch_deg =
+                attitude_sample.values.pitch_decideg / 10.0;
+            const double gyro_x_dps = betaflight::betaflightGyroCountToDps(
+                raw_imu_sample.values.gyro[0]);
+            const double gyro_y_dps = betaflight::betaflightGyroCountToDps(
+                raw_imu_sample.values.gyro[1]);
+            const double gyro_z_dps = betaflight::betaflightGyroCountToDps(
+                raw_imu_sample.values.gyro[2]);
+
+            double heading_rate_dps = 0.0;
+            const bool conversion_valid = betaflight::betaflightHeadingRateDps(
+                roll_deg, pitch_deg,
+                gyro_x_dps, gyro_y_dps, gyro_z_dps,
+                heading_rate_dps);
+            const uint64_t combined_sample_time_us = std::min(
+                raw_imu_sample.rx_time_us, attitude_sample.rx_time_us);
+            feedback.yaw_rate_rads = fcAdapterScalarFeedback(
+                heading_rate_dps * M_PI / 180.0,
+                combined_sample_time_us,
+                now_us,
+                status_valid && attitude_sensors_present && conversion_valid);
+        }
+
+        // Stock MSP has no optical-flow rate payload. Missing flow stays
+        // explicitly invalid; zero motion is never invented here.
         feedback.flow_x_rads = FCAdapterScalarFeedback();
         feedback.flow_y_rads = FCAdapterScalarFeedback();
+
         return feedback;
     }
 
