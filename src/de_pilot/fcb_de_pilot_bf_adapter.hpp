@@ -4,9 +4,9 @@
 /**
  * @file fcb_de_pilot_bf_adapter.hpp
  * @brief Betaflight implementation of the DE-Pilot flight-controller
- *  adapter feedback path (MV-0074). The common de_pilot source glob feeds
- *  both controller executables; this implementation compiles only under
- *  DE_BETAFLIGHT.
+ *  adapter feedback and control path (MV-0074, MV-0075). The common
+ *  de_pilot source glob feeds both controller executables; this
+ *  implementation compiles only under DE_BETAFLIGHT.
  */
 
 #include "fcb_de_pilot_fc_adapter.hpp"

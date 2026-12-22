@@ -58,6 +58,12 @@ target_include_directories(test_gnss_input PRIVATE
 target_compile_options(test_gnss_input PRIVATE -Wno-address-of-packed-member)
 
 find_package(Threads REQUIRED)
+find_package(OpenSSL REQUIRED)
+
+file(GLOB MAVLINK_SDK_TEST_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../mavlink_sdk/src/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../mavlink_sdk/src/tlog/*.cpp"
+)
 target_link_libraries(test_gnss_input Threads::Threads)
 
 # serial GNSS source (MV-0027): NMEA 0183 parser unit test
@@ -199,31 +205,19 @@ target_include_directories(test_betaflight_time PRIVATE
 target_compile_options(test_betaflight_time PRIVATE -Wno-address-of-packed-member)
 target_compile_definitions(test_betaflight_time PRIVATE DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
-# MV-0075: stock MSP ANGLE control conversion, AUX/arm logic readback policy,
-# receiver/link-loss latching and the production-source command boundary.
-add_executable(test_betaflight_control
-    test_betaflight_control.cpp
-    ../betaflight/fcb_betaflight_control.cpp
-)
-
-target_include_directories(test_betaflight_control PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/..
-)
-
-target_compile_definitions(test_betaflight_control PRIVATE DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../..")
 # MV-0074: stock MSP telemetry decode, angular-rate conversion, altitude
 # validity and the Betaflight DE-Pilot feedback adapter over loopback TCP.
 add_executable(test_betaflight_telemetry
     test_betaflight_telemetry.cpp
-    test_betaflight_control_adapter_stubs.cpp
     ../betaflight/fcb_betaflight_msp.cpp
     ../betaflight/fcb_betaflight_msp_link.cpp
     ../betaflight/fcb_betaflight_telemetry.cpp
     ../betaflight/fcb_betaflight_control.cpp
+    ../betaflight/fcb_betaflight_altitude.cpp
     ../de_pilot/fcb_de_pilot_bf_adapter.cpp
-    ../de_common/helpers/helpers.cpp
     ../de_common/de_databus/configFile.cpp
-    ../../mavlink_sdk/src/tlog/mavlink_tlog.cpp
+    ../de_common/helpers/helpers.cpp
+    ${MAVLINK_SDK_TEST_SOURCES}
 )
 
 target_include_directories(test_betaflight_telemetry PRIVATE
@@ -238,7 +232,34 @@ target_compile_definitions(test_betaflight_telemetry PRIVATE
     DE_BETAFLIGHT
     DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../.."
 )
-target_link_libraries(test_betaflight_telemetry Threads::Threads)
+target_link_libraries(test_betaflight_telemetry Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
+
+# MV-0075: stock MSP ANGLE control conversion, AUX/arm logic readback policy,
+# receiver/link-loss latching and the production-source command boundary.
+add_executable(test_betaflight_control
+    test_betaflight_control.cpp
+    ../betaflight/fcb_betaflight_control.cpp
+)
+
+target_include_directories(test_betaflight_control PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+)
+
+target_compile_definitions(test_betaflight_control PRIVATE DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../..")
+
+# MV-0076: climb/hold/descent conversion, measured dt, output limits,
+# integral recovery, invalid-feedback freeze and ArduPilot separation.
+add_executable(test_betaflight_altitude
+    test_betaflight_altitude.cpp
+    ../betaflight/fcb_betaflight_altitude.cpp
+    ../betaflight/fcb_betaflight_control.cpp
+)
+
+target_include_directories(test_betaflight_altitude PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+)
+
+target_compile_definitions(test_betaflight_altitude PRIVATE DE_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
 # MV-0069 test families. Later Betaflight tests join BETAFLIGHT_TEST_TARGETS;
 # the Makefile family target also inspects the root build inputs.
@@ -261,8 +282,9 @@ set(BETAFLIGHT_TEST_TARGETS
     test_betaflight_capabilities
     test_betaflight_msp
     test_betaflight_time
-    test_betaflight_control
     test_betaflight_telemetry
+    test_betaflight_control
+    test_betaflight_altitude
 )
 
 foreach(test_target IN LISTS COMMON_TEST_TARGETS)
