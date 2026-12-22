@@ -23,6 +23,7 @@
 #include "plog/Initializers/RollingFileInitializer.h"
 #include <algorithm>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <plog/Log.h>
 
@@ -49,6 +50,89 @@ static bool refuseUnsupportedCommand(
       error_text);
   return true;
 }
+
+namespace de {
+namespace fcb {
+namespace parser_detail {
+
+using CommandRefusal = std::function<bool()>;
+
+void executeChangeAltitudeCommand(const Json_de &cmd,
+                                  const CommandRefusal &refuse_unsupported)
+{
+  if ((!validateField(cmd, "a", Json_de::value_t::number_float)) &&
+      (!validateField(cmd, "a", Json_de::value_t::number_unsigned)))
+    return;
+  const double altitude = cmd["a"].get<double>();
+
+  if (depilot::CDEPilotManager::getInstance().getActive()) {
+    // Use DRONEENGAGE_PILOT control
+    // Not flying - execute takeoff
+    std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPILOT: Initiating takeoff to "
+              << altitude << "m" << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    depilot::CDEPilotManager::getInstance().do_ChangeAltitude(altitude);
+    return;
+  }
+
+  if (refuse_unsupported()) {
+    return;
+  }
+
+  // Use existing MAVLink commands
+  if (mavlinksdk::CVehicle::getInstance().isFlying() == true) {
+    mavlinksdk::CMavlinkCommand::getInstance().changeAltitude(altitude);
+  } else {
+    mavlinksdk::CMavlinkCommand::getInstance().takeOff(altitude);
+  }
+}
+
+void executeDoYawCommand(const Json_de &cmd,
+                         const CommandRefusal &refuse_unsupported)
+{
+  // A : target_angle
+  // R : turn_rate
+  // C : is_clock_wise
+  // L : is_relative
+  if ((!validateField(cmd, "A", Json_de::value_t::number_unsigned)) &&
+      (!validateField(cmd, "A", Json_de::value_t::number_integer)))
+    return;
+  if ((!validateField(cmd, "R", Json_de::value_t::number_unsigned)) &&
+      (!validateField(cmd, "R", Json_de::value_t::number_integer)))
+    return;
+  if (!validateField(cmd, "C", Json_de::value_t::boolean))
+    return;
+  if (!validateField(cmd, "L", Json_de::value_t::boolean))
+    return;
+
+  const double target_angle = cmd["A"].get<double>();
+  const double turn_rate = cmd["R"].get<double>();
+  const bool is_clock_wise = cmd["C"].get<bool>();
+  const bool is_relative = cmd["L"].get<bool>();
+
+  // Check if DE-PILOT is active
+  if (de::fcb::depilot::CDEPilotManager::getInstance().getActive()) {
+    std::cout << _INFO_CONSOLE_BOLD_TEXT
+              << "DoYAW: Using DE-PILOT for yaw control"
+              << _NORMAL_CONSOLE_TEXT_ << std::endl;
+    de::fcb::depilot::CDEPilotManager::getInstance().do_SetYaw(
+        target_angle, turn_rate, is_clock_wise, is_relative);
+    return;
+  }
+
+  if (refuse_unsupported()) {
+    return;
+  }
+
+  std::cout << _INFO_CONSOLE_BOLD_TEXT
+            << "DoYAW: Using direct MAVLink command (DE-PILOT not active)"
+            << _NORMAL_CONSOLE_TEXT_ << std::endl;
+  mavlinksdk::CMavlinkCommand::getInstance().setYawCondition(
+      target_angle, turn_rate, is_clock_wise, is_relative);
+}
+
+} // namespace parser_detail
+} // namespace fcb
+} // namespace de
 
 static void sendRemoteExecuteRefusal(
     const Json_de &andruav_message,
@@ -171,32 +255,10 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
                 << "Permission Denied." << _NORMAL_CONSOLE_TEXT_ << std::endl;
       break;
     }
-    if (refuseUnsupportedCommand(
-            m_fcbMain,
-            betaflight::CommandCapability::ALTITUDE_CHANGE))
-    {
-      break;
-    }
-    if ((!validateField(cmd, "a", Json_de::value_t::number_float)) &&
-        (!validateField(cmd, "a", Json_de::value_t::number_unsigned)))
-      return;
-    double altitude = cmd["a"].get<double>();
-
-    if (depilot::CDEPilotManager::getInstance().getActive()) {
-      // Use DRONEENGAGE_PILOT control
-      // Not flying - execute takeoff
-      std::cout << _INFO_CONSOLE_BOLD_TEXT << "DEPILOT: Initiating takeoff to "
-                << altitude << "m" << _NORMAL_CONSOLE_TEXT_ << std::endl;
-      depilot::CDEPilotManager::getInstance().do_ChangeAltitude(altitude);
-
-    } else {
-      // Use existing MAVLink commands
-      if (mavlinksdk::CVehicle::getInstance().isFlying() == true) {
-        mavlinksdk::CMavlinkCommand::getInstance().changeAltitude(altitude);
-      } else {
-        mavlinksdk::CMavlinkCommand::getInstance().takeOff(altitude);
-      }
-    }
+    parser_detail::executeChangeAltitudeCommand(cmd, [this]() {
+      return refuseUnsupportedCommand(
+          m_fcbMain, betaflight::CommandCapability::ALTITUDE_CHANGE);
+    });
   } break;
 
   case TYPE_AndruavMessage_Land: {
@@ -311,46 +373,10 @@ void CFCBAndruavMessageParser::parseCommand(Json_de &andruav_message,
       break;
     }
 
-    if (refuseUnsupportedCommand(
-            m_fcbMain,
-            betaflight::CommandCapability::YAW))
-    {
-      break;
-    }
-    // A : target_angle
-    // R : turn_rate
-    // C : is_clock_wise
-    // L : is_relative
-    if ((!validateField(cmd, "A", Json_de::value_t::number_unsigned)) &&
-        (!validateField(cmd, "A", Json_de::value_t::number_integer)))
-      return;
-    if ((!validateField(cmd, "R", Json_de::value_t::number_unsigned)) &&
-        (!validateField(cmd, "R", Json_de::value_t::number_integer)))
-      return;
-    if (!validateField(cmd, "C", Json_de::value_t::boolean))
-      return;
-    if (!validateField(cmd, "L", Json_de::value_t::boolean))
-      return;
-
-    double target_angle = cmd["A"].get<double>();
-    double turn_rate = cmd["R"].get<double>();
-    bool is_clock_wise = cmd["C"].get<bool>();
-    bool is_relative = cmd["L"].get<bool>();
-
-    // Check if DE-PILOT is active
-    if (de::fcb::depilot::CDEPilotManager::getInstance().getActive()) {
-      std::cout << _INFO_CONSOLE_BOLD_TEXT
-                << "DoYAW: Using DE-PILOT for yaw control"
-                << _NORMAL_CONSOLE_TEXT_ << std::endl;
-      de::fcb::depilot::CDEPilotManager::getInstance().do_SetYaw(
-          target_angle, turn_rate, is_clock_wise, is_relative);
-    } else {
-      std::cout << _INFO_CONSOLE_BOLD_TEXT
-                << "DoYAW: Using direct MAVLink command (DE-PILOT not active)"
-                << _NORMAL_CONSOLE_TEXT_ << std::endl;
-      mavlinksdk::CMavlinkCommand::getInstance().setYawCondition(
-          target_angle, turn_rate, is_clock_wise, is_relative);
-    }
+    parser_detail::executeDoYawCommand(cmd, [this]() {
+      return refuseUnsupportedCommand(m_fcbMain,
+                                      betaflight::CommandCapability::YAW);
+    });
   } break;
 
   case TYPE_AndruavMessage_ChangeSpeed: {

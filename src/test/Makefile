@@ -70,6 +70,7 @@ BETAFLIGHT_TIME_TARGET = test_betaflight_time
 BETAFLIGHT_TELEMETRY_TARGET = test_betaflight_telemetry
 BETAFLIGHT_CONTROL_TARGET = test_betaflight_control
 BETAFLIGHT_ALTITUDE_TARGET = test_betaflight_altitude
+BETAFLIGHT_DEPILOT_COMMAND_PATH_TARGET = test_betaflight_depilot_command_path
 MAVLINK_SDK_TEST_SOURCES = $(wildcard ../../mavlink_sdk/src/*.cpp) $(wildcard ../../mavlink_sdk/src/tlog/*.cpp)
 
 # MV-0069: run the controller-independent suite and each controller-family
@@ -107,12 +108,13 @@ BETAFLIGHT_TEST_TARGETS = \
 	$(BETAFLIGHT_TIME_TARGET) \
 	$(BETAFLIGHT_TELEMETRY_TARGET) \
 	$(BETAFLIGHT_CONTROL_TARGET) \
-	$(BETAFLIGHT_ALTITUDE_TARGET)
+	$(BETAFLIGHT_ALTITUDE_TARGET) \
+	$(BETAFLIGHT_DEPILOT_COMMAND_PATH_TARGET)
 
 BUILD_DIR ?= ../../build
 REQUIRE_BETAFLIGHT ?= 0
 
-.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-mode-translation betaflight-capabilities betaflight-msp betaflight-time betaflight-telemetry betaflight-control betaflight-altitude
+.PHONY: all clean test test-common test-ardupilot test-betaflight test-families check-build-inputs run integral detailed nav-adapter-logic precland-gate rtcm-fragmenter betaflight-mode-translation betaflight-capabilities betaflight-msp betaflight-time betaflight-telemetry betaflight-control betaflight-altitude betaflight-depilot-command-path
 
 all: $(TARGET)
 
@@ -277,6 +279,14 @@ betaflight-altitude: $(BETAFLIGHT_ALTITUDE_TARGET)
 
 $(BETAFLIGHT_ALTITUDE_TARGET): test_betaflight_altitude.cpp ../betaflight/fcb_betaflight_altitude.cpp ../betaflight/fcb_betaflight_altitude.hpp ../betaflight/fcb_betaflight_control.cpp ../betaflight/fcb_betaflight_control.hpp
 	$(CXX) $(CXXFLAGS) -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" $(INCLUDES) -o $@ test_betaflight_altitude.cpp ../betaflight/fcb_betaflight_altitude.cpp ../betaflight/fcb_betaflight_control.cpp
+
+# MV-0078: ChangeAltitude and DoYAW validation/de-pilot/refusal order. The
+# test compiles the parser translation unit with section garbage collection
+# so it exercises the production helper without linking the module runtime.
+betaflight-depilot-command-path: $(BETAFLIGHT_DEPILOT_COMMAND_PATH_TARGET)
+
+$(BETAFLIGHT_DEPILOT_COMMAND_PATH_TARGET): test_betaflight_depilot_command_path.cpp ../fcb_andruav_message_parser.cpp ../de_common/helpers/helpers.cpp
+	$(CXX) $(CXXFLAGS) -ffunction-sections -fdata-sections -Wno-address-of-packed-member -DDE_BETAFLIGHT -DDE_TEST_SOURCE_ROOT=\"$(abspath ../..)\" -I../../mavlink_sdk/src -I../../c_library_v2 -I../../3rdparty $(INCLUDES) -o $@ test_betaflight_depilot_command_path.cpp ../de_common/helpers/helpers.cpp -Wl,--gc-sections -lpthread
 
 # MV-0051: registry load skips an entry whose values carry the wrong
 # JSON type instead of letting the type_error escape
