@@ -254,6 +254,17 @@ static Json_de makeYawCommand()
     return cmd;
 }
 
+// The parser builds the error as "Command refused: " + the reason from
+// CFCBMain, which is "Betaflight does not support " + the capability name.
+// Pin both parts, so that the text a GCS shows stays the same.
+static bool betaflightRefusesWithName(
+    const de::fcb::betaflight::CommandCapability capability,
+    const std::string &name)
+{
+    return !de::fcb::betaflight::betaflightCommandSupported(capability) &&
+        (name == de::fcb::betaflight::commandCapabilityName(capability));
+}
+
 static bool test_change_altitude_depilot_active_betaflight()
 {
     std::cout << "Testing: Betaflight DE-Pilot active ChangeAltitude reaches DE-Pilot..." << std::endl;
@@ -280,6 +291,9 @@ static bool test_change_altitude_depilot_active_betaflight()
 static bool test_change_altitude_depilot_inactive_betaflight_refuses()
 {
     std::cout << "Testing: Betaflight DE-Pilot inactive ChangeAltitude refuses..." << std::endl;
+
+    ASSERT_TRUE(betaflightRefusesWithName(
+        de::fcb::betaflight::CommandCapability::ALTITUDE_CHANGE, "altitude change"));
 
     resetCommandSpies();
 
@@ -387,6 +401,9 @@ static bool test_do_yaw_depilot_active_betaflight()
 static bool test_do_yaw_depilot_inactive_betaflight_refuses()
 {
     std::cout << "Testing: Betaflight DE-Pilot inactive DoYAW refuses..." << std::endl;
+
+    ASSERT_TRUE(betaflightRefusesWithName(
+        de::fcb::betaflight::CommandCapability::YAW, "yaw"));
 
     resetCommandSpies();
 
